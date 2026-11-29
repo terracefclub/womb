@@ -1583,10 +1583,10 @@ class UnreadableTools(Harness):
 
 
 class UserManager(Harness):
-    refused = Refusals.refused
-
     """`systemctl --user` needs XDG_RUNTIME_DIR, which the children's bare environment lacked (chain at 48a6819,
     2026-11-28: the plan's idle check refused with "units ... loaded (or systemctl could not tell)")."""
+
+    refused = Refusals.refused
 
     def test_children_get_the_users_runtime_directory_bound_into_the_plan(self):
         env = self.config().child_env()
@@ -1600,12 +1600,31 @@ class UserManager(Harness):
         for status, text in ((OSError(2, "missing"), "does not exist"),
                              (FakeStat(uid=os.getuid() + 1, mode=0o40700), "is not a private directory owned by this user"),
                              (FakeStat(uid=os.getuid(), mode=0o40755), "is not a private directory owned by this user"),
+                             (FakeStat(uid=os.getuid(), mode=0o40750), "is not a private directory owned by this user"),
+                             (FakeStat(uid=os.getuid(), mode=0o40705), "is not a private directory owned by this user"),
                              (FakeStat(uid=os.getuid(), mode=0o100600), "is not a private directory owned by this user")):
             with self.subTest(text=text), mock.patch.object(driver, "runtime_dir_status",
                                                             **({"side_effect": status} if isinstance(status, OSError)
                                                                else {"return_value": status})):
                 self.refused(f"/run/user/{os.getuid()} " + text)
                 self.assertNotIn("XDG_RUNTIME_DIR", self.config().child_env())
+
+    def test_only_the_first_line_of_a_failed_listing_is_quoted_and_capped(self):
+        long_line = "Failed " + "x" * 400
+        self.tools.overrides["idle-units"] = lambda argv: (1, (long_line + "\nsecond line\n").encode())
+        with self.assertRaises(driver.Refused) as caught:
+            driver.make_plan(self.config(), self.tools, FIXED)
+        message = str(caught.exception)
+        self.assertIn(long_line[:200] + ")", message)
+        self.assertNotIn(long_line[:201], message)
+        self.assertNotIn("second line", message)
+
+    def test_teardown_prints_why_its_unit_check_failed(self):
+        d = driver.Driver(self.config(), self.tools, out=self.out, err=self.err, now=lambda: FIXED)
+        self.tools.overrides["idle-units"] = lambda argv: (0, b"terrace-cloud-x-foundation-apply.service loaded active running x\n")
+        self.assertFalse(d.local_units_clear())
+        self.assertIn("builder not idle: system units of a lease are loaded: terrace-cloud-x-foundation-apply.service",
+                      self.err.getvalue())
 
     def test_loaded_units_are_named_and_a_failed_listing_says_so(self):
         self.tools.overrides["idle-units"] = lambda argv: (0, b"terrace-lease-sftp-0123456789abcdef.service loaded active running x\n")

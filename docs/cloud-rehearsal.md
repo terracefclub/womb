@@ -767,7 +767,9 @@ user from the process's own uid, and the rest are fixed. The driver itself refus
 that directory is missing, not owned by the user or open to others, and the value is part of the plan's digest.
 Before 2026-11-29 it was missing, and the idle check could never pass on a real machine (`systemctl --user` fails
 without it); the idle check now names loaded units, and says separately when `systemctl` could not tell (its exit code
-and first line). Python tools run with `-E -s -B` (not `-I`: it implies `-P`, which drops a tool's own directory
+and first line). Not verified: if the user's manager goes away after the plan (a logout without lingering), the variable is left out
+and later `systemctl --user` calls fail closed as "could not tell"; and a warning that `systemctl` prints with exit 0 is
+taken for a loaded unit named by its first word (closed too, but the name misleads). Python tools run with `-E -s -B` (not `-I`: it implies `-P`, which drops a tool's own directory
 from `sys.path` and breaks every sibling import). Every executable is given by absolute path and resolved once at
 plan time to its real path, with its sha256 when it is outside the Nix store. A tool outside the store that
 cannot be read cannot be hashed: the NixOS setuid wrapper `/run/wrappers/bin/sudo` (mode 4511) is one, and

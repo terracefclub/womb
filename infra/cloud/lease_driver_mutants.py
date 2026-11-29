@@ -247,6 +247,13 @@ MUTANTS = (
      "        if False:\n            first = (text.strip()"),
     ("loaded units not named", DRIVER, '            raise Refused(f"builder not idle: {where} units of a lease are loaded: {names}")',
      '            raise Refused(f"builder not idle: {where} units of a lease are loaded")'),
+    ("the runtime directory's mode: only the other bits checked", DRIVER, "info.st_uid != os.getuid() or info.st_mode & 0o077",
+     "info.st_uid != os.getuid() or info.st_mode & 0o007"),
+    ("the runtime directory's mode: only the group bits checked", DRIVER, "info.st_uid != os.getuid() or info.st_mode & 0o077",
+     "info.st_uid != os.getuid() or info.st_mode & 0o070"),
+    ("the failed listing's first line not capped", DRIVER, '[0][:200]', "[0]"),
+    ("teardown prints a constant instead of the refusal", DRIVER, "            self.say(str(refusal), self.err)",
+     '            self.say("units of a lease remain loaded on this machine", self.err)'),
     ("store prefix check without the trailing slash (tools)", DRIVER,
      "    store = os.path.realpath(store_dir) + \"/\"", "    store = os.path.realpath(store_dir)"),
 )

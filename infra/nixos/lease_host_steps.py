@@ -474,7 +474,8 @@ class Driver:
                if key not in ("SSH_AUTH_SOCK", "SSH_AGENT_PID") and key.lower() not in without}
         env["LC_ALL"] = "C"
         # The SFTP helper talks to the user's systemd manager (`systemctl --user`, `systemd-run --user`), which needs
-        # XDG_RUNTIME_DIR. The lease driver gives its children only PATH, HOME, USER, LOGNAME, LANG and TZ.
+        # XDG_RUNTIME_DIR. The lease driver passes /run/user/<uid> to its children; this fills in the same value only
+        # when it is missing, so the two cannot disagree.
         runtime = f"/run/user/{os.geteuid()}"
         if "XDG_RUNTIME_DIR" not in env and os.path.isdir(runtime):
             env["XDG_RUNTIME_DIR"] = runtime
