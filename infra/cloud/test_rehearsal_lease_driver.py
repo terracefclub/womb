@@ -193,6 +193,10 @@ class Harness(unittest.TestCase):
         original_root = driver.running_as_root
         driver.running_as_root = lambda: False  # CI runs these tests as root; the refusal has its own test
         self.addCleanup(setattr, driver, "running_as_root", original_root)
+        # The user's runtime directory (/run/user/<uid>) as on the build machine; it has its own tests.
+        runtime = mock.patch.object(driver, "runtime_dir_status", return_value=FakeStat(uid=os.getuid(), mode=0o40700))
+        runtime.start()
+        self.addCleanup(runtime.stop)
         self.planted = list(PLANTED.values())
         self.audit_baseline = BASELINE
         self.preflight_baseline = BASELINE
@@ -435,7 +439,7 @@ class HappyPath(Harness):
     def test_children_get_only_the_stated_environment(self):
         self.drive()
         expected = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": None, "USER": USER, "LOGNAME": USER,
-                    "LANG": "C.UTF-8", "TZ": "UTC"}
+                    "LANG": "C.UTF-8", "TZ": "UTC", "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
         for env in self.tools.envs:
             self.assertEqual(set(env), set(expected))
             self.assertEqual({k: v for k, v in env.items() if k != "HOME"},
@@ -1576,6 +1580,40 @@ class UnreadableTools(Harness):
         tool = driver.resolve_tool(str(self.sbin / "sudo"), str(self.tmp / "store"))
         self.assertEqual(tool["sha256"], driver.sha256_file(os.path.realpath(self.sbin / "sudo")))
         self.assertNotIn("attributes", tool)
+
+
+class UserManager(Harness):
+    refused = Refusals.refused
+
+    """`systemctl --user` needs XDG_RUNTIME_DIR, which the children's bare environment lacked (chain at 48a6819,
+    2026-11-28: the plan's idle check refused with "units ... loaded (or systemctl could not tell)")."""
+
+    def test_children_get_the_users_runtime_directory_bound_into_the_plan(self):
+        env = self.config().child_env()
+        self.assertEqual(env["XDG_RUNTIME_DIR"], f"/run/user/{os.getuid()}")
+        plan = driver.make_plan(self.config(), self.tools, FIXED)
+        self.assertEqual(plan["inputs"]["childEnvironment"]["XDG_RUNTIME_DIR"], f"/run/user/{os.getuid()}")
+        idle = [env for (label, _), env in zip(self.tools.calls, self.tools.envs) if label == "idle-units"]
+        self.assertTrue(idle and all(env["XDG_RUNTIME_DIR"] == f"/run/user/{os.getuid()}" for env in idle))
+
+    def test_a_missing_or_foreign_runtime_directory_is_refused_by_name(self):
+        for status, text in ((OSError(2, "missing"), "does not exist"),
+                             (FakeStat(uid=os.getuid() + 1, mode=0o40700), "is not a private directory owned by this user"),
+                             (FakeStat(uid=os.getuid(), mode=0o40755), "is not a private directory owned by this user"),
+                             (FakeStat(uid=os.getuid(), mode=0o100600), "is not a private directory owned by this user")):
+            with self.subTest(text=text), mock.patch.object(driver, "runtime_dir_status",
+                                                            **({"side_effect": status} if isinstance(status, OSError)
+                                                               else {"return_value": status})):
+                self.refused(f"/run/user/{os.getuid()} " + text)
+                self.assertNotIn("XDG_RUNTIME_DIR", self.config().child_env())
+
+    def test_loaded_units_are_named_and_a_failed_listing_says_so(self):
+        self.tools.overrides["idle-units"] = lambda argv: (0, b"terrace-lease-sftp-0123456789abcdef.service loaded active running x\n")
+        self.refused(r"builder not idle: system units of a lease are loaded: terrace-lease-sftp-0123456789abcdef\.service$")
+        self.tools.overrides["idle-units"] = lambda argv: ((1, b"Failed to connect to user scope bus via local transport\n")
+                                                           if "--user" in argv else (0, b""))
+        self.refused(r"`systemctl --user list-units` could not tell whether user units of a lease are loaded "
+                     r"\(exit 1: Failed to connect to user scope bus via local transport\)")
 
 
 class Draining(unittest.TestCase):

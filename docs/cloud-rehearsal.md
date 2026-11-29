@@ -520,9 +520,9 @@ document says so:
   wrapper's; the driver guards only "no writer timer within 10 minutes" before each
   update step.
 - One activation is signed by the spare key only: V2, in step 5.3.
-- The driver gives the SFTP helper `XDG_RUNTIME_DIR=/run/user/<uid>` when its
-  environment lacks it: the lease driver passes its children only `PATH`, `HOME`,
-  `USER`, `LOGNAME`, `LANG` and `TZ`, and `systemctl --user` needs it.
+- `systemctl --user` (the SFTP helper) needs `XDG_RUNTIME_DIR`. The lease driver
+  passes `/run/user/<uid>` to every child (below); this driver derives the same value
+  only when it is missing, so the two cannot disagree.
 
 ## VM rehearsal of the host steps
 
@@ -761,8 +761,13 @@ not used. No sudo argument comes from an input file: the unit names derive from 
 user from the process's own uid, and the rest are fixed. The driver itself refuses to run as root.
 
 **Environment.** Every child gets exactly `PATH` (from `--child-path`, which must contain `sudo` for the timer tool,
-`ssh`, `ssh-keygen`, `nix`, `bash` and `curl` for the tools), `HOME`, `USER`, `LOGNAME`, `LANG=C.UTF-8` and `TZ=UTC`,
-nothing inherited. Python tools run with `-E -s -B` (not `-I`: it implies `-P`, which drops a tool's own directory
+`ssh`, `ssh-keygen`, `nix`, `bash` and `curl` for the tools), `HOME`, `USER`, `LOGNAME`, `LANG=C.UTF-8`, `TZ=UTC` and
+`XDG_RUNTIME_DIR=/run/user/<uid>`, nothing inherited. The last one reaches the user's systemd manager (`systemctl
+--user` in the plan's idle check, the teardown's unit check and the SFTP helper); `plan` refuses, naming the cause, when
+that directory is missing, not owned by the user or open to others, and the value is part of the plan's digest.
+Before 2026-11-29 it was missing, and the idle check could never pass on a real machine (`systemctl --user` fails
+without it); the idle check now names loaded units, and says separately when `systemctl` could not tell (its exit code
+and first line). Python tools run with `-E -s -B` (not `-I`: it implies `-P`, which drops a tool's own directory
 from `sys.path` and breaks every sibling import). Every executable is given by absolute path and resolved once at
 plan time to its real path, with its sha256 when it is outside the Nix store. A tool outside the store that
 cannot be read cannot be hashed: the NixOS setuid wrapper `/run/wrappers/bin/sudo` (mode 4511) is one, and

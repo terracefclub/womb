@@ -401,7 +401,7 @@ class SignalTest(unittest.TestCase):
         """)
         for sig in (signal.SIGTERM, signal.SIGHUP):
             with self.subTest(signal=sig.name):
-                process = subprocess.Popen([sys.executable, "-c", child], stdout=subprocess.PIPE, text=True)
+                process = subprocess.Popen([sys.executable, "-B", "-c", child], stdout=subprocess.PIPE, text=True)
                 self.assertEqual(process.stdout.readline().strip(), "ready")
                 process.send_signal(sig)
                 out, _ = process.communicate(timeout=20)

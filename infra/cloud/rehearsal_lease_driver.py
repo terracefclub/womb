@@ -361,10 +361,38 @@ class Config:
         return max(0.05, seconds * self.bound_scale)
 
     def child_env(self):
-        """The whole environment of every child: nothing inherited beyond these names."""
+        """The whole environment of every child: nothing inherited beyond these names. XDG_RUNTIME_DIR reaches the
+        user's systemd manager (`systemctl --user`, here and in the SFTP helper the host steps start); it is
+        /run/user/<uid>, present only when that directory checks out (the plan refuses otherwise, user_runtime_dir).
+        The host-steps driver derives the same value only when it is missing, so the two never disagree."""
         home = pwd.getpwuid(os.getuid()).pw_dir
-        return {"PATH": self.child_path or "/run/wrappers/bin:" + str(SYSTEMD), "HOME": home, "USER": self.user,
-                "LOGNAME": self.user, "LANG": "C.UTF-8", "TZ": "UTC"}
+        env = {"PATH": self.child_path or "/run/wrappers/bin:" + str(SYSTEMD), "HOME": home, "USER": self.user,
+               "LOGNAME": self.user, "LANG": "C.UTF-8", "TZ": "UTC"}
+        try:
+            env["XDG_RUNTIME_DIR"] = user_runtime_dir()
+        except Refused:
+            pass  # check_inputs refuses the plan; a teardown keeps going without it (its user-unit checks then fail closed)
+        return env
+
+
+def runtime_dir_status(path):
+    """os.stat, one seam for the tests."""
+    return os.stat(path)
+
+
+def user_runtime_dir():
+    """/run/user/<uid>: the user's systemd manager listens there. A directory owned by this user, writable by nobody
+    else, or Refused naming the cause."""
+    path = f"/run/user/{os.getuid()}"
+    try:
+        info = runtime_dir_status(path)
+    except OSError:
+        raise Refused(f"{path} does not exist: this user has no systemd user manager running (log in once, or enable "
+                      "lingering for the user), so `systemctl --user` cannot be reached") from None
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise Refused(f"{path} is not a private directory owned by this user, so it is not this user's runtime "
+                      "directory for `systemctl --user`")
+    return path
 
 
 def parse_baseline(text):
@@ -756,6 +784,8 @@ def check_inputs(cfg, runner, *, at_run=False):
 
     if running_as_root():
         raise Refused("refusing to run as root: run as the operator account (the bounded units drop to it)")
+    runtime = user_runtime_dir()
+    ok("user systemd manager", f"XDG_RUNTIME_DIR={runtime} for every child (`systemctl --user` here and in the SFTP helper)")
     R = private_run_directory(cfg.run_directory)
     for name in FRESH_NAMES:
         if os.path.lexists(R / name):
@@ -912,9 +942,15 @@ def idle_checks(cfg, runner):
         code, output = runner.run([SYSTEMCTL, *scope, "list-units", "--plain",
                                    "--no-legend", "terrace-cloud-*", "terrace-lease-sftp-*"], 30, label="idle-units",
                                   env=cfg.child_env(), cwd=str(cfg.run_directory))
-        if code or output.strip():
-            raise Refused(f"builder not idle: {'user' if scope else 'system'} units of a lease are loaded "
-                          "(or systemctl could not tell)")
+        text = output.decode("utf-8", "replace") if isinstance(output, bytes) else str(output)
+        where = "user" if scope else "system"
+        if code:
+            first = (text.strip().splitlines() or ["(no output)"])[0][:200]
+            raise Refused(f"builder not idle: `systemctl{' --user' if scope else ''} list-units` could not tell whether "
+                          f"{where} units of a lease are loaded (exit {code}: {first})")
+        if text.strip():
+            names = " ".join(line.split()[0] for line in text.strip().splitlines() if line.split())
+            raise Refused(f"builder not idle: {where} units of a lease are loaded: {names}")
     checks.append({"check": "builder units", "result": "pass", "detail": "no terrace-cloud-*/terrace-lease-sftp-* unit"})
     if cfg.queue_command:
         code, _ = runner.run([cfg.queue_command], 60, label="idle-queue", env=cfg.child_env(), cwd=str(cfg.run_directory))
@@ -1592,8 +1628,8 @@ class Driver:
             idle_checks(Config(run_directory=self.R, source=self.cfg.source, user=self.cfg.user,
                                child_path=self.cfg.child_path), self.runner)
             return True
-        except Refused:
-            self.say("units of a lease remain loaded on this machine (or systemctl could not tell)", self.err)
+        except Refused as refusal:
+            self.say(str(refusal), self.err)
             return False
 
     def close(self, code, failed, pointer):
