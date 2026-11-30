@@ -147,7 +147,15 @@ MUTANTS = (
     ("request rejection reads the error body without a deadline", LEASE,
      "                if time.monotonic() >= deadline:", "                if False:"),
     ("request rejection lets a recursion error escape", LEASE,
-     "except (OSError, ValueError, KeyError, TypeError, RecursionError):", "except (OSError, ValueError, KeyError, TypeError):"),
+     "except (OSError, ValueError, KeyError, TypeError, RecursionError, AttributeError, http.client.HTTPException):",
+     "except (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException):"),
+    ("request rejection lets a truncated chunked body escape", LEASE,
+     "except (OSError, ValueError, KeyError, TypeError, RecursionError, AttributeError, http.client.HTTPException):",
+     "except (OSError, ValueError, KeyError, TypeError, RecursionError, AttributeError):"),
+    ("request rejection falls back to read when there is no read1", LEASE,
+     "error.read1(min(1024, ERROR_BODY_LIMIT + 1 - size))", "error.read(min(1024, ERROR_BODY_LIMIT + 1 - size))"),
+    ("request rejection spins on an empty chunk", LEASE,
+     "                if not chunk:\n                    break", "                if not chunk:\n                    continue"),
     ("request rejection echoes a code that contains the token", LEASE,
      " and token not in code and code not in token:", " and code not in token:"),
     ("request rejection echoes a code contained in the token", LEASE,
@@ -302,7 +310,10 @@ def copy_tree(target):
 
 def passes(tree):
     for test in TESTS:
-        result = subprocess.run([sys.executable, "-B", str(tree / test)], cwd=tree, capture_output=True, timeout=600)
+        try:
+            result = subprocess.run([sys.executable, "-B", str(tree / test)], cwd=tree, capture_output=True, timeout=600)
+        except subprocess.TimeoutExpired:
+            return False  # a mutant that hangs the tests is caught
         if result.returncode:
             return False
     return True

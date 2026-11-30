@@ -752,7 +752,7 @@ it is listed but not available now; a deprecation of the type or of its entry in
 printed as a note (any `deprecation` value other than null counts, including `{}` and `false`). This replaces the
 datacenters listing the first version used: the provider removed that endpoint on 2026-10-01 and it answers HTTP 410.
 The provider calls `available` only an indicator, not a guarantee. A refused provider request
-now names its HTTP status and, when well formed, the provider's error code, nothing else of the response (the error body is read for at most 3 seconds and 8 KiB). The driver calls it at 0.8, before anything is armed, and again right before the cohort preview. **Passing
+now names its HTTP status and, when well formed, the provider's error code, nothing else of the response (the error body is read for about 3 seconds plus at most one socket timeout of 8 seconds, so roughly 11 seconds in the worst case, and at most 8 KiB). The driver calls it at 0.8, before anything is armed, and again right before the cohort preview. **Passing
 it does not guarantee that the create succeeds**: stock can change in between, and a create that fails after its
 dispatch still ends in the documented unresolved-dispatch state, in which cleanup cannot verify absence and disarm
 stays refused (see the table below).

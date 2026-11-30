@@ -3,6 +3,7 @@
 import argparse
 import base64
 import fcntl
+import http.client
 import hashlib
 import json
 import os
@@ -287,10 +288,12 @@ class Api:
     def failure(self, error):
         """Rejection text: the HTTP status and a well-formed error code only; nothing else of the response.
 
-        The error body is read in chunks under one monotonic deadline of ERROR_BODY_SECONDS (3 s in all, checked
-        between reads, so a body dripping bytes cannot hold the rejection) and a cap of ERROR_BODY_LIMIT (8 KiB;
-        the provider's real error body is about 250 bytes). On the deadline, the cap or any read or parse
-        error the text carries the status only. The code must also be neither contained in nor containing the token.
+        The error body is read with read1 (one socket receive per call, never a loop over receives) under one
+        monotonic deadline of ERROR_BODY_SECONDS (3 s) checked between reads, and a cap of ERROR_BODY_LIMIT
+        (8 KiB; the provider's real error body is about 250 bytes). The worst case is therefore about
+        ERROR_BODY_SECONDS plus one socket timeout (8 s), roughly 11 s, for the body of one rejection. On the
+        deadline, the cap, a response without read1, a truncated body or any read or parse error the text
+        carries the status only. The code must also be neither contained in nor containing the token.
         """
         text = f"provider request failed (HTTP {int(error.code)}"
         deadline = time.monotonic() + ERROR_BODY_SECONDS
@@ -299,7 +302,7 @@ class Api:
             while True:
                 if time.monotonic() >= deadline:
                     raise TimeoutError
-                chunk = error.read(min(1024, ERROR_BODY_LIMIT + 1 - size))
+                chunk = error.read1(min(1024, ERROR_BODY_LIMIT + 1 - size))
                 if not chunk:
                     break
                 size += len(chunk)
@@ -307,7 +310,7 @@ class Api:
                     raise ValueError
                 chunks.append(chunk)
             code = json.loads(b"".join(chunks))["error"]["code"]
-        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, AttributeError, http.client.HTTPException):
             code = None
         token = self.token.lower()
         if type(code) is str and re.fullmatch(r"[a-z0-9_]{1,64}", code) and token not in code and code not in token:

@@ -1,10 +1,13 @@
 import contextlib
 import copy
 import hashlib
+import http.client
 import io
 import json
 import os
+import socket
 import sys
+import threading
 from pathlib import Path
 import tempfile
 import time
@@ -341,8 +344,8 @@ class FailingOpener:
 
     def open(self, request, timeout):
         stream = io.BytesIO(self.body)
-        read = stream.read
-        stream.read = lambda *args: self.reads.append(args) or read(*args)
+        read1 = stream.read1
+        stream.read1 = lambda *args: self.reads.append(args) or read1(*args)
         raise HTTPError(request.full_url, self.status, "x", {"X-Echo": "t" * 32}, stream)
 
 
@@ -436,7 +439,7 @@ class RequestFailureTest(unittest.TestCase):
             def __init__(self, body):
                 self.body = io.BytesIO(body)
 
-            def read(self, n=-1):
+            def read1(self, n=-1):
                 reads.append(n)
                 clock[0] += 1.0
                 return self.body.read(1)
@@ -449,8 +452,10 @@ class RequestFailureTest(unittest.TestCase):
                 self.failing_api(400, Drip(body)).request("x")
             self.assertEqual(str(caught.exception), "provider request failed (HTTP 400)")
             self.assertLessEqual(len(reads), int(lease.ERROR_BODY_SECONDS) + 1)
-            # The same body, on a clock that does not move, is read to the end.
-            lease.time.monotonic = lambda: 1000.0
+            # The same body, on a clock that barely moves, is read to the end.
+            clock[0] = 1000.0
+            tick = iter(range(10 ** 6))
+            lease.time.monotonic = lambda: 1000.0 + next(tick) * 1e-6
             with self.assertRaises(lease.Rejected) as caught:
                 self.failing_api(400, Drip(body)).request("x")
             self.assertEqual(str(caught.exception), "provider request failed (HTTP 400, slow_code)")
@@ -472,6 +477,102 @@ class RequestFailureTest(unittest.TestCase):
             lease.json.loads = original
         self.assertEqual(str(caught.exception), "provider request failed (HTTP 400)")
 
+    def test_empty_and_truncated_bodies_return_promptly(self):
+        clock = [1000.0]
+        reads = []
+
+        class Stream:
+            closed = False
+
+            def __init__(self, chunks):
+                self.chunks = list(chunks)
+
+            def close(self):
+                pass
+
+            def read1(self, n=-1):
+                reads.append(n)
+                clock[0] += 1.0
+                return self.chunks.pop(0) if self.chunks else b""
+
+        original = lease.time.monotonic
+        lease.time.monotonic = lambda: clock[0]
+        try:
+            for chunks, count in (([], 1), ([b'{"error": {"code": "ab'], 2)):
+                reads[:] = []
+                with self.assertRaises(lease.Rejected) as caught:
+                    self.failing_api(400, Stream(chunks)).request("x")
+                self.assertEqual(str(caught.exception), "provider request failed (HTTP 400)")
+                self.assertEqual(len(reads), count)
+        finally:
+            lease.time.monotonic = original
+
+    def test_response_without_read1_gives_the_status_only(self):
+        class Plain:
+            closed = False
+
+            def close(self):
+                pass
+
+            def read(self, n=-1):
+                return self.GONE
+
+        Plain.GONE = self.GONE
+        for stream in (Plain(), None):
+            with self.assertRaises(lease.Rejected) as caught:
+                self.failing_api(400, stream).request("x")
+            self.assertEqual(str(caught.exception), "provider request failed (HTTP 400)")
+
+    def response(self, raw, drip=0.0):
+        """A real http.client.HTTPResponse reading `raw` from a socketpair, optionally one byte per `drip` s."""
+        mine, theirs = socket.socketpair()
+        self.addCleanup(mine.close)
+
+        def send():
+            try:
+                theirs.sendall(raw[:raw.index(b"\r\n\r\n") + 4] if drip else raw)
+                for byte in (raw[raw.index(b"\r\n\r\n") + 4:] if drip else b""):
+                    time.sleep(drip)
+                    theirs.sendall(bytes([byte]))
+            except OSError:
+                pass
+            finally:
+                theirs.close()
+
+        threading.Thread(target=send, daemon=True).start()
+        response = http.client.HTTPResponse(mine)
+        response.begin()
+        return response
+
+    def test_truncated_chunked_body_gives_the_status_only(self):
+        raw = (b"HTTP/1.1 400 Bad\r\nTransfer-Encoding: chunked\r\n\r\n40\r\n" + b'{"error": {"code": "ab')
+        with self.assertRaises(lease.Rejected) as caught:
+            self.failing_api(400, self.response(raw)).request("x")
+        self.assertEqual(str(caught.exception), "provider request failed (HTTP 400)")
+        # The same response, complete, is read.
+        body = json.dumps({"error": {"code": "chunky"}}).encode()
+        raw = b"HTTP/1.1 400 Bad\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n0\r\n\r\n" % (len(body), body)
+        with self.assertRaises(lease.Rejected) as caught:
+            self.failing_api(400, self.response(raw)).request("x")
+        self.assertEqual(str(caught.exception), "provider request failed (HTTP 400, chunky)")
+
+    def test_a_dripping_socket_is_bounded_by_the_deadline(self):
+        body = json.dumps({"error": {"code": "slow_code"}}).encode()
+        raw = b"HTTP/1.1 400 Bad\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body)
+        original = lease.ERROR_BODY_SECONDS
+        lease.ERROR_BODY_SECONDS = 0.1
+        try:
+            response = self.response(raw, drip=0.02)
+            started = time.monotonic()
+            with self.assertRaises(lease.Rejected) as caught:
+                self.failing_api(400, response).request("x")
+            elapsed = time.monotonic() - started
+        finally:
+            lease.ERROR_BODY_SECONDS = original
+        self.assertEqual(str(caught.exception), "provider request failed (HTTP 400)")
+        # About 0.1 s of deadline plus one drip; reading to the end would take len(body) * 0.02 s (over 0.6 s).
+        self.assertLess(elapsed, 0.4)
+
     def test_read_errors_give_the_status_only(self):
         class Broken:
             closed = False
@@ -479,7 +580,7 @@ class RequestFailureTest(unittest.TestCase):
             def close(self):
                 pass
 
-            def read(self, n=-1):
+            def read1(self, n=-1):
                 raise OSError("reset")
 
         with self.assertRaises(lease.Rejected) as caught:
