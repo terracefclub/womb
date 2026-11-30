@@ -227,8 +227,35 @@ def remove_inside(run, relative):
     return True
 
 
+def file_status(path):
+    """os.stat, one seam for the tests (they do not run as root)."""
+    return os.stat(path)
+
+
+def root_only(info):
+    """Owned by root and writable by nobody else."""
+    return info.st_uid == 0 and not info.st_mode & 0o022
+
+
+def attributes_of(path, real):
+    """What binds a tool that cannot be read (a setuid wrapper such as /run/wrappers/bin/sudo, mode 4511): its
+    file attributes, accepted only when the file and every directory on its resolved path are root-owned and
+    writable by nobody else, so only root could have changed it. Re-read at `run` like a digest."""
+    info = file_status(real)
+    if not root_only(info):
+        raise Refused(f"tool {path} cannot be read, and {real} is not owned by root or is writable by group or others")
+    parent = Path(real).parent
+    for directory in (parent, *parent.parents):
+        if not root_only(file_status(directory)):
+            raise Refused(f"tool {path} cannot be read, and the directory {directory} on its resolved path is not "
+                          "owned by root or is writable by group or others")
+    return {"device": info.st_dev, "inode": info.st_ino, "mode": oct(info.st_mode), "uid": info.st_uid,
+            "gid": info.st_gid, "size": info.st_size, "mtimeNs": info.st_mtime_ns}
+
+
 def resolve_tool(path, store_dir):
-    """An executable given by absolute path, resolved once: its real path, and its sha256 unless it is in the store."""
+    """An executable given by absolute path, resolved once: its real path, and its sha256 unless it is in the store;
+    a tool outside the store that cannot be read is bound by its file attributes instead (attributes_of)."""
     if not path or not Path(path).is_absolute():
         raise Refused(f"tool {path!r} must be an absolute path")
     real = os.path.realpath(path)
@@ -237,7 +264,22 @@ def resolve_tool(path, store_dir):
     store = os.path.realpath(store_dir) + "/"
     if real.startswith(store):
         return {"path": str(path), "real": real}
-    return {"path": str(path), "real": real, "sha256": sha256_file(real)}
+    try:
+        digest = sha256_file(real)
+    except PermissionError:
+        return {"path": str(path), "real": real, "attributes": attributes_of(path, real)}
+    return {"path": str(path), "real": real, "sha256": digest}
+
+
+def tool_line(name, tool):
+    if "sha256" in tool:
+        return f"  {name}: {tool['real']} sha256 {tool['sha256']}"
+    if "attributes" in tool:
+        a = tool["attributes"]
+        return (f"  {name}: {tool['real']} bound by its FILE ATTRIBUTES, not its content (it cannot be read: a setuid "
+                f"wrapper; root-owned, it and its directories writable only by root): device {a['device']} inode "
+                f"{a['inode']} mode {a['mode']} uid {a['uid']} gid {a['gid']} size {a['size']} mtime {a['mtimeNs']} ns")
+    return f"  {name}: {tool['real']} (store)"
 
 
 def directory_identity(path, store_dir):
@@ -319,10 +361,38 @@ class Config:
         return max(0.05, seconds * self.bound_scale)
 
     def child_env(self):
-        """The whole environment of every child: nothing inherited beyond these names."""
+        """The whole environment of every child: nothing inherited beyond these names. XDG_RUNTIME_DIR reaches the
+        user's systemd manager (`systemctl --user`, here and in the SFTP helper the host steps start); it is
+        /run/user/<uid>, present only when that directory checks out (the plan refuses otherwise, user_runtime_dir).
+        The host-steps driver derives the same value only when it is missing, so the two never disagree."""
         home = pwd.getpwuid(os.getuid()).pw_dir
-        return {"PATH": self.child_path or "/run/wrappers/bin:" + str(SYSTEMD), "HOME": home, "USER": self.user,
-                "LOGNAME": self.user, "LANG": "C.UTF-8", "TZ": "UTC"}
+        env = {"PATH": self.child_path or "/run/wrappers/bin:" + str(SYSTEMD), "HOME": home, "USER": self.user,
+               "LOGNAME": self.user, "LANG": "C.UTF-8", "TZ": "UTC"}
+        try:
+            env["XDG_RUNTIME_DIR"] = user_runtime_dir()
+        except Refused:
+            pass  # check_inputs refuses the plan; a teardown keeps going without it (its user-unit checks then fail closed)
+        return env
+
+
+def runtime_dir_status(path):
+    """os.stat, one seam for the tests."""
+    return os.stat(path)
+
+
+def user_runtime_dir():
+    """/run/user/<uid>: the user's systemd manager listens there. A directory owned by this user, writable by nobody
+    else, or Refused naming the cause."""
+    path = f"/run/user/{os.getuid()}"
+    try:
+        info = runtime_dir_status(path)
+    except OSError:
+        raise Refused(f"{path} does not exist: this user has no systemd user manager running (log in once, or enable "
+                      "lingering for the user), so `systemctl --user` cannot be reached") from None
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise Refused(f"{path} is not a private directory owned by this user, so it is not this user's runtime "
+                      "directory for `systemctl --user`")
+    return path
 
 
 def parse_baseline(text):
@@ -714,6 +784,8 @@ def check_inputs(cfg, runner, *, at_run=False):
 
     if running_as_root():
         raise Refused("refusing to run as root: run as the operator account (the bounded units drop to it)")
+    runtime = user_runtime_dir()
+    ok("user systemd manager", f"XDG_RUNTIME_DIR={runtime} for every child (`systemctl --user` here and in the SFTP helper)")
     R = private_run_directory(cfg.run_directory)
     for name in FRESH_NAMES:
         if os.path.lexists(R / name):
@@ -818,10 +890,26 @@ def check_inputs(cfg, runner, *, at_run=False):
     if (not isinstance(variants, dict) or set(variants) != set(names) or variants["v0"] != outputs["system"]
             or not all(isinstance(v, str) and rescue_install.STORE.fullmatch(v) for v in variants.values())):
         raise Refused("G6: variants are not lease-host.nix's `variants` for this install")
-    paths = [outputs["system"], outputs["disko"], outputs["installer"], *(variants[n] for n in names[1:])]
+    labelled = [("V0 system (install)", outputs["system"]), ("Disko script (install)", outputs["disko"]),
+                ("installer (install)", outputs["installer"]), *((f"variant {n}", variants[n]) for n in names[1:])]
+    paths = [path for _, path in labelled]
+    # Nix picks the command by the name it is called by: the resolved `nix` binary given as --nix-store is `nix`,
+    # which has no --check-validity (seen in the integration check, 2026-11-28).
+    if Path(cfg.nix_store).name != "nix-store":
+        raise Refused(f"--nix-store {cfg.nix_store} is not called nix-store: give the nix-store link itself (Nix selects "
+                      "the command by the name it is called by), not the path it resolves to")
     code, _ = runner.run([cfg.nix_store, "--check-validity", *paths], 120, label="plan-store-validity", env=env, cwd=str(R))
     if code:
-        raise Refused("G6: a prestaged store path is missing (a build would be needed inside the lease)")
+        missing = []
+        for role, path in labelled:
+            single, _ = runner.run([cfg.nix_store, "--check-validity", path], 60, label="plan-store-validity-path",
+                                   env=env, cwd=str(R))[:2]
+            if single:
+                missing.append(f"{role} {path}")
+        raise Refused("G6: prestaged store paths missing or not valid on this machine (a build would be needed inside "
+                      "the lease): " + ("; ".join(missing) if missing else "none singly; the set check failed (is "
+                                        "--nix-store working?)") + ". Build `install` and `variants` of "
+                      "lease-host.nix as the out-links RUN/lease and RUN/variants (step 0.7)")
     for link in (cfg.install_outputs, cfg.variants):
         code, output = runner.run([cfg.nix_store, "--query", "--roots", os.path.realpath(link)], 120,
                                   label="plan-store-roots", env=env, cwd=str(R))
@@ -854,9 +942,15 @@ def idle_checks(cfg, runner):
         code, output = runner.run([SYSTEMCTL, *scope, "list-units", "--plain",
                                    "--no-legend", "terrace-cloud-*", "terrace-lease-sftp-*"], 30, label="idle-units",
                                   env=cfg.child_env(), cwd=str(cfg.run_directory))
-        if code or output.strip():
-            raise Refused(f"builder not idle: {'user' if scope else 'system'} units of a lease are loaded "
-                          "(or systemctl could not tell)")
+        text = output.decode("utf-8", "replace") if isinstance(output, bytes) else str(output)
+        where = "user" if scope else "system"
+        if code:
+            first = (text.strip().splitlines() or ["(no output)"])[0][:200]
+            raise Refused(f"builder not idle: `systemctl{' --user' if scope else ''} list-units` could not tell whether "
+                          f"{where} units of a lease are loaded (exit {code}: {first})")
+        if text.strip():
+            names = " ".join(line.split()[0] for line in text.strip().splitlines() if line.split())
+            raise Refused(f"builder not idle: {where} units of a lease are loaded: {names}")
     checks.append({"check": "builder units", "result": "pass", "detail": "no terrace-cloud-*/terrace-lease-sftp-* unit"})
     if cfg.queue_command:
         code, _ = runner.run([cfg.queue_command], 60, label="idle-queue", env=cfg.child_env(), cwd=str(cfg.run_directory))
@@ -883,6 +977,28 @@ def make_plan(cfg, runner, start, *, at_run=False):
                        "plannedEnd": stamp(end), "expiresAt": stamp(start + PRE_ARM_SECONDS + LEASE_SECONDS),
                        "forbidden": [SWEEP[2], BLOCK[2]]},
             "checks": checks}
+
+
+def changed_tools(approved, current):
+    """Which tools' bindings changed, and in what (field names only). A reboot or a system switch of the build machine
+    rebuilds /run/wrappers, so a setuid wrapper bound by its attributes changes device, inode and mtime: make and
+    approve the plan again."""
+    before = approved.get("inputs", {}).get("tools", {})
+    after = current.get("inputs", {}).get("tools", {})
+    parts = []
+    for name in sorted(set(before) | set(after)):
+        old, new = before.get(name, {}), after.get(name, {})
+        if old == new:
+            continue
+        fields = sorted(key for key in set(old) | set(new) if key != "attributes" and old.get(key) != new.get(key))
+        if "attributes" in old or "attributes" in new:
+            a, b = old.get("attributes") or {}, new.get("attributes") or {}
+            fields += sorted(f"attributes.{key}" for key in set(a) | set(b) if a.get(key) != b.get(key))
+        parts.append(f"{name} ({', '.join(fields) or 'binding'})")
+    if not parts:
+        return ""
+    return ("; tools whose binding changed: " + "; ".join(parts) + ". A reboot or system update of the build machine "
+            "rebuilds the setuid wrappers: make and approve the plan again")
 
 
 def approval_view(plan):
@@ -913,8 +1029,7 @@ def render_plan(plan, digest):
              "Variants: " + ", ".join(f"{k} {v}" for k, v in inputs["variants"].items()),
              f"Kexec archive: {inputs['kexecArchive']} sha256 {inputs['kexecSha256']}",
              "Tools (resolved now; a different binary at run time is refused):"]
-    lines += [f"  {name}: {t['real']}" + (f" sha256 {t['sha256']}" if "sha256" in t else " (store)")
-              for name, t in inputs["tools"].items()]
+    lines += [tool_line(name, t) for name, t in inputs["tools"].items()]
     lines.append(f"Children's whole environment: {inputs['childEnvironment']}; bounded units PATH {inputs['unitPath']}")
     lines.append("Checks:")
     lines += [f"  [{c['result']}] {c['check']}: {c['detail']}" for c in plan["checks"]]
@@ -1245,7 +1360,8 @@ class Driver:
         approved = json.loads(data)
         current = make_plan(self.cfg, self.runner, self.now())
         if approval_view(current) != approval_view(approved):
-            raise Refused("inputs, tools, steps or teardown changed since the plan was approved")
+            raise Refused("inputs, tools, steps or teardown changed since the plan was approved"
+                          + changed_tools(approved, current))
         return current
 
     def armed(self):
@@ -1512,8 +1628,8 @@ class Driver:
             idle_checks(Config(run_directory=self.R, source=self.cfg.source, user=self.cfg.user,
                                child_path=self.cfg.child_path), self.runner)
             return True
-        except Refused:
-            self.say("units of a lease remain loaded on this machine (or systemctl could not tell)", self.err)
+        except Refused as refusal:
+            self.say(str(refusal), self.err)
             return False
 
     def close(self, code, failed, pointer):

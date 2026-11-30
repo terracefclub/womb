@@ -23,6 +23,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 import rehearsal_apply as apply
 import rehearsal_lease as lease
@@ -192,6 +193,10 @@ class Harness(unittest.TestCase):
         original_root = driver.running_as_root
         driver.running_as_root = lambda: False  # CI runs these tests as root; the refusal has its own test
         self.addCleanup(setattr, driver, "running_as_root", original_root)
+        # The user's runtime directory (/run/user/<uid>) as on the build machine; it has its own tests.
+        runtime = mock.patch.object(driver, "runtime_dir_status", return_value=FakeStat(uid=os.getuid(), mode=0o40700))
+        runtime.start()
+        self.addCleanup(runtime.stop)
         self.planted = list(PLANTED.values())
         self.audit_baseline = BASELINE
         self.preflight_baseline = BASELINE
@@ -434,7 +439,7 @@ class HappyPath(Harness):
     def test_children_get_only_the_stated_environment(self):
         self.drive()
         expected = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": None, "USER": USER, "LOGNAME": USER,
-                    "LANG": "C.UTF-8", "TZ": "UTC"}
+                    "LANG": "C.UTF-8", "TZ": "UTC", "XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
         for env in self.tools.envs:
             self.assertEqual(set(env), set(expected))
             self.assertEqual({k: v for k, v in env.items() if k != "HOME"},
@@ -1068,8 +1073,28 @@ class Refusals(Harness):
 
     def test_store_path_refusals(self):
         self.tools.fail["plan-store-validity"] = 1
-        self.refused("G6: a prestaged store path is missing")
-        del self.tools.fail["plan-store-validity"]
+        self.tools.overrides["plan-store-validity-path"] = lambda argv: (1 if argv[-1] == VARIANTS["v3"] else 0, b"")
+        self.refused(r"G6: prestaged store paths missing or not valid .*: variant v3 " + re.escape(VARIANTS["v3"])
+                     + r"\. Build `install` and `variants`")
+        self.tools.overrides["plan-store-validity-path"] = lambda argv: (1 if argv[-1] in (SYSTEM, DISKO) else 0, b"")
+        self.refused(r": V0 system \(install\) .*; Disko script \(install\) ")
+        del self.tools.fail["plan-store-validity"], self.tools.overrides["plan-store-validity-path"]
+        self.refused("is not called nix-store", self.config(nix_store=str(self.bin / "nix")))
+        # The set check fails but every single path checks out: still refused, and the singles ran with the bound tool.
+        self.tools.fail["plan-store-validity"] = 1
+        self.tools.overrides["plan-store-validity-path"] = lambda argv: (0, b"")
+        self.refused(r"G6: .*none singly; the set check failed")
+        singles = [argv for label, argv in self.tools.calls if label == "plan-store-validity-path"]
+        self.assertTrue(singles and all(argv[0] == str(self.bin / "nix-store") and argv[1] == "--check-validity"
+                                        for argv in singles))
+        del self.tools.fail["plan-store-validity"], self.tools.overrides["plan-store-validity-path"]
+
+    def test_a_link_named_nix_store_to_the_multicall_binary_is_accepted(self):
+        links = self.tmp / "links"
+        links.mkdir()
+        (links / "nix-store").symlink_to(self.bin / "nix")
+        plan = driver.make_plan(self.config(nix_store=str(links / "nix-store")), self.tools, FIXED)
+        self.assertEqual(plan["inputs"]["tools"]["nix_store"]["path"], str(links / "nix-store"))
         self.tools.overrides["plan-store-roots"] = lambda argv: (0, b"/elsewhere -> x\n")
         self.refused("G6: lease is not a GC root")
         del self.tools.overrides["plan-store-roots"]
@@ -1434,6 +1459,180 @@ class Verification(Harness):
                 finally:
                     undo()
                 self.assertIn("changed since the plan", self.err.getvalue())
+
+
+class FakeStat:
+    def __init__(self, uid=0, mode=0o104511, ino=7, mtime=1_000_000_000, dev=1, gid=0, size=1234):
+        self.st_uid, self.st_mode, self.st_ino, self.st_mtime_ns = uid, mode, ino, mtime
+        self.st_dev, self.st_gid, self.st_size = dev, gid, size
+
+
+class UnreadableTools(Harness):
+    """A setuid wrapper (NixOS /run/wrappers/bin/sudo, mode 4511) cannot be read, so it cannot be hashed: it is bound
+    by its file attributes, only when it and every directory on its resolved path are root-owned and not writable by
+    group or others. Tests do not run as root: the unreadable file and its root ownership are stand-ins."""
+
+    def unreadable(self, file_stat=None, directory_stat=None):
+        sudo = os.path.realpath(self.sbin / "sudo")
+        real_hash = driver.sha256_file
+        stats = {"file": file_stat or FakeStat(), "dir": directory_stat or (lambda path: FakeStat(mode=0o40755))}
+
+        def sha(path):
+            if os.path.realpath(path) == sudo:
+                raise PermissionError(13, "Permission denied")
+            return real_hash(path)
+
+        def status(path):
+            if os.path.realpath(path) == sudo:
+                return stats["file"]
+            return stats["dir"](path)
+        patches = [mock.patch.object(driver, "sha256_file", side_effect=sha),
+                   mock.patch.object(driver, "file_status", side_effect=status)]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        return stats
+
+    def test_root_owned_unreadable_tool_is_bound_by_its_attributes(self):
+        self.unreadable()
+        tool = driver.resolve_tool(str(self.sbin / "sudo"), str(self.tmp / "store"))
+        self.assertNotIn("sha256", tool)
+        self.assertEqual(tool["attributes"], {"device": 1, "inode": 7, "mode": oct(0o104511), "uid": 0, "gid": 0,
+                                              "size": 1234, "mtimeNs": 1_000_000_000})
+        line = driver.tool_line("sudo", tool)
+        self.assertIn("bound by its FILE ATTRIBUTES, not its content", line)
+        self.assertIn("cannot be read", line)
+        text = driver.render_plan(driver.make_plan(self.config(), self.tools, FIXED), "f" * 64)
+        self.assertIn(f"sudo: {os.path.realpath(self.sbin / 'sudo')} bound by its FILE ATTRIBUTES", text)
+
+    def test_a_changed_inode_or_mtime_between_plan_and_run_refuses(self):
+        for field, value in (("st_ino", 8), ("st_mtime_ns", 2_000_000_000), ("st_mode", 0o100511)):
+            with self.subTest(field=field):
+                self.setUp()
+                stats = self.unreadable()
+                cfg = self.config()
+                digest = self.plan(cfg)
+                setattr(stats["file"], field, value)
+                d = driver.Driver(self.config(), self.tools, out=self.out, err=self.err, now=lambda: FIXED)
+                self.assertEqual(d.run(digest), driver.EXIT_INPUTS)
+                self.assertIn("changed since the plan", self.err.getvalue())
+
+    def test_a_group_writable_directory_on_the_path_refuses(self):
+        sbin = os.path.realpath(self.sbin)
+        self.unreadable(directory_stat=lambda path: FakeStat(mode=0o40775 if os.path.realpath(path) == sbin else 0o40755))
+        with self.assertRaises(driver.Refused) as caught:
+            driver.resolve_tool(str(self.sbin / "sudo"), str(self.tmp / "store"))
+        self.assertIn(f"the directory {sbin} on its resolved path", str(caught.exception))
+
+    def test_a_bad_grandparent_or_world_writable_directory_refuses(self):
+        for which, mode in (("grandparent", 0o40755), ("grandparent", 0o40757), ("parent", 0o40757)):
+            with self.subTest(directory=which, mode=oct(mode)):
+                self.setUp()
+                sbin = Path(os.path.realpath(self.sbin))
+                bad = sbin.parent if which == "grandparent" else sbin
+                uid = 1000 if mode == 0o40755 else 0
+                self.unreadable(directory_stat=lambda path, bad=bad, mode=mode, uid=uid:
+                                FakeStat(uid=uid, mode=mode) if Path(os.path.realpath(path)) == bad else FakeStat(mode=0o40755))
+                with self.assertRaises(driver.Refused) as caught:
+                    driver.resolve_tool(str(self.sbin / "sudo"), str(self.tmp / "store"))
+                self.assertIn(f"the directory {bad} on its resolved path", str(caught.exception))
+
+    def test_a_world_writable_unreadable_file_refuses(self):
+        self.unreadable(file_stat=FakeStat(mode=0o104517))
+        with self.assertRaises(driver.Refused):
+            driver.resolve_tool(str(self.sbin / "sudo"), str(self.tmp / "store"))
+
+    def test_only_permission_denied_selects_the_attribute_form(self):
+        sudo = os.path.realpath(self.sbin / "sudo")
+
+        def missing(path):
+            raise FileNotFoundError(2, "gone")
+        with mock.patch.object(driver, "sha256_file", side_effect=missing), \
+                mock.patch.object(driver, "file_status", return_value=FakeStat()):
+            with self.assertRaises(FileNotFoundError):
+                driver.resolve_tool(sudo, str(self.tmp / "store"))
+
+    def test_a_changed_binding_is_named_in_the_refusal(self):
+        stats = self.unreadable()
+        digest = self.plan(self.config())
+        stats["file"].st_ino = 99
+        d = driver.Driver(self.config(), self.tools, out=self.out, err=self.err, now=lambda: FIXED)
+        self.assertEqual(d.run(digest), driver.EXIT_INPUTS)
+        self.assertIn("tools whose binding changed: sudo (attributes.inode)", self.err.getvalue())
+        self.assertIn("make and approve the plan again", self.err.getvalue())
+
+    def test_a_directory_owned_by_another_user_refuses(self):
+        self.unreadable(directory_stat=lambda path: FakeStat(uid=1000, mode=0o40755))
+        with self.assertRaises(driver.Refused):
+            driver.resolve_tool(str(self.sbin / "sudo"), str(self.tmp / "store"))
+
+    def test_an_unreadable_file_not_owned_by_root_or_group_writable_refuses(self):
+        for stat_value in (FakeStat(uid=1000), FakeStat(mode=0o104531)):
+            with self.subTest(mode=oct(stat_value.st_mode), uid=stat_value.st_uid):
+                self.setUp()
+                self.unreadable(file_stat=stat_value)
+                with self.assertRaises(driver.Refused) as caught:
+                    driver.resolve_tool(str(self.sbin / "sudo"), str(self.tmp / "store"))
+                self.assertIn("cannot be read", str(caught.exception))
+                self.assertIn(str(self.sbin / "sudo"), str(caught.exception))
+
+    def test_a_readable_tool_is_still_hashed(self):
+        tool = driver.resolve_tool(str(self.sbin / "sudo"), str(self.tmp / "store"))
+        self.assertEqual(tool["sha256"], driver.sha256_file(os.path.realpath(self.sbin / "sudo")))
+        self.assertNotIn("attributes", tool)
+
+
+class UserManager(Harness):
+    """`systemctl --user` needs XDG_RUNTIME_DIR, which the children's bare environment lacked (chain at 48a6819,
+    2026-11-28: the plan's idle check refused with "units ... loaded (or systemctl could not tell)")."""
+
+    refused = Refusals.refused
+
+    def test_children_get_the_users_runtime_directory_bound_into_the_plan(self):
+        env = self.config().child_env()
+        self.assertEqual(env["XDG_RUNTIME_DIR"], f"/run/user/{os.getuid()}")
+        plan = driver.make_plan(self.config(), self.tools, FIXED)
+        self.assertEqual(plan["inputs"]["childEnvironment"]["XDG_RUNTIME_DIR"], f"/run/user/{os.getuid()}")
+        idle = [env for (label, _), env in zip(self.tools.calls, self.tools.envs) if label == "idle-units"]
+        self.assertTrue(idle and all(env["XDG_RUNTIME_DIR"] == f"/run/user/{os.getuid()}" for env in idle))
+
+    def test_a_missing_or_foreign_runtime_directory_is_refused_by_name(self):
+        for status, text in ((OSError(2, "missing"), "does not exist"),
+                             (FakeStat(uid=os.getuid() + 1, mode=0o40700), "is not a private directory owned by this user"),
+                             (FakeStat(uid=os.getuid(), mode=0o40755), "is not a private directory owned by this user"),
+                             (FakeStat(uid=os.getuid(), mode=0o40750), "is not a private directory owned by this user"),
+                             (FakeStat(uid=os.getuid(), mode=0o40705), "is not a private directory owned by this user"),
+                             (FakeStat(uid=os.getuid(), mode=0o100600), "is not a private directory owned by this user")):
+            with self.subTest(text=text), mock.patch.object(driver, "runtime_dir_status",
+                                                            **({"side_effect": status} if isinstance(status, OSError)
+                                                               else {"return_value": status})):
+                self.refused(f"/run/user/{os.getuid()} " + text)
+                self.assertNotIn("XDG_RUNTIME_DIR", self.config().child_env())
+
+    def test_only_the_first_line_of_a_failed_listing_is_quoted_and_capped(self):
+        long_line = "Failed " + "x" * 400
+        self.tools.overrides["idle-units"] = lambda argv: (1, (long_line + "\nsecond line\n").encode())
+        with self.assertRaises(driver.Refused) as caught:
+            driver.make_plan(self.config(), self.tools, FIXED)
+        message = str(caught.exception)
+        self.assertIn(long_line[:200] + ")", message)
+        self.assertNotIn(long_line[:201], message)
+        self.assertNotIn("second line", message)
+
+    def test_teardown_prints_why_its_unit_check_failed(self):
+        d = driver.Driver(self.config(), self.tools, out=self.out, err=self.err, now=lambda: FIXED)
+        self.tools.overrides["idle-units"] = lambda argv: (0, b"terrace-cloud-x-foundation-apply.service loaded active running x\n")
+        self.assertFalse(d.local_units_clear())
+        self.assertIn("builder not idle: system units of a lease are loaded: terrace-cloud-x-foundation-apply.service",
+                      self.err.getvalue())
+
+    def test_loaded_units_are_named_and_a_failed_listing_says_so(self):
+        self.tools.overrides["idle-units"] = lambda argv: (0, b"terrace-lease-sftp-0123456789abcdef.service loaded active running x\n")
+        self.refused(r"builder not idle: system units of a lease are loaded: terrace-lease-sftp-0123456789abcdef\.service$")
+        self.tools.overrides["idle-units"] = lambda argv: ((1, b"Failed to connect to user scope bus via local transport\n")
+                                                           if "--user" in argv else (0, b""))
+        self.refused(r"`systemctl --user list-units` could not tell whether user units of a lease are loaded "
+                     r"\(exit 1: Failed to connect to user scope bus via local transport\)")
 
 
 class Draining(unittest.TestCase):
