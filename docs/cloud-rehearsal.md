@@ -222,7 +222,7 @@ data migration, cutover, alerting.
 
 The owner approved one more lease (lease 6) on 2026-11-26, to install the
 **production** app profile on one Hetzner server and exercise its first boot,
-adoption, a reboot and the signed deploy path. **Lease 6 has not run.** What
+adoption, a reboot and the signed deploy path. **Lease 6 stopped at step 0.8a** (see the [driver status](#production-lease-driver-lease-6)). What
 follows is the committed install side only. It has been evaluated and built on
 the Linux builder, and the [VM rehearsal](#vm-rehearsal-of-the-host-steps) installed
 and booted them and ran every host step against them; nothing of it has run at a
@@ -353,7 +353,7 @@ the lease itself has not run.
 6 against one installed production app host over pinned SSH. The same program serves
 the VM rehearsal below and the lease: the lease wrapper (later work) adds only the
 provider's create and teardown around it. Lease 6 was approved once on 2026-11-26 and
-has not run.
+stopped at step 0.8a.
 
 ```sh
 python3 -B infra/nixos/lease_host_steps.py list            # the steps, guards, expected observations, evidence
@@ -634,7 +634,8 @@ One passing run, or a few, is not a failure rate.
 The production backup module accepts only an `sftp:` restic repository with a pinned known-hosts entry, so a lease
 that runs the production profile needs an SFTP repository the leased host can reach. `infra/cloud/rehearsal_sftp.py`
 provides one on the build machine for the length of the lease; `infra/cloud/rehearsal_sftp_probe.sh` proves its
-confinement. Lease 6 was approved once on 2026-11-26 and has not run; nothing here has touched a provider.
+confinement. Lease 6 was approved once on 2026-11-26 and stopped at step 0.8a; nothing here has touched a provider
+beyond that check.
 
 **Design.** The client key will sit on a rented machine on the public internet, so the endpoint must confine a
 holder of that key by construction, without root. A user-level `sshd` with `ForceCommand internal-sftp` cannot: there
@@ -733,8 +734,8 @@ root key, the foundation and cohort inputs, the proof nonce through `rescue_inst
 private `rehearsal_lease.py` copy the timer runs).
 
 **Status.** The driver has run only offline: unit tests with a fake tool layer and real child processes, and a
-mutation check (below). It has never contacted a provider or a host. Lease 6 was approved once on 2026-11-26 and has
-not run. Its `plan` refused until `infra/nixos/lease_host_steps.py` was on trunk; that file lands with the host
+mutation check (below). Lease 6 was approved once on 2026-11-26. It was started on 2026-11-30 and stopped at step 0.8a,
+before anything was armed or created, because the provider had removed the datacenters endpoint (HTTP 410). Its `plan` refused until `infra/nixos/lease_host_steps.py` was on trunk; that file lands with the host
 steps driver (above).
 
 **Fixed choices.** CPX42 in nbg1, `debian-13` then kexec, one IPv4, no IPv6; the single-host cohort
@@ -744,9 +745,13 @@ stops early is finished (no second attempt in the same run). The host steps star
 forwards; the driver does not.
 
 **One change to an existing tool.** `infra/cloud/rehearsal_lease.py availability --directory D --credential-file F
---server-type cpx42 --location nbg1` is new. It makes two GET listings (server types by name, datacenters), writes
-nothing (no lock file, no manifest) and exits 0 only if the type is listed as available in a datacenter of that
-location. The driver calls it at 0.8, before anything is armed, and again right before the cohort preview. **Passing
+--server-type cpx42 --location nbg1` is new. It makes one GET listing (server types by name), writes
+nothing (no lock file, no manifest) and exits 0 only if that row's `locations` lists the location with `available`
+true. It refuses separately when the type is unknown, when the location is absent from the row ("not offered") and when
+it is listed but not available now; a deprecation of the type or of its entry in the location does not refuse, and is
+printed as a note. The provider calls `available` only an indicator, so it also replaces the datacenters listing the
+first version used (the provider removed that endpoint on 2026-10-01; it answers HTTP 410). A refused provider request
+now names its HTTP status and, when well formed, the provider's error code, nothing else of the response. The driver calls it at 0.8, before anything is armed, and again right before the cohort preview. **Passing
 it does not guarantee that the create succeeds**: stock can change in between, and a create that fails after its
 dispatch still ends in the documented unresolved-dispatch state, in which cleanup cannot verify absence and disarm
 stays refused (see the table below).
