@@ -654,7 +654,7 @@ def run_steps(cfg):
                       "(run key, SSH source /32), rehearsal_lease.py copy for the timer",
              evidence="driver/receipts/0.6b.json (digests)"),
         Step("0.8a", f"availability of {SERVER_TYPE} in {LOCATION} (read-only)", tuple(availability),
-             guard="G2 token by path", expected=f"{SERVER_TYPE} listed as available in a {LOCATION} datacenter",
+             guard="G2 token by path", expected=f"{SERVER_TYPE} listed as available in {LOCATION}",
              evidence="transcript", stop="not available: stop before anything is armed (nothing to tear down)"),
         Step("0.8b", "independent read-only inventory equals the stated baseline",
              tuple(lease_tool + ["prepare", "--directory", str(R / "preflight"), "--credential-file", T,

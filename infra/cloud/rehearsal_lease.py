@@ -3,6 +3,7 @@
 import argparse
 import base64
 import fcntl
+import http.client
 import hashlib
 import json
 import os
@@ -23,6 +24,9 @@ INVENTORY = (*DELETION_ORDER, "volumes", "networks", "floating_ips", "load_balan
              "placement_groups", "certificates", "snapshots", "backups")
 PHASES = ("original", "replacement")
 ROLES = ("app", "relay")
+ERROR_BODY_LIMIT = 8 * 1024
+ERROR_BODY_SECONDS = 3.0
+LOCATION_PATTERN = r"[a-z]{3}[0-9]{0,2}"
 
 
 class Rejected(ValueError):
@@ -269,16 +273,49 @@ class Api:
             with self.opener.open(req, timeout=8) as response:
                 data = response.read(2 * 1024 * 1024 + 1)
         except HTTPError as error:
-            if (delete or missing) and error.code == 404:
-                return None
-            if error.code in (409, 423, 429) or 500 <= error.code <= 599:
-                raise Retryable("provider request retryable") from None
-            raise Rejected("provider request failed") from None
+            with error:
+                if (delete or missing) and error.code == 404:
+                    return None
+                if error.code in (409, 423, 429) or 500 <= error.code <= 599:
+                    raise Retryable("provider request retryable") from None
+                raise Rejected(self.failure(error)) from None
         except OSError:
             raise Retryable("provider connection retryable") from None
         if len(data) > 2 * 1024 * 1024:
             raise Rejected("provider response exceeds limit")
         return json.loads(data) if data else None
+
+    def failure(self, error):
+        """Rejection text: the HTTP status and a well-formed error code only; nothing else of the response.
+
+        The error body is read with read1 (one socket receive per call, never a loop over receives) under one
+        monotonic deadline of ERROR_BODY_SECONDS (3 s) checked between reads, and a cap of ERROR_BODY_LIMIT
+        (8 KiB; the provider's real error body is about 250 bytes). The worst case is therefore about
+        ERROR_BODY_SECONDS plus one socket timeout (8 s), roughly 11 s, for the body of one rejection. On the
+        deadline, the cap, a response without read1, a truncated body or any read or parse error the text
+        carries the status only. The code must also be neither contained in nor containing the token.
+        """
+        text = f"provider request failed (HTTP {int(error.code)}"
+        deadline = time.monotonic() + ERROR_BODY_SECONDS
+        try:
+            chunks, size = [], 0
+            while True:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError
+                chunk = error.read1(min(1024, ERROR_BODY_LIMIT + 1 - size))
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > ERROR_BODY_LIMIT:
+                    raise ValueError
+                chunks.append(chunk)
+            code = json.loads(b"".join(chunks))["error"]["code"]
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, AttributeError, http.client.HTTPException):
+            code = None
+        token = self.token.lower()
+        if type(code) is str and re.fullmatch(r"[a-z0-9_]{1,64}", code) and token not in code and code not in token:
+            text += ", " + code
+        return text + ")"
 
     def inventory(self):
         inventory = {}
@@ -405,33 +442,38 @@ def clean(api, manifest, phase, known, *, deadline, delay, pending=(),
 
 
 def availability(api, server_type, location):
-    """Read-only stock check: is the server type available in some datacenter of the location?
+    """Read-only stock check: does the provider list the server type in the location, and as available?
 
-    Two GET listings (server types by name, datacenters). Passing it does not guarantee that a
-    later create succeeds; stock can change between the check and the create.
+    One GET listing (server types by name); the decision comes from that row's `locations`. The provider
+    calls `available` only an indicator, so passing does not guarantee that a later create succeeds.
+    Deprecation of the type or of its entry in the location does not refuse; it is reported in `deprecated`.
     """
-    if not re.fullmatch(r"[a-z][a-z0-9]{1,15}", server_type) or not re.fullmatch(r"[a-z]{3}[0-9]{1,2}", location):
+    if not re.fullmatch(r"[a-z][a-z0-9]{1,15}", server_type) or not re.fullmatch(LOCATION_PATTERN, location):
         raise Rejected("availability query rejected")
     types = [row for row in api.listing("server_types", {"name": server_type}) if row["name"] == server_type]
     if len(types) != 1:
         raise Rejected("server type unknown")
-    type_id = positive_id(types[0]["id"])
-    in_location = []
-    for row in api.listing("datacenters"):
-        if not isinstance(row["name"], str) or not isinstance(row["location"]["name"], str):
-            raise Rejected("datacenter rejected")
-        if row["location"]["name"] != location:
-            continue
-        available = row["server_types"]["available"]
-        if not isinstance(available, list) or any(type(item) is not int for item in available):
-            raise Rejected("datacenter availability rejected")
-        in_location.append((row["name"], type_id in available))
-    if not in_location:
-        raise Rejected("location has no datacenter")
-    names = sorted(name for name, ok in in_location if ok)
-    if not names:
-        raise Rejected("server type unavailable in location")
-    return {"serverType": server_type, "location": location, "serverTypeId": type_id, "availableIn": names}
+    row = types[0]
+    type_id = positive_id(row["id"])
+    entries = row["locations"]
+    if not isinstance(entries, list):
+        raise Rejected("server type locations rejected")
+    found = []
+    for entry in entries:
+        if (not isinstance(entry, dict) or not isinstance(entry.get("name"), str)
+                or not re.fullmatch(LOCATION_PATTERN, entry["name"]) or type(entry.get("available")) is not bool):
+            raise Rejected("server type location entry rejected")
+        if entry["name"] == location:
+            found.append(entry)
+    if len(found) > 1:
+        raise Rejected("server type location listed twice")
+    if not found:
+        raise Rejected("server type not offered in location")
+    if found[0]["available"] is not True:
+        raise Rejected("server type not available now in location")
+    deprecated = [what for what, source in (("server type", row), ("location", found[0]))
+                  if source.get("deprecation") is not None]
+    return {"serverType": server_type, "location": location, "serverTypeId": type_id, "deprecated": deprecated}
 
 
 def require_retirement_scope(directory, manifest):
@@ -470,10 +512,12 @@ def main():
             try:
                 found = availability(api, args.server_type, args.location)
             except Rejected as refusal:
-                # Fixed refusal texts from availability(); nothing from the provider is echoed.
+                # Fixed refusal texts from availability(); a provider refusal adds only the HTTP status and a pattern-checked error code.
                 print(f"Availability check refused: {refusal}.", file=sys.stderr)
                 return 1
-            print(f"Server type {found['serverType']} available in {found['location']}: {', '.join(found['availableIn'])}.")
+            print(f"Server type {found['serverType']} available in {found['location']}.")
+            for what in found["deprecated"]:
+                print(f"Note: the provider marks the {what} as deprecated.")
             return 0
         manifest_path = directory / "lease.json"
         with os.fdopen(os.open(directory / "lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600), "wb") as lock:

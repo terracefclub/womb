@@ -225,7 +225,8 @@ in addition later.
    path. Do not resize it (repricing). Deletion is a separate owner decision.
 4. **Account quote.** Currency, VAT status, itemized invoice of the existing server,
    and authenticated stock for `cx23`/`cx43` in `hel1`/`nbg1`/`fsn1` (for example the
-   `hcloud` datacenter and server-type listings with the read-only token). Enter
+   server type listing with the read-only token: each server type's `locations` list says where it is offered and
+   whether it is currently available; the provider removed the datacenters listing on 2026-10-01). Enter
    dated quote values as Pulumi stack config (see `infra/cloud/README.md`).
 5. **Backup targets.** Storage Box sub-account and B2 credentials created and held
    outside Git; encrypted restic repository initialised (`terrace-backup init`);

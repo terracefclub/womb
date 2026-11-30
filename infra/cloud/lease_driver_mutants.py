@@ -116,7 +116,50 @@ MUTANTS = (
      "            body = self.request(endpoint + \"?\" + urlencode({**(query or {}), \"per_page\": 50, \"page\": page}))",
      "            body = self.request(endpoint + \"?\" + urlencode({**(query or {}), \"per_page\": 50, \"page\": page}), post={})"),
     ("availability ignores the location", LEASE,
-     "        if row[\"location\"][\"name\"] != location:\n            continue", "        pass"),
+     "        if entry[\"name\"] == location:\n            found.append(entry)", "        found.append(entry)"),
+    ("availability accepts a location that is not offered", LEASE,
+     "    if not found:\n        raise Rejected(\"server type not offered in location\")", "    if False:\n        pass"),
+    ("availability accepts a location marked not available", LEASE,
+     "    if found[0][\"available\"] is not True:", "    if False:"),
+    ("availability accepts a truthy non-bool available", LEASE,
+     "or type(entry.get(\"available\")) is not bool):", "or False):"),
+    ("availability accepts a duplicate location entry", LEASE,
+     "    if len(found) > 1:", "    if False:"),
+    ("availability accepts locations that is not a list", LEASE,
+     "    if not isinstance(entries, list):", "    if False:"),
+    ("availability accepts an entry that is not a dict", LEASE,
+     "        if (not isinstance(entry, dict) or not isinstance(entry.get(\"name\"), str)",
+     "        if (False or not isinstance(entry.get(\"name\"), str)"),
+    ("availability accepts a malformed location name", LEASE,
+     "                or not re.fullmatch(LOCATION_PATTERN, entry[\"name\"]) or", "                or False or"),
+    ("availability accepts a repeated server type row", LEASE,
+     "    if len(types) != 1:", "    if len(types) < 1:"),
+    ("availability reads datacenters again", LEASE,
+     "    entries = row[\"locations\"]", "    api.listing(\"datacenters\")\n    entries = row[\"locations\"]"),
+    ("availability drops the deprecation report", LEASE,
+     "if source.get(\"deprecation\") is not None]", "if False]"),
+    ("request rejection omits the status", LEASE,
+     "f\"provider request failed (HTTP {int(error.code)}\"", "\"provider request failed (HTTP 400\""),
+    ("request rejection accepts any error code text", LEASE,
+     "re.fullmatch(r\"[a-z0-9_]{1,64}\", code)", "True"),
+    ("request rejection ignores the error body size cap", LEASE,
+     "                if size > ERROR_BODY_LIMIT:", "                if False:"),
+    ("request rejection reads the error body without a deadline", LEASE,
+     "                if time.monotonic() >= deadline:", "                if False:"),
+    ("request rejection lets a recursion error escape", LEASE,
+     "except (OSError, ValueError, KeyError, TypeError, RecursionError, AttributeError, http.client.HTTPException):",
+     "except (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException):"),
+    ("request rejection lets a truncated chunked body escape", LEASE,
+     "except (OSError, ValueError, KeyError, TypeError, RecursionError, AttributeError, http.client.HTTPException):",
+     "except (OSError, ValueError, KeyError, TypeError, RecursionError, AttributeError):"),
+    ("request rejection falls back to read when there is no read1", LEASE,
+     "error.read1(min(1024, ERROR_BODY_LIMIT + 1 - size))", "error.read(min(1024, ERROR_BODY_LIMIT + 1 - size))"),
+    ("request rejection spins on an empty chunk", LEASE,
+     "                if not chunk:\n                    break", "                if not chunk:\n                    continue"),
+    ("request rejection echoes a code that contains the token", LEASE,
+     " and token not in code and code not in token:", " and code not in token:"),
+    ("request rejection echoes a code contained in the token", LEASE,
+     " and token not in code and code not in token:", " and token not in code:"),
 
     ("tear ignores a child not verified gone in the problem list", DRIVER,
      "        if not outcome.gone:\n            self.problems.append(f\"{step_id}: its child",
@@ -267,7 +310,10 @@ def copy_tree(target):
 
 def passes(tree):
     for test in TESTS:
-        result = subprocess.run([sys.executable, "-B", str(tree / test)], cwd=tree, capture_output=True, timeout=600)
+        try:
+            result = subprocess.run([sys.executable, "-B", str(tree / test)], cwd=tree, capture_output=True, timeout=600)
+        except subprocess.TimeoutExpired:
+            return False  # a mutant that hangs the tests is caught
         if result.returncode:
             return False
     return True

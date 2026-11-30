@@ -1,14 +1,18 @@
 import contextlib
 import copy
 import hashlib
+import http.client
 import io
 import json
 import os
+import socket
 import sys
+import threading
 from pathlib import Path
 import tempfile
 import time
 import unittest
+from urllib.error import HTTPError
 
 import rehearsal_lease as lease
 
@@ -304,9 +308,16 @@ def page(endpoint, rows, number, last):
     return {endpoint: rows, "meta": {"pagination": {"page": number, "next_page": None if last else number + 1}}}
 
 
-def datacenter(name, location, available):
-    return {"id": len(name), "name": name, "location": {"name": location},
-            "server_types": {"supported": [1, 2, 3], "available": available, "available_for_migration": []}}
+def location(name, available=True, deprecation=None, **fields):
+    return {"id": 1, "name": name, "available": available, "recommended": False,
+            "deprecation": deprecation, **fields}
+
+
+def server_type(locations, type_id=111, name="cpx42", **fields):
+    """The row the real API returns for GET /v1/server_types?name=cpx42 (2026-11): no `deprecated` key."""
+    return {"architecture": "x86", "category": "regular_performance", "cores": 8, "cpu_type": "shared",
+            "deprecation": None, "description": "CPX 42", "disk": 320, "id": type_id, "locations": locations,
+            "memory": 16, "name": name, "prices": [], "storage_type": "local", **fields}
 
 
 class RecordingOpener:
@@ -325,73 +336,443 @@ class RecordingOpener:
         return io.BytesIO(body)
 
 
-class AvailabilityTest(unittest.TestCase):
-    TYPES = [page("server_types", [{"id": 47, "name": "cpx42"}], 1, True)]
+class FailingOpener:
+    """Answers every request with an HTTP error carrying `body` (bytes, or a callable giving the stream)."""
 
-    def api(self, datacenters, types=None):
-        api = lease.Api("t" * 32)
-        api.opener = RecordingOpener({"server_types": types or self.TYPES, "datacenters": datacenters})
+    def __init__(self, status, body=b""):
+        self.status, self.body, self.reads = status, body, []
+
+    def open(self, request, timeout):
+        stream = io.BytesIO(self.body)
+        read1 = stream.read1
+        stream.read1 = lambda *args: self.reads.append(args) or read1(*args)
+        raise HTTPError(request.full_url, self.status, "x", {"X-Echo": "t" * 32}, stream)
+
+
+class RequestFailureTest(unittest.TestCase):
+    TOKEN = "t" * 32
+    GONE = json.dumps({"error": {"code": "deprecated_api_endpoint", "message": "API functionality was removed",
+                                 "details": {"announcement": "https://example.invalid/a"}}}).encode()
+
+    def fail(self, status, body=b"", **kwargs):
+        api = lease.Api(self.TOKEN)
+        api.opener = FailingOpener(status, body)
+        with self.assertRaises((lease.Rejected, lease.Retryable)) as caught:
+            api.request("server_types", **kwargs)
+        return caught.exception, api.opener
+
+    def test_gone_names_status_and_code_only(self):
+        error, opener = self.fail(410, self.GONE)
+        self.assertIsInstance(error, lease.Rejected)
+        self.assertEqual(str(error), "provider request failed (HTTP 410, deprecated_api_endpoint)")
+        self.assertTrue(opener.reads)
+        self.assertTrue(all(args[0] <= 1024 for args in opener.reads))
+        self.assertIsNone(error.__cause__)
+
+    def test_other_statuses(self):
+        for status in (400, 401, 403, 404, 410, 422):
+            with self.subTest(status=status):
+                error, _ = self.fail(status)
+                self.assertIsInstance(error, lease.Rejected)
+                self.assertEqual(str(error), f"provider request failed (HTTP {status})")
+        error, _ = self.fail(401, json.dumps({"error": {"code": "unauthorized"}}).encode())
+        self.assertEqual(str(error), "provider request failed (HTTP 401, unauthorized)")
+
+    def test_code_accepted_only_when_well_formed(self):
+        for code in ("a", "a1_b2", "x" * 64):
+            with self.subTest(code=code):
+                body = json.dumps({"error": {"code": code}}).encode()
+                self.assertEqual(str(self.fail(400, body)[0]), f"provider request failed (HTTP 400, {code})")
+        hostile = ("bad code", "Upper", "x" * 65, "x" * 200, "line\nbreak", "a\n", "", "a-b", "t" * 32, 7, None,
+                   ["a"], {"a": 1}, True)
+        for code in hostile:
+            with self.subTest(code=code):
+                body = json.dumps({"error": {"code": code}}).encode()
+                self.assertEqual(str(self.fail(400, body)[0]), "provider request failed (HTTP 400)")
+
+    def test_unusable_bodies_give_the_status_only(self):
+        big = json.dumps({"error": {"code": "abc", "message": "m" * lease.ERROR_BODY_LIMIT}}).encode()
+        edge = json.dumps({"error": {"code": "abc"}}).encode()
+        edge += b" " * (lease.ERROR_BODY_LIMIT - len(edge))
+        cases = {"not json": b"<html>Bad</html>", "oversized": big, "empty": b"", "bytes": b"\xff\xfe",
+                 "no error": b"{}", "error is a string": b'{"error": "abc"}', "list": b"[1]", "null": b"null",
+                 "deep": b"[" * 3000 + b"]" * 3000, "no code": b'{"error": {"message": "x"}}'}
+        for name, body in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(str(self.fail(403, body)[0]), "provider request failed (HTTP 403)")
+        self.assertLess(len(cases["deep"]), lease.ERROR_BODY_LIMIT)
+        self.assertEqual(len(edge), lease.ERROR_BODY_LIMIT)
+        self.assertEqual(str(self.fail(403, edge)[0]), "provider request failed (HTTP 403, abc)")
+        self.assertEqual(str(self.fail(403, edge + b" ")[0]), "provider request failed (HTTP 403)")
+
+    def test_nothing_else_of_the_response_reaches_the_message(self):
+        body = json.dumps({"error": {"code": "ok_code", "message": "Bearer " + self.TOKEN, "details": self.TOKEN}})
+        text = str(self.fail(400, body.encode())[0])
+        self.assertEqual(text, "provider request failed (HTTP 400, ok_code)")
+        for code in (self.TOKEN, self.TOKEN.upper(), "x" + self.TOKEN):
+            self.assertNotIn(self.TOKEN, str(self.fail(400, json.dumps({"error": {"code": code}}).encode())[0]))
+        token = "q" * 8 + "r" * 11  # a lowercase token, so the provider echoing it back is a possible code
+        api = lease.Api(token)
+        api.opener = FailingOpener(400, json.dumps({"error": {"code": token}}).encode())
+        with self.assertRaises(lease.Rejected) as caught:
+            api.request("x")
+        self.assertEqual(str(caught.exception), "provider request failed (HTTP 400)")
+
+    def failing_api(self, status, stream, token=None):
+        api = lease.Api(token or self.TOKEN)
+
+        def open_(request, timeout):
+            raise HTTPError(request.full_url, status, "x", {}, stream)
+        api.opener = type("Opener", (), {"open": staticmethod(open_)})()
         return api
 
+    def test_slow_body_cannot_hold_the_rejection(self):
+        clock = [1000.0]
+        reads = []
+
+        class Drip:
+            closed = False
+
+            def close(self):
+                pass
+
+            def __init__(self, body):
+                self.body = io.BytesIO(body)
+
+            def read1(self, n=-1):
+                reads.append(n)
+                clock[0] += 1.0
+                return self.body.read(1)
+
+        body = json.dumps({"error": {"code": "slow_code"}}).encode()
+        original = lease.time.monotonic
+        lease.time.monotonic = lambda: clock[0]
+        try:
+            with self.assertRaises(lease.Rejected) as caught:
+                self.failing_api(400, Drip(body)).request("x")
+            self.assertEqual(str(caught.exception), "provider request failed (HTTP 400)")
+            self.assertLessEqual(len(reads), int(lease.ERROR_BODY_SECONDS) + 1)
+            # The same body, on a clock that barely moves, is read to the end.
+            clock[0] = 1000.0
+            tick = iter(range(10 ** 6))
+            lease.time.monotonic = lambda: 1000.0 + next(tick) * 1e-6
+            with self.assertRaises(lease.Rejected) as caught:
+                self.failing_api(400, Drip(body)).request("x")
+            self.assertEqual(str(caught.exception), "provider request failed (HTTP 400, slow_code)")
+        finally:
+            lease.time.monotonic = original
+
+    def test_recursion_error_while_parsing_gives_the_status_only(self):
+        # On this Python the C scanner does not run out of stack on any body under the cap (a balanced 4000-deep
+        # one parses), so the parser is made to fail the way an older or smaller-stacked one does.
+        def deep(_):
+            raise RecursionError
+
+        original = lease.json.loads
+        lease.json.loads = deep
+        try:
+            with self.assertRaises(lease.Rejected) as caught:
+                self.failing_api(400, io.BytesIO(self.GONE)).request("x")
+        finally:
+            lease.json.loads = original
+        self.assertEqual(str(caught.exception), "provider request failed (HTTP 400)")
+
+    def test_empty_and_truncated_bodies_return_promptly(self):
+        clock = [1000.0]
+        reads = []
+
+        class Stream:
+            closed = False
+
+            def __init__(self, chunks):
+                self.chunks = list(chunks)
+
+            def close(self):
+                pass
+
+            def read1(self, n=-1):
+                reads.append(n)
+                clock[0] += 1.0
+                return self.chunks.pop(0) if self.chunks else b""
+
+        original = lease.time.monotonic
+        lease.time.monotonic = lambda: clock[0]
+        try:
+            for chunks, count in (([], 1), ([b'{"error": {"code": "ab'], 2)):
+                reads[:] = []
+                with self.assertRaises(lease.Rejected) as caught:
+                    self.failing_api(400, Stream(chunks)).request("x")
+                self.assertEqual(str(caught.exception), "provider request failed (HTTP 400)")
+                self.assertEqual(len(reads), count)
+        finally:
+            lease.time.monotonic = original
+
+    def test_response_without_read1_gives_the_status_only(self):
+        class Plain:
+            closed = False
+
+            def close(self):
+                pass
+
+            def read(self, n=-1):
+                return self.GONE
+
+        Plain.GONE = self.GONE
+        for stream in (Plain(), None):
+            with self.assertRaises(lease.Rejected) as caught:
+                self.failing_api(400, stream).request("x")
+            self.assertEqual(str(caught.exception), "provider request failed (HTTP 400)")
+
+    def response(self, raw, drip=0.0):
+        """A real http.client.HTTPResponse reading `raw` from a socketpair, optionally one byte per `drip` s."""
+        mine, theirs = socket.socketpair()
+        self.addCleanup(mine.close)
+
+        def send():
+            try:
+                theirs.sendall(raw[:raw.index(b"\r\n\r\n") + 4] if drip else raw)
+                for byte in (raw[raw.index(b"\r\n\r\n") + 4:] if drip else b""):
+                    time.sleep(drip)
+                    theirs.sendall(bytes([byte]))
+            except OSError:
+                pass
+            finally:
+                theirs.close()
+
+        threading.Thread(target=send, daemon=True).start()
+        response = http.client.HTTPResponse(mine)
+        response.begin()
+        return response
+
+    def test_truncated_chunked_body_gives_the_status_only(self):
+        raw = (b"HTTP/1.1 400 Bad\r\nTransfer-Encoding: chunked\r\n\r\n40\r\n" + b'{"error": {"code": "ab')
+        with self.assertRaises(lease.Rejected) as caught:
+            self.failing_api(400, self.response(raw)).request("x")
+        self.assertEqual(str(caught.exception), "provider request failed (HTTP 400)")
+        # The same response, complete, is read.
+        body = json.dumps({"error": {"code": "chunky"}}).encode()
+        raw = b"HTTP/1.1 400 Bad\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n%s\r\n0\r\n\r\n" % (len(body), body)
+        with self.assertRaises(lease.Rejected) as caught:
+            self.failing_api(400, self.response(raw)).request("x")
+        self.assertEqual(str(caught.exception), "provider request failed (HTTP 400, chunky)")
+
+    def test_a_dripping_socket_is_bounded_by_the_deadline(self):
+        body = json.dumps({"error": {"code": "slow_code"}}).encode()
+        raw = b"HTTP/1.1 400 Bad\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body)
+        original = lease.ERROR_BODY_SECONDS
+        lease.ERROR_BODY_SECONDS = 0.1
+        try:
+            response = self.response(raw, drip=0.02)
+            started = time.monotonic()
+            with self.assertRaises(lease.Rejected) as caught:
+                self.failing_api(400, response).request("x")
+            elapsed = time.monotonic() - started
+        finally:
+            lease.ERROR_BODY_SECONDS = original
+        self.assertEqual(str(caught.exception), "provider request failed (HTTP 400)")
+        # About 0.1 s of deadline plus one drip; reading to the end would take len(body) * 0.02 s (over 0.6 s).
+        self.assertLess(elapsed, 0.4)
+
+    def test_read_errors_give_the_status_only(self):
+        class Broken:
+            closed = False
+
+            def close(self):
+                pass
+
+            def read1(self, n=-1):
+                raise OSError("reset")
+
+        with self.assertRaises(lease.Rejected) as caught:
+            self.failing_api(403, Broken()).request("x")
+        self.assertEqual(str(caught.exception), "provider request failed (HTTP 403)")
+
+    def test_token_guard_both_directions(self):
+        token = "q" * 8 + "r" * 11
+        # Containing the token, and contained in it (whole, substring, prefix), in any case.
+        for code in (token, "x" + token, token + "x", "qqqq", "q" * 8, token[3:12], token[:6], token[-5:]):
+            with self.subTest(code=code):
+                body = json.dumps({"error": {"code": code}}).encode()
+                with self.assertRaises(lease.Rejected) as caught:
+                    self.failing_api(400, io.BytesIO(body), token.upper()).request("x")
+                self.assertEqual(str(caught.exception), "provider request failed (HTTP 400)")
+        body = json.dumps({"error": {"code": "unauthorized"}}).encode()
+        with self.assertRaises(lease.Rejected) as caught:
+            self.failing_api(400, io.BytesIO(body), token).request("x")
+        self.assertEqual(str(caught.exception), "provider request failed (HTTP 400, unauthorized)")
+
+    def test_unchanged_classes(self):
+        for status in (409, 423, 429, 500, 502, 503, 599):
+            with self.subTest(status=status):
+                error, opener = self.fail(status, self.GONE)
+                self.assertIsInstance(error, lease.Retryable)
+                self.assertEqual(str(error), "provider request retryable")
+                self.assertEqual(opener.reads, [])
+        for status in (400, 410, 600):
+            self.assertIsInstance(self.fail(status)[0], lease.Rejected)
+        api = lease.Api(self.TOKEN)
+        api.opener = FailingOpener(404, self.GONE)
+        self.assertIsNone(api.request("servers/1", missing=True))
+        self.assertIsNone(api.request("servers/1", delete=True))
+        error, _ = self.fail(404)
+        self.assertEqual(str(error), "provider request failed (HTTP 404)")
+        error, _ = self.fail(404, delete=False, missing=False)
+        self.assertIsInstance(error, lease.Rejected)
+        # 404 on a missing-allowed read does not excuse another status.
+        error, _ = self.fail(403, missing=True)
+        self.assertEqual(str(error), "provider request failed (HTTP 403)")
+
+    def test_connection_errors_stay_retryable(self):
+        class Broken:
+            def open(self, request, timeout):
+                raise OSError("boom")
+        api = lease.Api(self.TOKEN)
+        api.opener = Broken()
+        with self.assertRaisesRegex(lease.Retryable, "connection retryable"):
+            api.request("x")
+
+
+REAL_LOCATIONS = [location("fsn1"), location("nbg1"), location("hel1"), location("sin")]
+REAL_LOCATIONS[1]["id"] = 2
+
+
+class AvailabilityTest(unittest.TestCase):
+    def api(self, rows=None, pages=None):
+        if pages is None:
+            pages = [page("server_types", [server_type(REAL_LOCATIONS)] if rows is None else rows, 1, True)]
+        api = lease.Api("t" * 32)
+        api.opener = RecordingOpener({"server_types": pages})
+        return api
+
+    def check(self, rows, text, where="nbg1"):
+        with self.assertRaisesRegex(lease.Rejected, text):
+            lease.availability(self.api(rows), "cpx42", where)
+
     def test_available_in_the_location(self):
-        api = self.api([page("datacenters", [datacenter("fsn1-dc14", "fsn1", [47]),
-                                             datacenter("nbg1-dc3", "nbg1", [12, 47])], 1, True)])
+        api = self.api()
         found = lease.availability(api, "cpx42", "nbg1")
-        self.assertEqual(found, {"serverType": "cpx42", "location": "nbg1", "serverTypeId": 47,
-                                 "availableIn": ["nbg1-dc3"]})
+        self.assertEqual(found, {"serverType": "cpx42", "location": "nbg1", "serverTypeId": 111, "deprecated": []})
+        self.assertEqual(lease.availability(self.api(), "cpx42", "sin")["location"], "sin")
+        self.assertEqual([route for _, route, _ in api.opener.requests],
+                         ["server_types?name=cpx42&per_page=50&page=1"])
 
-    def test_unavailable_or_only_supported(self):
-        api = self.api([page("datacenters", [datacenter("nbg1-dc3", "nbg1", [12])], 1, True)])
-        with self.assertRaisesRegex(lease.Rejected, "unavailable in location"):
-            lease.availability(api, "cpx42", "nbg1")
+    def test_never_requests_datacenters(self):
+        for where in ("nbg1", "ash"):
+            api = self.api()
+            try:
+                lease.availability(api, "cpx42", where)
+            except lease.Rejected:
+                pass
+            self.assertTrue(api.opener.requests)
+            for _, route, _ in api.opener.requests:
+                self.assertTrue(route.startswith("server_types?"), route)
 
-    def test_available_only_in_another_location(self):
-        api = self.api([page("datacenters", [datacenter("fsn1-dc14", "fsn1", [47]),
-                                             datacenter("nbg1-dc3", "nbg1", [])], 1, True)])
-        with self.assertRaisesRegex(lease.Rejected, "unavailable in location"):
-            lease.availability(api, "cpx42", "nbg1")
-        api = self.api([page("datacenters", [datacenter("fsn1-dc14", "fsn1", [47])], 1, True)])
-        with self.assertRaisesRegex(lease.Rejected, "no datacenter"):
-            lease.availability(api, "cpx42", "nbg1")
+    def test_location_absent(self):
+        self.check([server_type([location("fsn1"), location("hel1")])], "not offered in location")
+        self.check([server_type([])], "not offered in location")
+        self.check(None, "not offered in location", "ash")
+
+    def test_location_not_available_now(self):
+        self.check([server_type([location("fsn1"), location("nbg1", False)])], "not available now in location")
+
+    def test_availability_must_be_a_bool(self):
+        for value in (1, "true", None, 0, [True]):
+            with self.subTest(value=value):
+                self.check([server_type([location("nbg1", value)])], "location entry rejected")
+        self.check([server_type([{"name": "nbg1"}])], "location entry rejected")
+
+    def test_locations_must_be_a_list_of_entries(self):
+        for value in (None, {}, "nbg1", {"nbg1": True}):
+            with self.subTest(value=value):
+                self.check([server_type(value)], "locations rejected")
+        row = server_type([])
+        del row["locations"]
+        with self.assertRaises(KeyError):
+            lease.availability(self.api([row]), "cpx42", "nbg1")
+        for entry in ("nbg1", 7, None, ["nbg1", True]):
+            with self.subTest(entry=entry):
+                self.check([server_type([location("fsn1"), entry])], "location entry rejected")
+        for name in (7, None, "NBG1", "nbg1 ", "nbg123", "n", "nbg-1"):
+            with self.subTest(name=name):
+                self.check([server_type([location("nbg1"), location(name)])], "location entry rejected")
+
+    def test_duplicate_location_entries(self):
+        self.check([server_type([location("nbg1"), location("nbg1")])], "listed twice")
+        self.check([server_type([location("nbg1", False), location("nbg1")])], "listed twice")
+        # A duplicate of another location does not matter to this question.
+        self.assertEqual(lease.availability(self.api([server_type([location("nbg1"), location("fsn1"),
+                                                                    location("fsn1")])]), "cpx42", "nbg1")["location"],
+                         "nbg1")
 
     def test_unknown_or_ambiguous_type(self):
-        dcs = [page("datacenters", [datacenter("nbg1-dc3", "nbg1", [47])], 1, True)]
-        for rows in ([], [{"id": 47, "name": "cpx42"}, {"id": 48, "name": "cpx42"}], [{"id": 9, "name": "cpx22"}]):
-            with self.subTest(rows=rows), self.assertRaisesRegex(lease.Rejected, "unknown"):
-                lease.availability(self.api(dcs, [page("server_types", rows, 1, True)]), "cpx42", "nbg1")
+        for rows in ([], [server_type(REAL_LOCATIONS), server_type(REAL_LOCATIONS, 112)],
+                     [server_type(REAL_LOCATIONS, 9, "cpx22")]):
+            with self.subTest(rows=len(rows)):
+                self.check(rows, "unknown")
+
+    def test_deprecation_is_reported_not_refused(self):
+        note = {"announced": "2026-12-01T00:00:00Z", "unavailable_after": "2027-03-01T00:00:00Z"}
+        found = lease.availability(self.api([server_type([location("nbg1", deprecation=note)])]), "cpx42", "nbg1")
+        self.assertEqual(found["deprecated"], ["location"])
+        found = lease.availability(self.api([server_type([location("nbg1")], deprecation=note)]), "cpx42", "nbg1")
+        self.assertEqual(found["deprecated"], ["server type"])
+        found = lease.availability(self.api([server_type([location("nbg1", deprecation=note)], deprecation=note)]),
+                                   "cpx42", "nbg1")
+        self.assertEqual(found["deprecated"], ["server type", "location"])
+        # Only the asked location's deprecation counts.
+        found = lease.availability(self.api([server_type([location("nbg1"), location("fsn1", deprecation=note)])]),
+                                   "cpx42", "nbg1")
+        self.assertEqual(found["deprecated"], [])
+
+    def test_any_deprecation_other_than_none_is_reported(self):
+        for value, reported in ((None, False), ("missing", False), ({}, True), (False, True), (0, True),
+                                ({"announced": "2026-12-01T00:00:00Z"}, True)):
+            for where in ("server type", "location"):
+                with self.subTest(value=value, where=where):
+                    entry, row = location("nbg1"), server_type([])
+                    target = row if where == "server type" else entry
+                    if value == "missing":
+                        del target["deprecation"]
+                    else:
+                        target["deprecation"] = value
+                    row["locations"] = [entry]
+                    found = lease.availability(self.api([row]), "cpx42", "nbg1")
+                    self.assertEqual(found["deprecated"], [where] if reported else [])
 
     def test_malformed_responses_refused(self):
         bad = (
-            [page("datacenters", [{"name": "nbg1-dc3", "location": {"name": "nbg1"}}], 1, True)],
-            [page("datacenters", [datacenter("nbg1-dc3", "nbg1", ["47"])], 1, True)],
-            [page("datacenters", [datacenter("nbg1-dc3", "nbg1", None)], 1, True)],
-            [{"datacenters": {}, "meta": {"pagination": {"next_page": None}}}],
-            [{"datacenters": []}],
-            [page("datacenters", [], 1, False) | {"meta": {"pagination": {"next_page": 7}}}],
+            [{"server_types": {}, "meta": {"pagination": {"next_page": None}}}],
+            [{"server_types": []}],
+            [page("server_types", [], 1, False) | {"meta": {"pagination": {"next_page": 7}}}],
+            [page("server_types", [server_type(REAL_LOCATIONS, 0)], 1, True)],
+            [page("server_types", [server_type(REAL_LOCATIONS, True)], 1, True)],
         )
         for pages in bad:
             with self.subTest(pages=pages), self.assertRaises((lease.Rejected, KeyError, TypeError)):
-                lease.availability(self.api(pages), "cpx42", "nbg1")
-        with self.assertRaises(lease.Rejected):
-            lease.availability(self.api([]), "cpx42; x", "nbg1")
-        with self.assertRaises((lease.Rejected, KeyError, TypeError)):
-            lease.availability(self.api([], [page("server_types", [{"id": 0, "name": "cpx42"}], 1, True)]),
-                               "cpx42", "nbg1")
+                lease.availability(self.api(pages=pages), "cpx42", "nbg1")
+        for kind, where in (("cpx42; x", "nbg1"), ("cpx42", "nbg1; x"), ("cpx42", "NBG1"), ("cpx42", "nb"),
+                            ("cpx42", "nbg123")):
+            with self.subTest(kind=kind, where=where), self.assertRaisesRegex(lease.Rejected, "query rejected"):
+                lease.availability(self.api(pages=[]), kind, where)
 
     def test_pagination_is_followed(self):
-        api = self.api([page("datacenters", [datacenter("fsn1-dc14", "fsn1", [47])], 1, False),
-                        page("datacenters", [datacenter("hel1-dc2", "hel1", [47])], 2, False),
-                        page("datacenters", [datacenter("nbg1-dc3", "nbg1", [47])], 3, True)])
-        self.assertEqual(lease.availability(api, "cpx42", "nbg1")["availableIn"], ["nbg1-dc3"])
+        api = self.api(pages=[page("server_types", [server_type(REAL_LOCATIONS, 9, "cpx22")], 1, False),
+                              page("server_types", [server_type(REAL_LOCATIONS, 8, "cpx32")], 2, False),
+                              page("server_types", [server_type(REAL_LOCATIONS)], 3, True)])
+        self.assertEqual(lease.availability(api, "cpx42", "nbg1")["serverTypeId"], 111)
         routes = [route for _, route, _ in api.opener.requests]
-        self.assertEqual([route for route in routes if route.startswith("datacenters")],
-                         [f"datacenters?per_page=50&page={n}" for n in (1, 2, 3)])
-        self.assertEqual(routes[0], "server_types?name=cpx42&per_page=50&page=1")
+        self.assertEqual(routes, [f"server_types?name=cpx42&per_page=50&page={n}" for n in (1, 2, 3)])
+
+    def test_duplicate_row_on_a_later_page_is_ambiguous(self):
+        api = self.api(pages=[page("server_types", [server_type(REAL_LOCATIONS)], 1, False),
+                              page("server_types", [server_type(REAL_LOCATIONS, 112)], 2, True)])
+        with self.assertRaisesRegex(lease.Rejected, "unknown"):
+            lease.availability(api, "cpx42", "nbg1")
 
     def test_issues_get_requests_only(self):
-        api = self.api([page("datacenters", [datacenter("nbg1-dc3", "nbg1", [47])], 1, True)])
+        api = self.api()
         lease.availability(api, "cpx42", "nbg1")
-        api2 = self.api([page("datacenters", [datacenter("nbg1-dc3", "nbg1", [])], 1, True)])
+        api2 = self.api([server_type([location("nbg1", False)])])
         with self.assertRaises(lease.Rejected):
             lease.availability(api2, "cpx42", "nbg1")
         requests = api.opener.requests + api2.opener.requests
@@ -408,17 +789,19 @@ class AvailabilityTest(unittest.TestCase):
             calls = []
             original = lease.availability
             lease.availability = lambda api, kind, where: calls.append((kind, where)) or {
-                "serverType": kind, "location": where, "serverTypeId": 1, "availableIn": ["nbg1-dc3"]}
+                "serverType": kind, "location": where, "serverTypeId": 1, "deprecated": ["location"]}
             argv = sys.argv
             sys.argv = ["rehearsal_lease.py", "availability", "--directory", str(root), "--credential-file",
                         str(token), "--server-type", "cpx42", "--location", "nbg1"]
             try:
-                with contextlib.redirect_stdout(io.StringIO()):
+                with contextlib.redirect_stdout(io.StringIO()) as out:
                     self.assertEqual(lease.main(), 0)
-                lease.availability = lambda *_: (_ for _ in ()).throw(lease.Rejected("server type unavailable in location"))
+                self.assertEqual(out.getvalue().splitlines(), [
+                    "Server type cpx42 available in nbg1.", "Note: the provider marks the location as deprecated."])
+                lease.availability = lambda *_: (_ for _ in ()).throw(lease.Rejected("server type not offered in location"))
                 with contextlib.redirect_stderr(io.StringIO()) as err:
                     self.assertEqual(lease.main(), 1)
-                self.assertIn("unavailable in location", err.getvalue())
+                self.assertIn("Availability check refused: server type not offered in location.", err.getvalue())
             finally:
                 lease.availability = original
                 sys.argv = argv
