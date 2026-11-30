@@ -362,7 +362,8 @@ class RequestFailureTest(unittest.TestCase):
         error, opener = self.fail(410, self.GONE)
         self.assertIsInstance(error, lease.Rejected)
         self.assertEqual(str(error), "provider request failed (HTTP 410, deprecated_api_endpoint)")
-        self.assertEqual(opener.reads, [(lease.ERROR_BODY_LIMIT + 1,)])
+        self.assertTrue(opener.reads)
+        self.assertTrue(all(args[0] <= 1024 for args in opener.reads))
         self.assertIsNone(error.__cause__)
 
     def test_other_statuses(self):
@@ -392,10 +393,11 @@ class RequestFailureTest(unittest.TestCase):
         edge += b" " * (lease.ERROR_BODY_LIMIT - len(edge))
         cases = {"not json": b"<html>Bad</html>", "oversized": big, "empty": b"", "bytes": b"\xff\xfe",
                  "no error": b"{}", "error is a string": b'{"error": "abc"}', "list": b"[1]", "null": b"null",
-                 "deep": b"[" * 100000, "no code": b'{"error": {"message": "x"}}'}
+                 "deep": b"[" * 3000 + b"]" * 3000, "no code": b'{"error": {"message": "x"}}'}
         for name, body in cases.items():
             with self.subTest(name=name):
                 self.assertEqual(str(self.fail(403, body)[0]), "provider request failed (HTTP 403)")
+        self.assertLess(len(cases["deep"]), lease.ERROR_BODY_LIMIT)
         self.assertEqual(len(edge), lease.ERROR_BODY_LIMIT)
         self.assertEqual(str(self.fail(403, edge)[0]), "provider request failed (HTTP 403, abc)")
         self.assertEqual(str(self.fail(403, edge + b" ")[0]), "provider request failed (HTTP 403)")
@@ -412,6 +414,91 @@ class RequestFailureTest(unittest.TestCase):
         with self.assertRaises(lease.Rejected) as caught:
             api.request("x")
         self.assertEqual(str(caught.exception), "provider request failed (HTTP 400)")
+
+    def failing_api(self, status, stream, token=None):
+        api = lease.Api(token or self.TOKEN)
+
+        def open_(request, timeout):
+            raise HTTPError(request.full_url, status, "x", {}, stream)
+        api.opener = type("Opener", (), {"open": staticmethod(open_)})()
+        return api
+
+    def test_slow_body_cannot_hold_the_rejection(self):
+        clock = [1000.0]
+        reads = []
+
+        class Drip:
+            closed = False
+
+            def close(self):
+                pass
+
+            def __init__(self, body):
+                self.body = io.BytesIO(body)
+
+            def read(self, n=-1):
+                reads.append(n)
+                clock[0] += 1.0
+                return self.body.read(1)
+
+        body = json.dumps({"error": {"code": "slow_code"}}).encode()
+        original = lease.time.monotonic
+        lease.time.monotonic = lambda: clock[0]
+        try:
+            with self.assertRaises(lease.Rejected) as caught:
+                self.failing_api(400, Drip(body)).request("x")
+            self.assertEqual(str(caught.exception), "provider request failed (HTTP 400)")
+            self.assertLessEqual(len(reads), int(lease.ERROR_BODY_SECONDS) + 1)
+            # The same body, on a clock that does not move, is read to the end.
+            lease.time.monotonic = lambda: 1000.0
+            with self.assertRaises(lease.Rejected) as caught:
+                self.failing_api(400, Drip(body)).request("x")
+            self.assertEqual(str(caught.exception), "provider request failed (HTTP 400, slow_code)")
+        finally:
+            lease.time.monotonic = original
+
+    def test_recursion_error_while_parsing_gives_the_status_only(self):
+        # On this Python the C scanner does not run out of stack on any body under the cap (a balanced 4000-deep
+        # one parses), so the parser is made to fail the way an older or smaller-stacked one does.
+        def deep(_):
+            raise RecursionError
+
+        original = lease.json.loads
+        lease.json.loads = deep
+        try:
+            with self.assertRaises(lease.Rejected) as caught:
+                self.failing_api(400, io.BytesIO(self.GONE)).request("x")
+        finally:
+            lease.json.loads = original
+        self.assertEqual(str(caught.exception), "provider request failed (HTTP 400)")
+
+    def test_read_errors_give_the_status_only(self):
+        class Broken:
+            closed = False
+
+            def close(self):
+                pass
+
+            def read(self, n=-1):
+                raise OSError("reset")
+
+        with self.assertRaises(lease.Rejected) as caught:
+            self.failing_api(403, Broken()).request("x")
+        self.assertEqual(str(caught.exception), "provider request failed (HTTP 403)")
+
+    def test_token_guard_both_directions(self):
+        token = "q" * 8 + "r" * 11
+        # Containing the token, and contained in it (whole, substring, prefix), in any case.
+        for code in (token, "x" + token, token + "x", "qqqq", "q" * 8, token[3:12], token[:6], token[-5:]):
+            with self.subTest(code=code):
+                body = json.dumps({"error": {"code": code}}).encode()
+                with self.assertRaises(lease.Rejected) as caught:
+                    self.failing_api(400, io.BytesIO(body), token.upper()).request("x")
+                self.assertEqual(str(caught.exception), "provider request failed (HTTP 400)")
+        body = json.dumps({"error": {"code": "unauthorized"}}).encode()
+        with self.assertRaises(lease.Rejected) as caught:
+            self.failing_api(400, io.BytesIO(body), token).request("x")
+        self.assertEqual(str(caught.exception), "provider request failed (HTTP 400, unauthorized)")
 
     def test_unchanged_classes(self):
         for status in (409, 423, 429, 500, 502, 503, 599):
@@ -535,6 +622,21 @@ class AvailabilityTest(unittest.TestCase):
         found = lease.availability(self.api([server_type([location("nbg1"), location("fsn1", deprecation=note)])]),
                                    "cpx42", "nbg1")
         self.assertEqual(found["deprecated"], [])
+
+    def test_any_deprecation_other_than_none_is_reported(self):
+        for value, reported in ((None, False), ("missing", False), ({}, True), (False, True), (0, True),
+                                ({"announced": "2026-12-01T00:00:00Z"}, True)):
+            for where in ("server type", "location"):
+                with self.subTest(value=value, where=where):
+                    entry, row = location("nbg1"), server_type([])
+                    target = row if where == "server type" else entry
+                    if value == "missing":
+                        del target["deprecation"]
+                    else:
+                        target["deprecation"] = value
+                    row["locations"] = [entry]
+                    found = lease.availability(self.api([row]), "cpx42", "nbg1")
+                    self.assertEqual(found["deprecated"], [where] if reported else [])
 
     def test_malformed_responses_refused(self):
         bad = (

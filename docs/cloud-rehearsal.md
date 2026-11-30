@@ -345,7 +345,7 @@ and the pin carried it. The comparison of derivations with trunk showed every
 flake check, VM proof and rehearsal driver unchanged. Since then (2026-11-27) the
 install, the boot, DHCP on the production closure, every variant's activation and a
 backup to the SFTP endpoint ran in the VM rehearsal below; not run at a provider, and
-the lease itself has not run.
+the lease itself stopped at step 0.8a (see the lease driver status).
 
 ## Host steps driver
 
@@ -734,7 +734,7 @@ root key, the foundation and cohort inputs, the proof nonce through `rescue_inst
 private `rehearsal_lease.py` copy the timer runs).
 
 **Status.** The driver has run only offline: unit tests with a fake tool layer and real child processes, and a
-mutation check (below). Lease 6 was approved once on 2026-11-26. It was started on 2026-11-30 and stopped at step 0.8a,
+mutation check (below). Lease 6 was approved once on 2026-11-26. It was started on 2026-11-30 (UTC) and stopped at step 0.8a,
 before anything was armed or created, because the provider had removed the datacenters endpoint (HTTP 410). Its `plan` refused until `infra/nixos/lease_host_steps.py` was on trunk; that file lands with the host
 steps driver (above).
 
@@ -749,9 +749,10 @@ forwards; the driver does not.
 nothing (no lock file, no manifest) and exits 0 only if that row's `locations` lists the location with `available`
 true. It refuses separately when the type is unknown, when the location is absent from the row ("not offered") and when
 it is listed but not available now; a deprecation of the type or of its entry in the location does not refuse, and is
-printed as a note. The provider calls `available` only an indicator, so it also replaces the datacenters listing the
-first version used (the provider removed that endpoint on 2026-10-01; it answers HTTP 410). A refused provider request
-now names its HTTP status and, when well formed, the provider's error code, nothing else of the response. The driver calls it at 0.8, before anything is armed, and again right before the cohort preview. **Passing
+printed as a note (any `deprecation` value other than null counts, including `{}` and `false`). This replaces the
+datacenters listing the first version used: the provider removed that endpoint on 2026-10-01 and it answers HTTP 410.
+The provider calls `available` only an indicator, not a guarantee. A refused provider request
+now names its HTTP status and, when well formed, the provider's error code, nothing else of the response (the error body is read for at most 3 seconds and 8 KiB). The driver calls it at 0.8, before anything is armed, and again right before the cohort preview. **Passing
 it does not guarantee that the create succeeds**: stock can change in between, and a create that fails after its
 dispatch still ends in the documented unresolved-dispatch state, in which cleanup cannot verify absence and disarm
 stays refused (see the table below).

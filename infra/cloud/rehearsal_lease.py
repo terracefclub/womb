@@ -23,7 +23,8 @@ INVENTORY = (*DELETION_ORDER, "volumes", "networks", "floating_ips", "load_balan
              "placement_groups", "certificates", "snapshots", "backups")
 PHASES = ("original", "replacement")
 ROLES = ("app", "relay")
-ERROR_BODY_LIMIT = 64 * 1024
+ERROR_BODY_LIMIT = 8 * 1024
+ERROR_BODY_SECONDS = 3.0
 LOCATION_PATTERN = r"[a-z]{3}[0-9]{0,2}"
 
 
@@ -284,14 +285,32 @@ class Api:
         return json.loads(data) if data else None
 
     def failure(self, error):
-        """Rejection text: the HTTP status and a well-formed error code only; nothing else of the response."""
+        """Rejection text: the HTTP status and a well-formed error code only; nothing else of the response.
+
+        The error body is read in chunks under one monotonic deadline of ERROR_BODY_SECONDS (3 s in all, checked
+        between reads, so a body dripping bytes cannot hold the rejection) and a cap of ERROR_BODY_LIMIT (8 KiB;
+        the provider's real error body is about 250 bytes). On the deadline, the cap or any read or parse
+        error the text carries the status only. The code must also be neither contained in nor containing the token.
+        """
         text = f"provider request failed (HTTP {int(error.code)}"
+        deadline = time.monotonic() + ERROR_BODY_SECONDS
         try:
-            body = error.read(ERROR_BODY_LIMIT + 1)
-            code = json.loads(body)["error"]["code"] if len(body) <= ERROR_BODY_LIMIT else None
+            chunks, size = [], 0
+            while True:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError
+                chunk = error.read(min(1024, ERROR_BODY_LIMIT + 1 - size))
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > ERROR_BODY_LIMIT:
+                    raise ValueError
+                chunks.append(chunk)
+            code = json.loads(b"".join(chunks))["error"]["code"]
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             code = None
-        if (type(code) is str and re.fullmatch(r"[a-z0-9_]{1,64}", code) and self.token.lower() not in code):
+        token = self.token.lower()
+        if type(code) is str and re.fullmatch(r"[a-z0-9_]{1,64}", code) and token not in code and code not in token:
             text += ", " + code
         return text + ")"
 
@@ -490,7 +509,7 @@ def main():
             try:
                 found = availability(api, args.server_type, args.location)
             except Rejected as refusal:
-                # Fixed refusal texts from availability(); nothing from the provider is echoed.
+                # Fixed refusal texts from availability(); a provider refusal adds only the HTTP status and a pattern-checked error code.
                 print(f"Availability check refused: {refusal}.", file=sys.stderr)
                 return 1
             print(f"Server type {found['serverType']} available in {found['location']}.")
