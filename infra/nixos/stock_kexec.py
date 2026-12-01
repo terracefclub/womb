@@ -550,7 +550,7 @@ def inspect_ram_target(directory, phase, role, capacity_gb):
     return binding, key, reviewed["disk"], digest
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("phase", choices=install.PHASES)
@@ -560,7 +560,11 @@ def main():
     action.add_argument("--dispatch", nargs=2, metavar=("ARCHIVE", "SHA256"))
     action.add_argument("--verify-ram", action="store_true")
     action.add_argument("--inspect-target", type=int, metavar="DISK_GB")
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
     try:
         directory = install.private_directory(args.directory)
         if args.pin_proof:

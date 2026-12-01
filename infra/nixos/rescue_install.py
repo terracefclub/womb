@@ -678,7 +678,7 @@ def install(directory, phase, role, approved, archive):
         })
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("phase", choices=PHASES)
@@ -687,7 +687,11 @@ def main():
     action.add_argument("--inspect-disk")
     action.add_argument("--install-approved-sha")
     parser.add_argument("--bootstrap-archive", type=Path)
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
     try:
         directory = private_directory(args.directory)
         if args.inspect_disk is not None:

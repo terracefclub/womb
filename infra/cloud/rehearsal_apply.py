@@ -534,7 +534,7 @@ def operate(action, directory, manifest, token, phase, credential, approval, app
     print("Cloud rehearsal phase creation verified.")
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("preview", "create", "binding"))
     parser.add_argument("phase", choices=PHASES)
@@ -543,7 +543,11 @@ def main():
     parser.add_argument("--review-sha")
     parser.add_argument("--source-sha")
     parser.add_argument("--role", choices=lease.ROLES)
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
     os.umask(0o077)
     try:
         directory = lease.private_directory(args.directory)
@@ -562,8 +566,16 @@ def main():
             else:
                 operate(args.action, directory, manifest, token, args.phase, args.credential_file,
                         args.review_sha, args.source_sha)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, subprocess.TimeoutExpired):
+    except lease.Rejected as refusal:
+        # Every Rejected raised on this path carries a fixed literal, or the provider's HTTP status and a
+        # pattern-checked error code (Api.failure); none carries a credential or a path.
         print("Cloud rehearsal preview or apply rejected. Check the protected run state.", file=sys.stderr)
+        print(f"Reason: {refusal}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, subprocess.TimeoutExpired) as failure:
+        # Anything else may carry paths or provider text: only the class name is shown.
+        print("Cloud rehearsal preview or apply rejected. Check the protected run state.", file=sys.stderr)
+        print(f"Error class: {type(failure).__name__}", file=sys.stderr)
         return 1
     return 0
 

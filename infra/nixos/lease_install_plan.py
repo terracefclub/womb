@@ -130,7 +130,7 @@ def remove_created(path):
     os.unlink(path)
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("directory", type=Path)
     parser.add_argument("phase", choices=rescue.PHASES)
@@ -141,7 +141,11 @@ def main():
                         help="the staging directory `terrace-secrets host create` printed")
     parser.add_argument("--host-public", type=Path, required=True,
                         help="$TERRACE_SECRETS_STORE/hosts/<host>/ssh_host_ed25519_key.pub")
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
     try:
         approved = record_plan(args.directory, args.phase, args.role, args.outputs, args.host_stage, args.host_public)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):

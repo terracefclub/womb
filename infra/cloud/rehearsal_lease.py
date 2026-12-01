@@ -488,7 +488,7 @@ def require_retirement_scope(directory, manifest):
         raise Rejected("off-host backup receipt rejected")
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "retire-original", "cleanup", "availability"))
     parser.add_argument("--directory", required=True, type=Path)
@@ -497,7 +497,11 @@ def main():
     parser.add_argument("--expires", type=int)
     parser.add_argument("--server-type", help="availability only")
     parser.add_argument("--location", help="availability only")
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
     try:
         directory = private_directory(args.directory)
         token = read_private(args.credential_file, 4096).strip()

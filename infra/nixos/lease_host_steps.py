@@ -446,6 +446,16 @@ class Tools:
     python: str = sys.executable
 
 
+def pinned_ssh_options(run, port, *, identity=None, known_hosts=None):
+    """The ssh options of every host step: the operator key, and only the pinned installed host key."""
+    return ["-F", "/dev/null", "-i", str(identity or run / OPERATOR_KEY), "-o", "IdentitiesOnly=yes",
+            "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+            "-o", f"UserKnownHostsFile={known_hosts or run / KNOWN_HOSTS}",
+            "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HostKeyAlgorithms=ssh-ed25519",
+            "-o", "UpdateHostKeys=no", "-o", "ControlMaster=no", "-o", "ConnectTimeout=10",
+            "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-p", str(port)]
+
+
 @dataclass
 class Driver:
     run: Path
@@ -566,12 +576,7 @@ class Driver:
         self.evidence.write(f"# ok: {message}\n")
 
     def ssh_options(self, *, identity=None, known_hosts=None):
-        return ["-F", "/dev/null", "-i", str(identity or self.run / OPERATOR_KEY), "-o", "IdentitiesOnly=yes",
-                "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
-                "-o", f"UserKnownHostsFile={known_hosts or self.run / KNOWN_HOSTS}",
-                "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HostKeyAlgorithms=ssh-ed25519",
-                "-o", "UpdateHostKeys=no", "-o", "ControlMaster=no", "-o", "ConnectTimeout=10",
-                "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-p", str(self.port)]
+        return pinned_ssh_options(self.run, self.port, identity=identity, known_hosts=known_hosts)
 
     def ssh_argv(self, remote, *, user="operator", identity=None, known_hosts=None, tty=False, extra=()):
         return [self.tools.ssh, *self.ssh_options(identity=identity, known_hosts=known_hosts),
