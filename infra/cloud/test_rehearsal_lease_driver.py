@@ -27,7 +27,14 @@ from unittest import mock
 
 import rehearsal_apply as apply
 import rehearsal_lease as lease
-import rehearsal_lease_driver as driver
+import rehearsal_lease_driver as driver  # also puts infra/nixos on the import path
+import rehearsal_provider_actions
+import rehearsal_sftp
+import rehearsal_timer
+import lease_host_steps  # noqa: E402
+import lease_install_plan  # noqa: E402
+import rescue_install  # noqa: E402
+import stock_kexec  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 RUN = "c0ffee" + "0" * 26
@@ -188,8 +195,15 @@ class FakeTools:
 
 class Harness(unittest.TestCase):
     def setUp(self):
-        self.tmp = Path(tempfile.mkdtemp(prefix="lease-driver-"))
+        self.tmp = Path(os.path.realpath(tempfile.mkdtemp(prefix="lease-driver-")))  # the plan refuses a linked path
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        # The bare-name commands and the store-path rclone belong to the build machine; their refusals have tests.
+        self.bare_names = mock.patch.object(driver, "missing_on_path", return_value=[])
+        self.rclone_pattern = mock.patch.object(rehearsal_sftp, "RCLONE",
+                                                re.compile(re.escape(str(self.tmp)) + r"/bin/rclone"))
+        for patcher in (self.bare_names, self.rclone_pattern):
+            patcher.start()
+            self.addCleanup(patcher.stop)
         original_root = driver.running_as_root
         driver.running_as_root = lambda: False  # CI runs these tests as root; the refusal has its own test
         self.addCleanup(setattr, driver, "running_as_root", original_root)
@@ -350,7 +364,7 @@ PLAN_LABELS = ["plan-host-steps-list", "plan-kexec-eval", "plan-store-validity",
                "plan-store-roots", "idle-units", "idle-units"]
 RUN_LABELS = PLAN_LABELS + [
     "idle-units", "idle-units", "0.6a", "0.8a", "0.8b", "1.1a", "1.1b", "1.1c", "1.2a", "1.2b", "1.3b", "1.3c", "1.3d",
-    "1.4", "1.5a", "1.5b", "1.5c", "1.5d", "1.6a", "1.6b", "1.7a", "1.7b", "1.7c", "2.0", "2.1-6"]
+    "1.4", "1.5a", "1.5b", "1.5c", "1.5d", "1.6a", "1.6b", "1.7a", "1.7c", "2.0", "1.7b", "2.1-6"]
 TEARDOWN_LABELS = [*["7.1-wait"] * 5, "7.1", *["7.1-show"] * 5, "7.3", "7.4", *["7.5-show"] * 5, "7.6",
                    *["7.6-show"] * 2, "idle-units", "idle-units"]
 NOT_ARMED_LABELS = ["idle-units", "idle-units"]
@@ -392,13 +406,15 @@ class HappyPath(Harness):
             ("1.1a", lease_tool + ["prepare", *creds, "--run", RUN, "--expires", expires]),
             ("1.1b", timer_tool + ["arm", *creds]),
             ("1.1c", timer_tool + ["ready", *creds]),
-            ("1.2a", self.unit("foundation-preview", apply_tool + ["preview", "foundation", *creds])),
+            ("1.2a", self.unit("foundation-preview", apply_tool + [
+                "preview", "foundation", *creds, "--source-sha", self.source_sha])),
             ("1.2b", self.unit("foundation-apply", apply_tool + [
                 "create", "foundation", *creds, "--review-sha",
                 hashlib.sha256((self.R / "foundation/review.json").read_bytes()).hexdigest(),
                 "--source-sha", self.source_sha])),
             ("1.3b", availability),
-            ("1.3c", self.unit("original-preview", apply_tool + ["preview", "original", *creds])),
+            ("1.3c", self.unit("original-preview", apply_tool + [
+                "preview", "original", *creds, "--source-sha", self.source_sha])),
             ("1.3d", self.unit("original-apply", apply_tool + [
                 "create", "original", *creds, "--review-sha",
                 hashlib.sha256((self.R / "original/review.json").read_bytes()).hexdigest(),
@@ -416,9 +432,10 @@ class HappyPath(Harness):
                 hashlib.sha256((self.R / "original-app-install.json").read_bytes()).hexdigest()]),
             ("1.7a", self.unit("original-app-apply", self.py("infra/cloud/rehearsal_provider_actions.py") + [
                 "boot-installed", "original", "app", *creds])),
-            ("1.7b", self.py("infra/cloud/rehearsal_lease_driver.py") + ["wait-tcp", ADDRESS, "--seconds", "300"]),
             ("1.7c", binding),
             ("2.0", self.py("infra/nixos/lease_host_steps.py") + ["pin", R, "--address", ADDRESS]),
+            ("1.7b", self.py("infra/cloud/rehearsal_lease_driver.py") + [
+                "wait-ssh", ADDRESS, "--run-directory", R, "--ssh", "ssh", "--seconds", "300"]),
             ("2.1-6", self.py("infra/nixos/lease_host_steps.py") + [
                 "run", R, "--address", ADDRESS, "--evidence", R + "/host-evidence", "--variants", R + "/variants",
                 "--rclone", b + "/rclone", "--restic", b + "/restic", "--sops", b + "/sops",
@@ -1262,6 +1279,443 @@ class Units(Harness):
             self.assertEqual(seen["unit"], step.unit, step.id)
 
 
+HEX64 = re.compile(r"[a-f0-9]{64}")
+IPV4 = re.compile(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}")
+
+PARSERS = {"rehearsal_lease.py": lease.build_parser, "rehearsal_apply.py": apply.build_parser,
+           "rehearsal_timer.py": rehearsal_timer.build_parser,
+           "rehearsal_provider_actions.py": rehearsal_provider_actions.build_parser,
+           "rehearsal_sftp.py": rehearsal_sftp.build_parser, "stock_kexec.py": stock_kexec.build_parser,
+           "lease_install_plan.py": lease_install_plan.build_parser, "rescue_install.py": rescue_install.build_parser,
+           "lease_host_steps.py": lease_host_steps.parser, "rehearsal_lease_driver.py": driver.parser}
+
+
+def parse_with(tool, argv):
+    """Parse argv with the tool's real parser; a parse error becomes a message instead of an exit."""
+    error = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(error):
+            return PARSERS[tool]().parse_args(argv), None
+    except SystemExit:
+        return None, error.getvalue().strip().splitlines()[-1]
+
+
+def contract_problems(tool, args, unit=None, run=RUN, now=FIXED):
+    """What a tool's code requires although its argument parser does not. Returns the broken rules."""
+    broken = []
+
+    def need(condition, rule):
+        if not condition:
+            broken.append(f"{tool}: {rule}")
+    if tool == "rehearsal_apply.py":
+        if args.action in ("preview", "create"):
+            need(HEX64.fullmatch(args.source_sha or ""), f"{args.action} needs --source-sha (64 hex): operate() refuses it")
+            suffix = "apply" if args.action == "create" else "preview"
+            need(unit == f"terrace-cloud-{run}-{args.phase}-{suffix}.service",
+                 f"{args.action} {args.phase} must run in the unit require_run_unit names")
+        if args.action == "create":
+            need(HEX64.fullmatch(args.review_sha or ""), "create needs --review-sha (64 hex): the reviewed digest")
+        if args.action == "binding":
+            need(args.role in lease.ROLES, "binding needs --role: observe_server refuses a missing role")
+            need(unit is None, "binding reads only and needs no bounded writer unit")
+    elif tool == "rehearsal_lease.py":
+        if args.action == "availability":
+            need(args.server_type and args.location, "availability needs --server-type and --location")
+        if args.action == "prepare":
+            need(args.run, "prepare needs --run")
+            need(args.expires is not None and now + 300 < args.expires <= now + 21600,
+                 "prepare needs --expires between 5 minutes and 6 hours ahead")
+    elif tool == "rehearsal_provider_actions.py":
+        need(unit == f"terrace-cloud-{run}-{args.phase}-{args.role}-apply.service",
+             "the action must run in the unit require_run_unit names (<phase>-<role>-apply)")
+    elif tool == "rehearsal_sftp.py":
+        if args.action == "prepare":
+            need(args.ssh_keygen and args.client_public_key, "prepare needs --ssh-keygen and --client-public-key")
+        if args.action == "start":
+            need(args.rclone, "start needs --rclone")
+        if args.action == "watch":
+            need(args.unit and args.limit_bytes, "watch needs --unit and --limit-bytes")
+    elif tool == "stock_kexec.py":
+        if args.dispatch:
+            need(HEX64.fullmatch(args.dispatch[1]) and os.path.isabs(args.dispatch[0]),
+                 "--dispatch needs an absolute archive path and its 64-hex sha256")
+        if args.inspect_target is not None:
+            need(args.inspect_target > 0, "--inspect-target needs a positive disk size in GB")
+    elif tool == "rescue_install.py":
+        if args.install_approved_sha is not None:
+            need(HEX64.fullmatch(args.install_approved_sha), "--install-approved-sha needs the 64-hex plan digest")
+    elif tool == "lease_host_steps.py":
+        if args.command in ("pin", "run"):
+            need(IPV4.fullmatch(args.address), "--address must be a dotted IPv4 address")
+        if args.command == "run":
+            need(not (args.steps and args.end), "--to goes with --from, not --steps")
+    elif tool == "rehearsal_lease_driver.py":
+        need(args.command == "wait-ssh" and IPV4.fullmatch(args.address) and args.seconds > 0 and args.ssh,
+             "only `wait-ssh ADDRESS --run-directory D --ssh S --seconds N` is a child command, with an IPv4 address")
+    return broken
+
+
+class ToolContracts(Harness):
+    """Every command the driver builds must meet the real argument contract of the tool it runs (lease 7 stopped at
+    step 1.2a because a preview carried no --source-sha, which only the tool's code required)."""
+
+    def values(self):
+        return dict(address=ADDRESS, source_sha=self.source_sha, review_foundation="a" * 64, review_original="b" * 64,
+                    install_sha="c" * 64, expires=str(int(FIXED) + driver.LEASE_SECONDS),
+                    preflight_run="d" * 32, preflight_expires=str(int(FIXED) + 1800))
+
+    def check(self, cfg, argv):
+        """Strip sudo/systemd-run and the interpreter prefix, parse with the tool's own parser, apply the rules.
+        Returns the tool's file name, or None when argv runs something that is not one of our Python tools."""
+        unit = None
+        if argv[0] == cfg.sudo and len(argv) > 2 and Path(argv[2]).name == "systemd-run":
+            unit = next(part[len("--unit="):] for part in argv if part.startswith("--unit="))
+            argv = argv[argv.index(cfg.python):]
+        if argv[0] != cfg.python:
+            return None
+        self.assertEqual(tuple(argv[1:4]), tuple(driver.PYTHON_FLAGS), argv)
+        tool, rest = Path(argv[4]).name, argv[5:]
+        self.assertIn(tool, PARSERS, f"{tool} runs in a step but has no registered parser: add it to PARSERS")
+        args, error = parse_with(tool, rest)
+        self.assertIsNone(error, f"{tool} {' '.join(rest)}: {error}")
+        self.assertEqual(contract_problems(tool, args, unit), [], " ".join(rest))
+        return tool
+
+    def test_every_step_that_runs_one_of_our_tools_meets_its_contract(self):
+        cfg = self.config()
+        seen = set()
+        for step in driver.run_steps(cfg):
+            if step.internal:
+                continue
+            argv = [part.format_map(self.values()) for part in step.command]
+            self.assertFalse(any("{" in part for part in argv), step.id)
+            if step.unit:
+                argv = driver.bounded_unit(cfg, step.unit, argv)
+            with self.subTest(step=step.id):
+                tool = self.check(cfg, argv)
+                if tool:
+                    seen.add(tool)
+        self.assertEqual(seen, set(PARSERS) - {"rehearsal_sftp.py"})  # the SFTP stop is a teardown call
+
+    def test_every_call_of_a_real_run_meets_its_contract(self):
+        self.sftp_left_running = True  # step 7.2 then runs rehearsal_sftp.py too
+        self.assertEqual(self.drive(), driver.EXIT_PASS, self.err.getvalue())
+        cfg = self.config()
+        tools = set()
+        for label, argv in self.tools.calls:
+            with self.subTest(label=label):
+                tool = self.check(cfg, argv)
+                if tool:
+                    tools.add(tool)
+        self.assertEqual(tools, set(PARSERS))
+
+    def test_the_old_preview_argv_breaks_the_contract(self):
+        cfg = self.config()
+        step = next(s for s in driver.run_steps(cfg) if s.id == "1.2a")
+        old = [part for part in step.command if part not in ("--source-sha", "{source_sha}")]
+        self.assertEqual(old[5:], ["preview", "foundation", "--directory", str(self.R), "--credential-file",
+                                   str(self.R / "provider-token")])
+        args, error = parse_with("rehearsal_apply.py", old[5:])
+        self.assertIsNone(error)  # argparse accepts it, as it did on 2026-12-01
+        self.assertEqual(len(contract_problems("rehearsal_apply.py", args, step.unit)), 1)
+
+    def test_each_rule_catches_its_violation(self):
+        creds = ["--directory", "/r", "--credential-file", "/r/t"]
+        preview_unit = f"terrace-cloud-{RUN}-foundation-preview.service"
+        for argv, tool, unit in (
+                (["preview", "foundation", *creds], "rehearsal_apply.py", preview_unit),
+                (["preview", "foundation", *creds, "--source-sha", "xyz"], "rehearsal_apply.py", preview_unit),
+                (["preview", "foundation", *creds, "--source-sha", "1" * 64], "rehearsal_apply.py", "other.service"),
+                (["create", "foundation", *creds, "--source-sha", "1" * 64], "rehearsal_apply.py",
+                 f"terrace-cloud-{RUN}-foundation-apply.service"),
+                (["binding", "original", *creds], "rehearsal_apply.py", None),
+                (["availability", *creds, "--location", "nbg1"], "rehearsal_lease.py", None),
+                (["prepare", *creds, "--run", RUN], "rehearsal_lease.py", None),
+                (["prepare", *creds, "--expires", "1"], "rehearsal_lease.py", None),
+                (["/r", "original", "app", "--dispatch", "/a", "nothex"], "stock_kexec.py", None),
+                (["/r", "original", "app", "--inspect-target", "0"], "stock_kexec.py", None),
+                (["/r", "original", "app", "--install-approved-sha", "nothex"], "rescue_install.py", None),
+                (["run", "/r", "--address", "host", "--evidence", "/e", "--variants", "/v", "--rclone", "r",
+                  "--restic", "r", "--sops", "s", "--terrace-secrets", "t"], "lease_host_steps.py", None),
+                (["run", "/r", "--address", ADDRESS, "--evidence", "/e", "--variants", "/v", "--rclone", "r",
+                  "--restic", "r", "--sops", "s", "--terrace-secrets", "t", "--steps", "2.1", "--to", "3.1"],
+                 "lease_host_steps.py", None),
+                (["boot-installed", "original", "app", *creds], "rehearsal_provider_actions.py", None),
+                (["start", "--directory", "/r"], "rehearsal_sftp.py", None),
+                (["wait-ssh", "host", "--run-directory", "/r"], "rehearsal_lease_driver.py", None)):
+            with self.subTest(argv=argv):
+                args, error = parse_with(tool, argv)
+                self.assertIsNone(error, error)
+                self.assertTrue(contract_problems(tool, args, unit), argv)
+
+    def test_a_parse_error_is_reported_not_raised(self):
+        args, error = parse_with("rehearsal_apply.py", ["preview", "foundation", "--directory", "/r"])
+        self.assertIsNone(args)
+        self.assertIn("--credential-file", error)
+
+
+class WriterUnitStop(Harness):
+    """Step 7.1 is judged by what `systemctl show` reads after the stop, not by the stop's exit code."""
+
+    def shows(self, **by_unit):
+        """Answer every 7.1 read with the ActiveState named for the unit (suffix), default `inactive`."""
+        def answer(argv):
+            for suffix, active in by_unit.items():
+                if argv[2].endswith(suffix + ".service"):
+                    return 0, active.encode() + b"\n"
+            return 0, b"inactive\n"
+        self.tools.overrides["7.1-show"] = answer
+
+    def test_units_that_are_not_loaded_pass_although_the_stop_exited_5(self):
+        self.tools.fail["7.1"] = 5
+        self.assertEqual(self.drive(), driver.EXIT_PASS, self.err.getvalue())
+        self.assertIn("[7.1] passed: stop bounded writer units", self.out.getvalue())
+        self.assertNotIn("[7.1] FAILED", self.out.getvalue())
+        self.assertIn("7.1 passed exit 5", (self.R / "driver/steps.log").read_text())
+        self.assertEqual(json.loads((self.R / "driver/receipts/7.1.json").read_text())["exit"], 5)
+
+    def test_units_read_inactive_or_failed_pass(self):
+        self.shows(**{"foundation-apply": "failed"})
+        self.tools.fail["7.1"] = 1
+        self.assertEqual(self.drive(), driver.EXIT_PASS, self.err.getvalue())
+        self.assertIn("[7.1] passed", self.out.getvalue())
+
+    def test_a_unit_still_active_fails_the_step_and_escalates_whatever_the_stop_exited(self):
+        for answer in ("active", "activating", "deactivating", "reloading"):
+            for code in (0, 5):
+                with self.subTest(answer=answer, code=code):
+                    self.setUp()
+                    self.shows(**{"original-apply": answer})
+                    if code:
+                        self.tools.fail["7.1"] = code
+                    self.drive()
+                    self.assertEqual(self.code, driver.EXIT_ESCALATE)
+                    self.assertIn("[7.1] FAILED", self.out.getvalue())
+                    self.assertNotIn("7.3", self.labels())
+                    self.assertIn("a bounded writer unit is not verified inactive", self.err.getvalue())
+
+    def test_an_unreadable_or_malformed_state_fails_the_step(self):
+        for answer in ((1, b"inactive\n"), (0, b""), (0, b"Not Found\n")):
+            with self.subTest(answer=answer):
+                self.setUp()
+                self.tools.overrides["7.1-show"] = lambda argv, answer=answer: answer
+                self.drive()
+                self.assertEqual(self.code, driver.EXIT_ESCALATE)
+                self.assertIn("[7.1] FAILED", self.out.getvalue())
+                self.assertNotIn("7.3", self.labels())
+
+    def test_a_stop_child_not_verified_gone_fails_the_step_even_if_the_units_read_inactive(self):
+        outcome = driver.Outcome(0, b"", None, False)
+        real = driver.Driver.run_child
+        with mock.patch.object(driver.Driver, "run_child", autospec=True,
+                               side_effect=lambda me, argv, bound, **kw: outcome if argv[1:3] == ["-n", SYSTEMCTL]
+                               else real(me, argv, bound, **kw)):
+            self.drive()
+        self.assertIn("[7.1] FAILED", self.out.getvalue())
+        self.assertEqual(self.code, driver.EXIT_ESCALATE)
+
+
+class FinalAuditLog(Harness):
+    def test_step_7_5_has_a_line_in_the_step_log(self):
+        self.assertEqual(self.drive(), driver.EXIT_PASS)
+        lines = (self.R / "driver/steps.log").read_text().splitlines()
+        self.assertIn("7.5 passed final audit", lines)
+        steps = [line.split()[0] for line in lines if re.match(r"[0-9]\.[0-9a-z-]+ (passed|failed)", line)]
+        for step in ("7.1", "7.3", "7.4", "7.5", "7.6"):
+            self.assertIn(step, steps)
+        self.assertLess(steps.index("7.4"), steps.index("7.5"))
+        self.assertLess(steps.index("7.5"), steps.index("7.6"))
+
+    def test_a_failed_final_audit_is_logged_as_failed(self):
+        self.absence_reads = 2
+        self.drive()
+        self.assertIn("7.5 failed final audit", (self.R / "driver/steps.log").read_text())
+
+
+class PreviewArguments(Harness):
+    def test_the_plan_shows_the_source_digest_on_both_previews_and_both_creates(self):
+        plan = driver.make_plan(self.config(), self.tools, FIXED)
+        commands = {step["id"]: step["command"] for step in plan["steps"]}
+        for step in ("1.2a", "1.2b", "1.3c", "1.3d"):
+            self.assertIn("--source-sha '{source_sha}'", commands[step], step)
+        self.assertNotIn("--review-sha", commands["1.2a"] + commands["1.3c"])
+        self.assertNotIn("source_sha", " ".join(v for k, v in commands.items() if k not in ("1.2a", "1.2b", "1.3c", "1.3d")))
+
+    def test_the_source_digest_is_known_before_the_first_preview_and_equals_the_staged_one(self):
+        self.drive()
+        for label in ("1.2a", "1.3c"):
+            argv = next(argv for call, argv in self.tools.calls if call == label)
+            self.assertEqual(argv[argv.index("--source-sha") + 1], self.source_sha)
+            self.assertLess(self.labels().index(label), self.labels().index("1.2b" if label == "1.2a" else "1.3d"))
+
+
+class WaitSsh(Harness):
+    """Step 1.7b: only an SSH login under the pinned installed host key ends the wait."""
+
+    def clock(self):
+        state = {"now": 0.0, "starts": []}
+        return state, (lambda: state["now"]), (lambda seconds: state.update(now=state["now"] + seconds))
+
+    def pin(self):
+        (self.R / "host-known-hosts").write_text(f"{ADDRESS} ssh-ed25519 AAAA\n")
+
+    def test_the_attempt_is_the_host_steps_own_pinned_ssh_and_succeeds_at_once(self):
+        self.pin()
+        calls = []
+
+        def run(argv, **kw):
+            calls.append((argv, kw))
+            return subprocess.CompletedProcess(argv, 0)
+        state, monotonic, sleep = self.clock()
+        self.assertEqual(driver.wait_ssh(self.R, ADDRESS, "/x/ssh", 300, run=run, monotonic=monotonic, sleep=sleep), 0)
+        argv, kw = calls[0]
+        self.assertEqual(argv[0], "/x/ssh")
+        self.assertEqual(argv[-2:], [f"operator@{ADDRESS}", "true"])
+        self.assertEqual(argv[1:-2], lease_host_steps.pinned_ssh_options(self.R, 22))
+        for option in ("StrictHostKeyChecking=yes", f"UserKnownHostsFile={self.R / 'host-known-hosts'}",
+                       "GlobalKnownHostsFile=/dev/null", "BatchMode=yes", "HostKeyAlgorithms=ssh-ed25519"):
+            self.assertIn(option, argv)
+        self.assertIn(str(self.R / "host-operator-ed25519"), argv)
+        self.assertEqual(kw["stdout"], subprocess.DEVNULL)  # nothing of ssh is shown or kept
+        self.assertEqual(kw["stderr"], subprocess.DEVNULL)
+
+    def test_a_host_still_booting_or_the_ram_installer_only_fails_attempts_at_least_7_seconds_apart(self):
+        self.pin()
+        starts = []
+        state, monotonic, sleep = self.clock()
+
+        def run(argv, **kw):
+            starts.append(state["now"])
+            state["now"] += 0.4  # a refused connection or a host key mismatch ends quickly
+            return subprocess.CompletedProcess(argv, 255 if len(starts) < 4 else 0)
+        seconds = driver.wait_ssh(self.R, ADDRESS, "ssh", 300, run=run, monotonic=monotonic, sleep=sleep)
+        self.assertEqual(len(starts), 4)
+        self.assertEqual(seconds, 21)
+        self.assertTrue(all(b - a >= 7 for a, b in zip(starts, starts[1:])), starts)
+
+    def test_no_answer_by_the_bound_fails_and_never_hammers(self):
+        self.pin()
+        starts = []
+        state, monotonic, sleep = self.clock()
+
+        def run(argv, **kw):
+            starts.append(state["now"])
+            raise subprocess.TimeoutExpired(argv, 30)
+        self.assertIsNone(driver.wait_ssh(self.R, ADDRESS, "ssh", 300, run=run, monotonic=monotonic, sleep=sleep))
+        self.assertLessEqual(len(starts), 300 // 7 + 1)
+        self.assertGreater(len(starts), 30)
+
+    def test_nothing_is_tried_without_the_pin_or_with_a_bad_address(self):
+        called = []
+        with self.assertRaises(Exception):
+            driver.wait_ssh(self.R, ADDRESS, "ssh", 5, run=lambda *a, **k: called.append(1))
+        self.pin()
+        with self.assertRaises(Exception):
+            driver.wait_ssh(self.R, "host; x", "ssh", 5, run=lambda *a, **k: called.append(1))
+        self.assertEqual(called, [])
+
+    def test_the_command_exit_codes(self):
+        out = io.StringIO()
+        for answer, code in ((3, driver.EXIT_PASS), (None, driver.EXIT_STEP_FAILED)):
+            with mock.patch.object(driver, "wait_ssh", return_value=answer), contextlib.redirect_stdout(out):
+                self.assertEqual(driver.main(["wait-ssh", ADDRESS, "--run-directory", str(self.R)]), code)
+
+    def test_the_step_waits_after_the_pin_and_the_binding_check(self):
+        ids = [step.id for step in driver.run_steps(self.config())]
+        self.assertEqual(ids[ids.index("1.7a"):ids.index("2.1-6") + 1], ["1.7a", "1.7c", "2.0", "1.7b", "2.1-6"])
+        step = next(s for s in driver.run_steps(self.config()) if s.id == "1.7b")
+        self.assertIn("wait-ssh", step.command)
+        self.assertNotIn("wait-tcp", step.command)
+        self.assertGreater(step.bound, 300)
+
+
+class PlanTimeInputs(Harness):
+    """Inputs a tool refuses only after a server exists are refused by the plan instead."""
+
+    def refusal(self, **changes):
+        with self.assertRaises(driver.Refused) as caught:
+            driver.make_plan(self.config(**changes), self.tools, FIXED)
+        return str(caught.exception)
+
+    def test_the_kexec_archive_is_passed_as_its_resolved_file(self):
+        link = self.archive.parent / "link.tar.gz"
+        link.symlink_to(self.archive)
+        cfg = self.config(kexec_archive=link)
+        driver.make_plan(cfg, self.tools, FIXED)  # a link to the right store file is a valid input
+        step = next(s for s in driver.run_steps(cfg) if s.id == "1.5b")
+        self.assertEqual(step.command[step.command.index("--dispatch") + 1], str(self.archive))
+        fd = os.open(step.command[step.command.index("--dispatch") + 1], os.O_RDONLY | os.O_NOFOLLOW)
+        os.close(fd)
+
+    def test_rclone_must_match_the_sftp_helpers_own_pattern(self):
+        self.rclone_pattern.stop()  # the real pattern: a store path
+        self.assertIn("--rclone must be the store path", self.refusal())
+        self.assertIs(driver.rehearsal_sftp.RCLONE, rehearsal_sftp.RCLONE)  # the helper's pattern, not a copy
+        self.assertTrue(rehearsal_sftp.RCLONE.fullmatch(f"/nix/store/{'a' * 32}-rclone-1.68.2/bin/rclone"))
+
+    def test_the_bare_names_must_resolve_on_the_child_path_and_each_is_named(self):
+        self.bare_names.stop()
+        only = self.tmp / "only"
+        only.mkdir()
+        for name in driver.CHILD_COMMANDS:
+            if name not in ("ssh", "curl"):
+                (only / name).write_text("#!/bin/sh\n")
+                (only / name).chmod(0o755)
+        text = self.refusal(child_path=str(only))
+        self.assertIn("ssh, curl", text)
+        self.assertNotIn("bash", text)
+        self.assertEqual(driver.missing_on_path(str(only)), ["ssh", "curl"])
+        self.assertEqual(driver.CHILD_COMMANDS, ("sudo", "ssh", "ssh-keygen", "nix", "bash", "curl"))
+
+    def test_the_run_directory_must_be_its_own_real_path(self):
+        alias = self.tmp / "alias"
+        alias.symlink_to(self.leases)
+        self.assertIn("reached through a link", self.refusal(run_directory=alias / RUN))
+        self.assertTrue(driver.make_plan(self.config(), self.tools, FIXED))
+
+
+class RealValidators(Harness):
+    """The first refusal checks of the real tool, run on what the driver itself wrote and passed (no network)."""
+
+    def first_refusals(self, phase, argv):
+        R = self.R
+        config = apply.parse_json(lease.read_private(R / f"{phase}-input.json", 65536))
+        if config["run"] != RUN or config["phase"] != phase:
+            raise lease.Rejected("phase input rejected")
+        probe_only, single_app = "probeOnly" in config, "roles" in config
+        roles = [] if phase == "foundation" else list(lease.cohort_roles(config, phase))
+        if single_app and roles != ["app"]:
+            raise lease.Rejected("single-host cohort roles rejected")
+        shape = {"probe_only": probe_only, "single_app": single_app}
+        self.assertTrue(apply.phase_targets(phase, RUN, **shape))
+        apply.bootstrap_material(R, phase, config, **shape)
+        staged = apply.source_sha(R / "project" / "rehearsal-create")
+        self.assertEqual(argv[argv.index("--source-sha") + 1], staged)  # operate()'s "does not match reviewed bytes"
+
+    def test_the_inputs_the_driver_writes_pass_the_first_checks_of_the_real_preview(self):
+        checked = []
+        for label, phase in (("1.2a", "foundation"), ("1.3c", "original")):
+            def hook(argv, label=label, phase=phase):
+                inner = argv[argv.index(self.py("infra/cloud/rehearsal_apply.py")[0]):]
+                self.first_refusals(phase, inner)
+                checked.append(phase)
+                return self.tools.effect(label, argv)
+            self.tools.overrides[label] = hook
+        self.assertEqual(self.drive(), driver.EXIT_PASS, self.err.getvalue())
+        self.assertEqual(checked, ["foundation", "original"])
+
+    def test_the_nonce_and_proof_the_driver_writes_pass_the_real_proof_reader(self):
+        seen = []
+
+        def hook(argv):
+            digest = json.loads((self.R / "original-input.json").read_text())["bootstrapProofs"]["app"]["nonceSha256"]
+            seen.append(rescue_install.proof_nonce(self.R, "original-app", digest))
+            return self.tools.effect("1.3c", argv)
+        self.tools.overrides["1.3c"] = hook
+        self.assertEqual(self.drive(), driver.EXIT_PASS, self.err.getvalue())
+        self.assertEqual(len(seen), 1)
+
+
 class Refresher(Harness):
     def test_binding_refresh_failure_stops_the_running_step(self):
         cfg = self.config(refresh_seconds=0.05)
@@ -1900,18 +2354,6 @@ class RealRunner(unittest.TestCase):
     def test_child_environment_is_exactly_what_is_passed(self):
         outcome = driver.Runner().run(["/usr/bin/env"], 5, label="t", env={"PATH": "/usr/bin:/bin", "TZ": "UTC"})
         self.assertEqual(sorted(outcome.output.decode().split()), ["PATH=/usr/bin:/bin", "TZ=UTC"])
-
-    def test_wait_tcp(self):
-        listener = socket.socket()
-        listener.bind(("127.0.0.1", 0))
-        listener.listen()
-        port = listener.getsockname()[1]
-        self.assertEqual(driver.wait_tcp("127.0.0.1", port, 5), 0)
-        listener.close()
-        ticks = iter(range(0, 100, 10))
-        self.assertIsNone(driver.wait_tcp("127.0.0.1", port, 30, monotonic=lambda: next(ticks), sleep=lambda _: None))
-        with self.assertRaises(lease.Rejected):
-            driver.wait_tcp("host; x", 22, 1)
 
     def test_manifest_is_stable_and_sensitive(self):
         root = Path(tempfile.mkdtemp())
