@@ -1,9 +1,12 @@
+import contextlib
 import copy
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -571,6 +574,97 @@ class SingleHostApplyTest(unittest.TestCase):
                         apply.operate("create", *args, approval, source)
                         self.assertEqual(apply.read_json(root / "original-created.json"), created)
                         self.assertEqual(lease.reviewed_roles(root, "original"), tuple(roles))
+
+
+class CommandLineTest(unittest.TestCase):
+    """The tool's own command line, as the lease driver builds it: `main()` with a real argv."""
+
+    TOKEN = b"synthetic-credential-0123456789"
+    SOURCE = "1" * 64
+
+    def run_main(self, root, *argv, patches=()):
+        calls = []
+
+        def pulumi(_project, _env, args, **_options):
+            calls.append(args)
+            if args[0] == "preview":
+                lease.write_private(Path(args[-1]), saved_plan("foundation"))
+                return digest("foundation")
+
+        api = FakeApi(inventory())
+        error = io.StringIO()
+        with (patch.object(apply.lease, "Api", return_value=api), patch.object(apply, "source_sha", return_value=self.SOURCE),
+              patch.object(apply, "pulumi", pulumi), patch.object(apply, "require_run_unit"),
+              patch.object(sys, "argv", ["rehearsal_apply.py", *argv]), contextlib.redirect_stdout(io.StringIO()),
+              contextlib.redirect_stderr(error), contextlib.ExitStack() as stack):
+            for item in patches:
+                stack.enter_context(item)
+            code = apply.main()
+        return code, error.getvalue(), calls, api
+
+    def prepare(self, root):
+        lease.write_private(root / "foundation-input.json", FOUNDATION)
+        (root / "project/rehearsal-create").mkdir(parents=True)
+        lease.write_private(root / "project/package.json", {"dependencies": {"@pulumi/hcloud": "1.42.0"}})
+        (root / "credential").write_bytes(self.TOKEN + b"\n")
+        (root / "credential").chmod(0o600)
+        os.close(os.open(root / "lock", os.O_WRONLY | os.O_CREAT, 0o600))
+        api = FakeApi(inventory())
+        lease.write_private(root / "lease.json", {
+            "schema": 1, "run": RUN, "expires": int(time.time()) + 900, "baseline": lease.baseline_from(api.data),
+            "credentialSha256": hashlib.sha256(self.TOKEN).hexdigest()})
+
+    def test_a_preview_without_the_source_digest_is_refused_and_one_with_it_is_not(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            self.prepare(root)
+            base = ["preview", "foundation", "--directory", str(root), "--credential-file", str(root / "credential")]
+            code, error, calls, _ = self.run_main(root, *base)  # what the driver used to build
+            self.assertEqual(code, 1)
+            self.assertIn("staged source does not match reviewed Git bytes", error)
+            self.assertEqual(calls, [])
+            self.assertFalse((root / "foundation").exists())
+            code, error, calls, _ = self.run_main(root, *base, "--source-sha", "2" * 64)  # a digest that is not the staged one
+            self.assertEqual((code, calls), (1, []))
+            code, error, calls, _ = self.run_main(root, *base, "--source-sha", self.SOURCE)
+            self.assertEqual((code, error), (0, ""))
+            self.assertTrue((root / "foundation/review.json").exists())
+            self.assertEqual(apply.read_json(root / "foundation/review.json")["sourceSha256"], self.SOURCE)
+
+    def test_a_refusal_names_its_reason_and_other_errors_only_their_class(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            self.prepare(root)
+            args = ["preview", "foundation", "--directory", str(root), "--credential-file", str(root / "credential"),
+                    "--source-sha", "2" * 64]
+            code, error, _, _ = self.run_main(root, *args)
+            self.assertEqual(code, 1)
+            self.assertIn("Cloud rehearsal preview or apply rejected.", error)
+            self.assertIn("Reason: staged source does not match reviewed Git bytes", error)
+            secret = "PLANTED-/private/path-and-provider-text"
+            failing = patch.object(apply, "read_json", side_effect=KeyError(secret))
+            code, error, _, _ = self.run_main(root, *args, patches=(failing,))
+            self.assertEqual(code, 1)
+            self.assertIn("Cloud rehearsal preview or apply rejected.", error)
+            self.assertIn("Error class: KeyError", error)
+            self.assertNotIn(secret, error)
+            self.assertNotIn("Reason:", error)
+            failing = patch.object(apply, "read_json", side_effect=OSError(2, secret))
+            code, error, _, _ = self.run_main(root, *args, patches=(failing,))
+            self.assertIn("Error class: FileNotFoundError", error)
+            self.assertNotIn(secret, error)
+
+    def test_a_provider_refusal_carries_only_its_status_and_code(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            self.prepare(root)
+            refusal = lease.Rejected("provider request failed (HTTP 403, code forbidden)")
+            code, error, _, _ = self.run_main(
+                root, "binding", "original", "--directory", str(root), "--credential-file", str(root / "credential"),
+                "--role", "app", patches=(patch.object(apply, "observe_server", side_effect=refusal),))
+            self.assertEqual(code, 1)
+            self.assertIn("Reason: provider request failed (HTTP 403, code forbidden)", error)
+            self.assertNotIn(self.TOKEN.decode(), error)
 
 
 if __name__ == "__main__":

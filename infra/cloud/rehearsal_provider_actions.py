@@ -129,14 +129,18 @@ def operate(mode, directory, manifest, credential, token, phase, role):
         lease.write_private(directory / f"{prefix}-installed-boot.json", server_binding(binding))
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("rescue", "console", "boot-installed"))
     parser.add_argument("phase", choices=lease.PHASES)
     parser.add_argument("role", choices=lease.ROLES)
     parser.add_argument("--directory", required=True, type=Path)
     parser.add_argument("--credential-file", required=True, type=Path)
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
     os.umask(0o077)
     try:
         directory = lease.private_directory(args.directory)

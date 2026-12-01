@@ -156,12 +156,16 @@ def disarm(directory, manifest, credential):
         raise lease.Rejected("cleanup cgroup is populated")
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("arm", "ready", "disarm"))
     parser.add_argument("--directory", required=True, type=Path)
     parser.add_argument("--credential-file", required=True, type=Path)
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
     try:
         directory = lease.private_directory(args.directory)
         manifest = json.loads(lease.read_private(directory / "lease.json", 4 * 1024 * 1024))

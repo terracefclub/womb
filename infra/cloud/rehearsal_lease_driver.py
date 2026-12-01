@@ -13,12 +13,12 @@ Subcommands:
   plan ...                      validate every input, check the time window, print the ordered steps; contacts nothing
   run ... --approved-plan-sha   run steps 0.3 to 1.7, the host steps, then teardown (step 7) whatever happened
   resume-teardown ...           the recovery sequence for a lost runner: cleanup, inventory, final audit, disarm
-  wait-tcp ADDRESS              (internal) wait for TCP 22 after the installed boot; no SSH, nothing trusted
+  wait-ssh ADDRESS ...          (internal) wait until SSH answers with the pinned installed host key (step 1.7b)
 
 Guards (docs/cloud-rehearsal.md, "Production lease driver"): stop at the first non-zero exit or failed guard, no
 retry, straight to teardown (G1); the provider token only ever by file path and never opened here (G2); no SSH
-without a pin (G3, in the tools); a kexec archive only from this revision's `infra/nixos/kexec-installer.nix` (G5);
-no build inside the lease (G6); no overlap with 03:30 UTC +-15 min or 22:25-03:10 UTC (G7); only run-scoped
+without a pin (G3, in the tools and in `wait-ssh`, which only ever uses the pinned installed host key); a
+kexec archive only from this revision's `infra/nixos/kexec-installer.nix` (G5); no build inside the lease (G6); no overlap with 03:30 UTC +-15 min or 22:25-03:10 UTC (G7); only run-scoped
 resources, through the tools' own selection (G8).
 
 Exit codes: 0 pass; 1 a step failed and every clean-up was verified; 2 inputs refused before anything was armed;
@@ -57,6 +57,7 @@ for _path in (HERE, ROOT / "infra/nixos"):
 
 import rehearsal_apply as apply  # noqa: E402
 import rehearsal_lease as lease  # noqa: E402
+import rehearsal_sftp  # noqa: E402
 import rescue_install  # noqa: E402
 import lease_install_plan  # noqa: E402
 
@@ -74,6 +75,7 @@ LEASE_SECONDS = 14400       # expiry = now + 14400, the timer armed before any c
 PRE_ARM_SECONDS = 900       # run start to arming, worst case (checks, availability, read-only inventory)
 TIMER_CLEANUP_SECONDS = 900  # the timer's own cleanup after expiry, worst case
 WORST_CASE_SECONDS = PRE_ARM_SECONDS + LEASE_SECONDS + TIMER_CLEANUP_SECONDS
+SSH_INTERVAL = 7             # seconds between SSH attempts: OpenSSH's per-source penalties dropped a fifth quick probe
 TEARDOWN_RESERVE = 900      # a step may start only if its bound plus this reserve plus the margin remain
 MARGIN = 600
 REFRESH_SECONDS = 40        # binding refresh period during pin, dispatch, verify, inspect, plan and install
@@ -618,6 +620,19 @@ def timer_units(run):
     return [f"terrace-cloud-{run}.timer", f"terrace-cloud-{run}.service"]
 
 
+# Commands the tools run by bare name: `sudo` (rehearsal_timer.py), `ssh` and `ssh-keygen` (rescue_install.py,
+# stock_kexec.py, lease_install_plan.py), `nix` (rescue_install.py's `nix copy`), `bash` (the deploy tool) and `curl`
+# (the host steps' default, used only when no absolute --curl is given: nothing else calls it by name). Each must
+# resolve, as an executable file, on the children's whole PATH, which is --child-path. The bounded units get
+# --unit-path, which must resolve `pulumi` and the `node` and `pulumi-language-nodejs` it starts.
+CHILD_COMMANDS = ("sudo", "ssh", "ssh-keygen", "nix", "bash", "curl")
+UNIT_COMMANDS = ("pulumi", "node", "pulumi-language-nodejs")
+
+
+def missing_on_path(path, names=CHILD_COMMANDS):
+    return [name for name in names if shutil.which(name, path=path) is None]
+
+
 def run_steps(cfg):
     R, T = cfg.run_directory, str(cfg.credential_file)
     run = cfg.run
@@ -626,6 +641,8 @@ def run_steps(cfg):
     apply_tool = cfg.py("infra", "cloud", "rehearsal_apply.py")
     actions_tool = cfg.py("infra", "cloud", "rehearsal_provider_actions.py")
     kexec_tool = cfg.py("infra", "nixos", "stock_kexec.py") + [str(R), PHASE, ROLE]
+    # The tool opens the archive with O_NOFOLLOW: give it the resolved file, never a link to it.
+    archive = os.path.realpath(cfg.kexec_archive) if cfg.kexec_archive else ""
     host_tool = cfg.py("infra", "nixos", "lease_host_steps.py")
     creds = ["--directory", str(R), "--credential-file", T]
     availability = lease_tool + ["availability", *creds, "--server-type", SERVER_TYPE, "--location", LOCATION]
@@ -674,7 +691,8 @@ def run_steps(cfg):
         Step("1.1c", "verify the armed timer", tuple(timer_tool + ["ready", *creds]),
              guard="none", expected="timer ready", evidence="transcript"),
         Step("1.2a", "foundation preview (run key, SSH-only firewall)",
-             tuple(apply_tool + ["preview", "foundation", *creds]), unit=f"{unit}-foundation-preview.service",
+             tuple(apply_tool + ["preview", "foundation", *creds, "--source-sha", "{source_sha}"]),
+             unit=f"{unit}-foundation-preview.service",
              guard="timer armed", expected="create-only: key and firewall", evidence="foundation/review.json",
              after="after_foundation_preview", bound=240),
         Step("1.2b", "foundation create",
@@ -688,7 +706,7 @@ def run_steps(cfg):
         Step("1.3b", f"availability of {SERVER_TYPE} in {LOCATION} again, right before the preview", tuple(availability),
              guard="G2", expected="available", evidence="transcript",
              stop="not available: stop, teardown (only the foundation exists)"),
-        Step("1.3c", "single-app cohort preview", tuple(apply_tool + ["preview", PHASE, *creds]),
+        Step("1.3c", "single-app cohort preview", tuple(apply_tool + ["preview", PHASE, *creds, "--source-sha", "{source_sha}"]),
              unit=f"{unit}-original-preview.service", guard="1.3b", expected="create-only: app server and its IPv4",
              evidence="original/review.json", after="after_cohort_preview", bound=240),
         Step("1.3d", "single-app cohort create",
@@ -703,7 +721,7 @@ def run_steps(cfg):
              guard="HMAC proof", expected="pin written", evidence="original-app-bootstrap-proof.json",
              refresh=True, bound=360),
         Step("1.5b", "dispatch the RAM installer",
-             tuple(kexec_tool + ["--dispatch", str(cfg.kexec_archive), cfg.kexec_sha256]),
+             tuple(kexec_tool + ["--dispatch", archive, cfg.kexec_sha256]),
              guard="G5 archive digest", expected="dispatch accepted", evidence="original-app-kexec-dispatched.json",
              refresh=True, bound=300),
         Step("1.5c", "verify the RAM installer", tuple(kexec_tool + ["--verify-ram"]),
@@ -725,16 +743,18 @@ def run_steps(cfg):
         Step("1.7a", "boot the installed system", tuple(actions_tool + ["boot-installed", PHASE, ROLE, *creds]),
              unit=f"{unit}-original-app-apply.service", guard="installed receipt", expected="reboot dispatched",
              evidence="original-app-installed-boot.json", after="after_boot", bound=240),
-        Step("1.7b", "TCP 22 answers on the installed system",
-             tuple(cfg.py("infra", "cloud", "rehearsal_lease_driver.py") + ["wait-tcp", "{address}", "--seconds",
-                                                                          "300"]),
-             guard="no SSH, nothing trusted", expected="TCP 22 open", evidence="transcript (seconds)", bound=330,
-             stop="no answer by the bound: stop, teardown"),
         Step("1.7c", "provider binding still names the installed address", tuple(binding),
              guard="none", expected="same server, same IPv4", evidence="binding", after="after_rebind"),
-        Step("2.0", "pin the installed host key from the secrets store",
+        Step("2.0", "pin the installed host key from the secrets store (before the SSH wait, after the binding check)",
              tuple(host_tool + ["pin", str(R), "--address", "{address}"]),
              guard="G3", expected="host-known-hosts", evidence="host-known-hosts"),
+        Step("1.7b", "SSH answers with the pinned installed host key (the RAM installer's key cannot satisfy it)",
+             tuple(cfg.py("infra", "cloud", "rehearsal_lease_driver.py") + [
+                 "wait-ssh", "{address}", "--run-directory", str(R), "--ssh", cfg.ssh or "ssh", "--seconds", "300"]),
+             guard="2.0's pin only: StrictHostKeyChecking=yes, the operator key, `true`; attempts at least "
+                   f"{SSH_INTERVAL} s apart",
+             expected="`ssh operator@host true` exits 0 within 300 s", evidence="transcript (seconds)", bound=360,
+             stop="no answer by the bound: stop, teardown"),
         Step("2.1-6", "host steps 2.1 to 6 (lease_host_steps.py run)", tuple(host_run), host=True,
              guard="the host-steps driver's own guards", expected="exit 0",
              evidence="host-evidence/ (steps.log, receipts, summary.json, SHA256SUMS)", bound=7200, min_bound=3600,
@@ -745,7 +765,8 @@ def run_steps(cfg):
 
 TEARDOWN = (
     ("7.1", f"let a running bounded writer unit finish (up to {UNIT_WAIT} s), then stop the run's five units by exact "
-            "name; verify each reads `inactive` or `failed` (anything else, or a failed read, is unknown)",
+            "name; the step passes when `systemctl show` reads each unit `inactive` or `failed` (a unit that is not loaded "
+            "reads `inactive`), whatever the stop exited with; anything else, or a failed read, fails it",
      "sudo -n systemctl stop <the 5 exact terrace-cloud-RUN-* units>"),
     ("7.2", "stop the throwaway SFTP endpoint if its receipt exists and it was not stopped",
      "rehearsal_sftp.py stop --directory RUN/sftp"),
@@ -787,6 +808,9 @@ def check_inputs(cfg, runner, *, at_run=False):
     runtime = user_runtime_dir()
     ok("user systemd manager", f"XDG_RUNTIME_DIR={runtime} for every child (`systemctl --user` here and in the SFTP helper)")
     R = private_run_directory(cfg.run_directory)
+    if os.path.realpath(cfg.run_directory) != str(cfg.run_directory):
+        raise Refused("the run directory is reached through a link: give its real path (the creator's input refuses "
+                      "any other, at step 1.3c)")
     for name in FRESH_NAMES:
         if os.path.lexists(R / name):
             raise Refused(f"{name} already exists: a lease that stops early is finished; use a new run directory")
@@ -844,6 +868,15 @@ def check_inputs(cfg, runner, *, at_run=False):
             raise Refused("--child-path must be absolute, existing directories (the children's whole PATH)")
     if not cfg.unit_path or not all(Path(p).is_absolute() and Path(p).is_dir() for p in cfg.unit_path.split(":")):
         raise Refused("--unit-path must be absolute, existing directories (pulumi and node for the bounded units)")
+    absent = missing_on_path(cfg.child_path, [n for n in CHILD_COMMANDS if n != "curl" or not cfg.curl])
+    if absent:
+        raise Refused("--child-path does not resolve " + ", ".join(absent) + ": the tools run these by bare name")
+    absent = missing_on_path(cfg.unit_path, UNIT_COMMANDS)
+    if absent:
+        raise Refused("--unit-path does not resolve " + ", ".join(absent) + ": the bounded units run these by bare name")
+    if not rehearsal_sftp.RCLONE.fullmatch(str(cfg.rclone)):
+        raise Refused("--rclone must be the store path the throwaway SFTP endpoint accepts "
+                      f"({rehearsal_sftp.RCLONE.pattern}), not {cfg.rclone}")
     path_directories = {part: directory_identity(part, cfg.store_dir)
                         for part in cfg.child_path.split(":") + cfg.unit_path.split(":")}
     ok("tools", f"{len(tools)} executables resolved; children get PATH={cfg.child_path} and nothing else inherited")
@@ -1443,7 +1476,9 @@ class Driver:
             self.say(f"[{label}] error: {type(problem).__name__}", self.err)
             return default
 
-    def tear(self, step_id, title, argv, bound, *, label=None):
+    def tear(self, step_id, title, argv, bound, *, label=None, verify=None):
+        """Run one teardown child. With `verify`, the step passes when the child is gone and `verify()` is true,
+        whatever the child's exit code was (a stop of units that are not loaded exits non-zero)."""
         started = self.now()
         outcome = self.guard(step_id, lambda: self.run_child(argv, bound, label=label or step_id,
                                                               interruptible=False),
@@ -1452,7 +1487,11 @@ class Driver:
         record = {"step": step_id, "title": title, "command": shlex.join(argv), "exit": outcome.code,
                   "childGone": outcome.gone, "seconds": round(self.now() - started, 1)}
         self.receipt(step_id, record)
-        good = outcome.code == 0 and outcome.gone
+        if verify is None:
+            good = outcome.code == 0 and outcome.gone
+        else:
+            verified = bool(self.guard(step_id + "-verify", verify, False))
+            good = outcome.gone and verified
         self.log(f"{step_id} {'passed' if good else 'failed'} exit {outcome.code} {record['seconds']}s {title}")
         self.say(f"[{step_id}] {'passed' if good else 'FAILED'}: {title}")
         if not outcome.gone:
@@ -1491,9 +1530,19 @@ class Driver:
             if self.units_stopped(units, "7.1-wait") or self.now() >= deadline:
                 break
             self.guard("7.1-sleep", lambda: self.sleep(5 * self.cfg.bound_scale))
-        self.tear("7.1", "stop bounded writer units",
-                  [self.cfg.sudo, "-n", SYSTEMCTL, "stop", *units], 60)
-        units_ok = self.units_stopped(units, "7.1-show")
+        # `systemctl stop` of a unit that is not loaded exits 5: the step is judged by what is read afterwards.
+        read = []
+
+        def verify():
+            read.append(self.units_stopped(units, "7.1-show"))
+            return read[-1]
+        stop = self.tear("7.1", "stop bounded writer units", [self.cfg.sudo, "-n", SYSTEMCTL, "stop", *units], 60,
+                         verify=verify)
+        units_ok = bool(read and read[-1])
+        if units_ok and stop not in (0, 5, None):  # 5: not loaded. Anything else may be a refused sudo.
+            note = f"stop command exited {stop}; units read inactive"
+            self.log(f"7.1 note: {note}")
+            self.say(f"[7.1] note: {note}")
         if not units_ok:
             self.say("a bounded writer unit is not verified inactive", self.err)
         settle = getattr(self.runner, "settle", None)
@@ -1608,6 +1657,7 @@ class Driver:
             lease.write_private(self.evidence / "final-audit.json", facts)
         except OSError:
             self.log("final-audit.json could not be written")
+        self.log(f"7.5 {'passed' if facts['pass'] else 'failed'} final audit")
         self.say(f"[7.5] {'passed' if facts['pass'] else 'FAILED'}: final audit")
         return facts
 
@@ -1788,15 +1838,32 @@ Driver.person_checked_close = person_checked_close
 
 # ---- Small subcommands -------------------------------------------------------------------------------------------------
 
-def wait_tcp(address, port, seconds, connect=socket.create_connection, monotonic=time.monotonic, sleep=time.sleep):
+def wait_ssh(run_directory, address, ssh, seconds, *, run=subprocess.run, monotonic=time.monotonic, sleep=time.sleep):
+    """Seconds until `ssh operator@ADDRESS true` succeeds, or None at the bound.
+
+    The connection is made exactly as the host steps make theirs (their own option list): the operator key and
+    StrictHostKeyChecking=yes against the one pinned installed host key, so the RAM installer, whose host key is
+    another, can never satisfy it and a host that is rebooting only fails an attempt. Attempts start at least
+    SSH_INTERVAL seconds apart. Nothing is shown: ssh's output is discarded."""
     rescue_install.require(re.fullmatch(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}", address) is not None, "address rejected")
+    import lease_host_steps  # the staged tree's own copy: this driver and the host steps share one option list
+    root = Path(run_directory)
+    rescue_install.require((root / lease_host_steps.KNOWN_HOSTS).is_file(), "the installed host key is not pinned")
+    argv = [ssh, *lease_host_steps.pinned_ssh_options(root, 22), f"operator@{address}", "true"]
     start = monotonic()
     while monotonic() - start < seconds:
+        began = monotonic()
         try:
-            connect((address, port), timeout=5).close()
-            return int(monotonic() - start)
-        except OSError:
-            sleep(3)
+            if run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   timeout=30).returncode == 0:
+                return int(monotonic() - start)
+        except subprocess.TimeoutExpired:
+            pass
+        except OSError as problem:  # ssh missing or not executable: no later attempt can differ
+            raise Failed(f"ssh could not be started ({type(problem).__name__}): check --ssh and --child-path") from None
+        except subprocess.SubprocessError:
+            pass  # anything else subprocess reports about one attempt is that attempt failing
+        sleep(max(0.0, SSH_INTERVAL - (monotonic() - began)))
     return None
 
 
@@ -1889,9 +1956,10 @@ def parser():
     resume.add_argument("--delete-after-person-check", action="store_true",
                         help="after an unresolved dispatch: re-check the inventory and that the timer has gone, "
                              "stop the SFTP endpoint, then delete the run material and close the lease")
-    wait = sub.add_parser("wait-tcp", help=argparse.SUPPRESS)
+    wait = sub.add_parser("wait-ssh", help=argparse.SUPPRESS)
     wait.add_argument("address")
-    wait.add_argument("--port", type=int, default=22)
+    wait.add_argument("--run-directory", required=True, type=Path)
+    wait.add_argument("--ssh", default="ssh")
     wait.add_argument("--seconds", type=int, default=300)
     return top
 
@@ -1922,9 +1990,13 @@ def main(argv=None, runner=None):
         if args.command == "manifest":
             print(tree_manifest(args.tree))
             return EXIT_PASS
-        if args.command == "wait-tcp":
-            seconds = wait_tcp(args.address, args.port, args.seconds)
-            print(f"TCP {args.port} {'answered after ' + str(seconds) + ' s' if seconds is not None else 'did not answer'}")
+        if args.command == "wait-ssh":
+            try:
+                seconds = wait_ssh(args.run_directory, args.address, args.ssh, args.seconds)
+            except Failed as failure:
+                print(str(failure))
+                return EXIT_STEP_FAILED
+            print(f"SSH with the pinned host key {'answered after ' + str(seconds) + ' s' if seconds is not None else 'did not answer'}")
             return EXIT_PASS if seconds is not None else EXIT_STEP_FAILED
         if args.command == "stage-project":
             print("Staged creator source", stage_project(args.run_directory, args.source, args.bun, runner))

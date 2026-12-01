@@ -394,7 +394,7 @@ def forward_option(directory, host_port=None):
     return "-R %s:%d:%s:%d" % (ADDRESS, host_port, ADDRESS, receipt["port"])
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("prepare", "start", "status", "stop", "forward", "watch", "units"))
     parser.add_argument("--directory", required=True, type=Path)
@@ -409,7 +409,11 @@ def main():
     parser.add_argument("--interval", type=int, default=WATCH_INTERVAL, help="(internal, `watch`)")
     parser.add_argument("--port", type=int, help="loopback port on this machine (default: a free one)")
     parser.add_argument("--host-port", type=int, help="loopback port on the lease host for `forward` (default: same as --port)")
-    args = parser.parse_args()
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
     os.umask(0o077)
     install_signal_handlers()
     try:
