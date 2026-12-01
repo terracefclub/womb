@@ -345,7 +345,7 @@ and the pin carried it. The comparison of derivations with trunk showed every
 flake check, VM proof and rehearsal driver unchanged. Since then (2026-11-27) the
 install, the boot, DHCP on the production closure, every variant's activation and a
 backup to the SFTP endpoint ran in the VM rehearsal below; not run at a provider, and
-the lease itself stopped at step 0.8a (see the lease driver status).
+lease 6 stopped at step 0.8a and lease 7 at step 1.2a (see the lease driver status).
 
 ## Host steps driver
 
@@ -353,7 +353,7 @@ the lease itself stopped at step 0.8a (see the lease driver status).
 6 against one installed production app host over pinned SSH. The same program serves
 the VM rehearsal below and the lease: the lease wrapper (later work) adds only the
 provider's create and teardown around it. Lease 6 was approved once on 2026-11-26 and
-stopped at step 0.8a.
+stopped at step 0.8a; lease 7 stopped at step 1.2a.
 
 ```sh
 python3 -B infra/nixos/lease_host_steps.py list            # the steps, guards, expected observations, evidence

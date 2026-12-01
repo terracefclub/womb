@@ -1504,6 +1504,31 @@ class WriterUnitStop(Harness):
                 self.assertIn("[7.1] FAILED", self.out.getvalue())
                 self.assertNotIn("7.3", self.labels())
 
+    def test_a_stop_that_failed_for_another_reason_than_not_loaded_is_noted(self):
+        for code, noted in ((0, False), (5, False), (1, True), (255, True)):
+            with self.subTest(code=code):
+                self.setUp()
+                if code:
+                    self.tools.fail["7.1"] = code
+                self.assertEqual(self.drive(), driver.EXIT_PASS, self.err.getvalue())
+                self.assertIn("[7.1] passed", self.out.getvalue())
+                note = f"stop command exited {code}; units read inactive"
+                self.assertEqual(note in self.out.getvalue(), noted)
+                self.assertEqual(note in (self.R / "driver/steps.log").read_text(), noted)
+
+    def test_a_state_that_cannot_be_read_because_the_check_raised_is_not_verified(self):
+        real = driver.Driver.units_stopped
+
+        def units_stopped(me, units, label):
+            if label == "7.1-show":
+                raise RuntimeError("boom")
+            return real(me, units, label)
+        with mock.patch.object(driver.Driver, "units_stopped", units_stopped):
+            self.drive()
+        self.assertIn("[7.1] FAILED", self.out.getvalue())
+        self.assertEqual(self.code, driver.EXIT_ESCALATE)
+        self.assertNotIn("7.3", self.labels())
+
     def test_a_stop_child_not_verified_gone_fails_the_step_even_if_the_units_read_inactive(self):
         outcome = driver.Outcome(0, b"", None, False)
         real = driver.Driver.run_child
@@ -1576,6 +1601,8 @@ class WaitSsh(Harness):
                        "GlobalKnownHostsFile=/dev/null", "BatchMode=yes", "HostKeyAlgorithms=ssh-ed25519"):
             self.assertIn(option, argv)
         self.assertIn(str(self.R / "host-operator-ed25519"), argv)
+        self.assertEqual(kw["stdin"], subprocess.DEVNULL)  # ssh must never wait on, or read, this process's input
+        self.assertEqual(kw["timeout"], 30)  # one attempt cannot outlast ConnectTimeout by much
         self.assertEqual(kw["stdout"], subprocess.DEVNULL)  # nothing of ssh is shown or kept
         self.assertEqual(kw["stderr"], subprocess.DEVNULL)
 
@@ -1614,6 +1641,18 @@ class WaitSsh(Harness):
             driver.wait_ssh(self.R, "host; x", "ssh", 5, run=lambda *a, **k: called.append(1))
         self.assertEqual(called, [])
 
+    def test_a_missing_or_unrunnable_ssh_fails_at_once_naming_the_cause(self):
+        self.pin()
+        state, monotonic, sleep = self.clock()
+        with self.assertRaisesRegex(driver.Failed, "ssh could not be started .FileNotFoundError."):
+            driver.wait_ssh(self.R, ADDRESS, str(self.tmp / "no-such-ssh"), 300, monotonic=monotonic, sleep=sleep)
+        self.assertEqual(state["now"], 0.0)  # no waiting
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = driver.main(["wait-ssh", ADDRESS, "--run-directory", str(self.R), "--ssh", str(self.tmp / "none")])
+        self.assertEqual(code, driver.EXIT_STEP_FAILED)
+        self.assertIn("ssh could not be started", out.getvalue())
+
     def test_the_command_exit_codes(self):
         out = io.StringIO()
         for answer, code in ((3, driver.EXIT_PASS), (None, driver.EXIT_STEP_FAILED)):
@@ -1626,7 +1665,7 @@ class WaitSsh(Harness):
         step = next(s for s in driver.run_steps(self.config()) if s.id == "1.7b")
         self.assertIn("wait-ssh", step.command)
         self.assertNotIn("wait-tcp", step.command)
-        self.assertGreater(step.bound, 300)
+        self.assertEqual(step.bound, 360)  # the 300 s wait plus one attempt's worth of margin
 
 
 class PlanTimeInputs(Harness):
@@ -1666,6 +1705,62 @@ class PlanTimeInputs(Harness):
         self.assertNotIn("bash", text)
         self.assertEqual(driver.missing_on_path(str(only)), ["ssh", "curl"])
         self.assertEqual(driver.CHILD_COMMANDS, ("sudo", "ssh", "ssh-keygen", "nix", "bash", "curl"))
+
+    def real_rclone(self, path):
+        """Plan with the REAL rclone pattern; resolve_tool is stood in for the one store path that cannot exist here."""
+        self.rclone_pattern.stop()
+        original = driver.resolve_tool
+        fake = lambda value, store: ({"path": value, "real": value} if value == path else original(value, store))
+        with mock.patch.object(driver, "resolve_tool", side_effect=fake):
+            return driver.make_plan(self.config(rclone=path), self.tools, FIXED)
+
+    def test_the_real_rclone_pattern_refuses_near_misses_and_accepts_a_store_path(self):
+        good = f"/nix/store/{'a' * 32}-rclone-1.68.2/bin/rclone"
+        for bad in (good + "/extra", good + "x", "/run/current-system/sw/bin/rclone", "x" + good,
+                    f"/nix/store/{'a' * 31}-rclone-1.68.2/bin/rclone", f"/nix/store/{'a' * 32}-rclone-beta/bin/rclone"):
+            with self.subTest(path=bad):
+                with self.assertRaisesRegex(driver.Refused, "--rclone must be the store path"):
+                    self.real_rclone(bad)
+        self.assertEqual(self.real_rclone(good)["inputs"]["tools"]["rclone"]["path"], good)
+
+    def test_a_file_that_is_not_executable_does_not_count_as_a_command(self):
+        self.bare_names.stop()
+        only = self.tmp / "only"
+        only.mkdir()
+        for name in driver.CHILD_COMMANDS:
+            (only / name).write_text("#!/bin/sh\n")
+            (only / name).chmod(0o755 if name != "bash" else 0o644)
+        self.assertEqual(driver.missing_on_path(str(only)), ["bash"])
+        self.assertIn("does not resolve bash", self.refusal(child_path=str(only)))
+
+    def test_curl_is_needed_on_the_path_only_when_no_absolute_curl_is_given(self):
+        self.bare_names.stop()
+        only = self.tmp / "only"
+        only.mkdir()
+        for name in driver.CHILD_COMMANDS:
+            if name != "curl":
+                (only / name).write_text("#!/bin/sh\n")
+                (only / name).chmod(0o755)
+        for name in driver.UNIT_COMMANDS:
+            (only / name).write_text("#!/bin/sh\n")
+            (only / name).chmod(0o755)
+        self.assertIn("does not resolve curl", self.refusal(child_path=str(only), unit_path=str(only)))
+        cfg = self.config(child_path=str(only), unit_path=str(only), curl=str(self.bin / "ssh-keygen"))
+        self.assertTrue(driver.make_plan(cfg, self.tools, FIXED))
+        step = next(s for s in driver.run_steps(cfg) if s.id == "2.1-6")
+        self.assertIn("--curl", step.command)
+
+    def test_the_unit_path_must_resolve_pulumi_node_and_the_nodejs_language_host(self):
+        self.bare_names.stop()
+        only = self.tmp / "unit-only"
+        only.mkdir()
+        (only / "pulumi").write_text("#!/bin/sh\n")
+        (only / "pulumi").chmod(0o755)
+        (only / "node").write_text("#!/bin/sh\n")  # not executable
+        text = self.refusal(child_path=f"{self.bin}:/usr/bin:/bin", unit_path=str(only))
+        self.assertIn("--unit-path does not resolve node, pulumi-language-nodejs", text)
+        self.assertEqual(driver.missing_on_path(str(only), driver.UNIT_COMMANDS), ["node", "pulumi-language-nodejs"])
+        self.assertEqual(driver.UNIT_COMMANDS, ("pulumi", "node", "pulumi-language-nodejs"))
 
     def test_the_run_directory_must_be_its_own_real_path(self):
         alias = self.tmp / "alias"

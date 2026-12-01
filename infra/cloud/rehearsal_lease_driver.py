@@ -17,8 +17,8 @@ Subcommands:
 
 Guards (docs/cloud-rehearsal.md, "Production lease driver"): stop at the first non-zero exit or failed guard, no
 retry, straight to teardown (G1); the provider token only ever by file path and never opened here (G2); no SSH
-without a pin (G3, in the tools); a kexec archive only from this revision's `infra/nixos/kexec-installer.nix` (G5);
-no build inside the lease (G6); no overlap with 03:30 UTC +-15 min or 22:25-03:10 UTC (G7); only run-scoped
+without a pin (G3, in the tools and in `wait-ssh`, which only ever uses the pinned installed host key); a
+kexec archive only from this revision's `infra/nixos/kexec-installer.nix` (G5); no build inside the lease (G6); no overlap with 03:30 UTC +-15 min or 22:25-03:10 UTC (G7); only run-scoped
 resources, through the tools' own selection (G8).
 
 Exit codes: 0 pass; 1 a step failed and every clean-up was verified; 2 inputs refused before anything was armed;
@@ -622,12 +622,15 @@ def timer_units(run):
 
 # Commands the tools run by bare name: `sudo` (rehearsal_timer.py), `ssh` and `ssh-keygen` (rescue_install.py,
 # stock_kexec.py, lease_install_plan.py), `nix` (rescue_install.py's `nix copy`), `bash` (the deploy tool) and `curl`
-# (the host steps' default). Each must resolve on the children's whole PATH, which is --child-path.
+# (the host steps' default, used only when no absolute --curl is given: nothing else calls it by name). Each must
+# resolve, as an executable file, on the children's whole PATH, which is --child-path. The bounded units get
+# --unit-path, which must resolve `pulumi` and the `node` and `pulumi-language-nodejs` it starts.
 CHILD_COMMANDS = ("sudo", "ssh", "ssh-keygen", "nix", "bash", "curl")
+UNIT_COMMANDS = ("pulumi", "node", "pulumi-language-nodejs")
 
 
-def missing_on_path(path):
-    return [name for name in CHILD_COMMANDS if shutil.which(name, path=path) is None]
+def missing_on_path(path, names=CHILD_COMMANDS):
+    return [name for name in names if shutil.which(name, path=path) is None]
 
 
 def run_steps(cfg):
@@ -865,9 +868,12 @@ def check_inputs(cfg, runner, *, at_run=False):
             raise Refused("--child-path must be absolute, existing directories (the children's whole PATH)")
     if not cfg.unit_path or not all(Path(p).is_absolute() and Path(p).is_dir() for p in cfg.unit_path.split(":")):
         raise Refused("--unit-path must be absolute, existing directories (pulumi and node for the bounded units)")
-    absent = missing_on_path(cfg.child_path)
+    absent = missing_on_path(cfg.child_path, [n for n in CHILD_COMMANDS if n != "curl" or not cfg.curl])
     if absent:
         raise Refused("--child-path does not resolve " + ", ".join(absent) + ": the tools run these by bare name")
+    absent = missing_on_path(cfg.unit_path, UNIT_COMMANDS)
+    if absent:
+        raise Refused("--unit-path does not resolve " + ", ".join(absent) + ": the bounded units run these by bare name")
     if not rehearsal_sftp.RCLONE.fullmatch(str(cfg.rclone)):
         raise Refused("--rclone must be the store path the throwaway SFTP endpoint accepts "
                       f"({rehearsal_sftp.RCLONE.pattern}), not {cfg.rclone}")
@@ -1530,9 +1536,13 @@ class Driver:
         def verify():
             read.append(self.units_stopped(units, "7.1-show"))
             return read[-1]
-        self.tear("7.1", "stop bounded writer units", [self.cfg.sudo, "-n", SYSTEMCTL, "stop", *units], 60,
-                  verify=verify)
+        stop = self.tear("7.1", "stop bounded writer units", [self.cfg.sudo, "-n", SYSTEMCTL, "stop", *units], 60,
+                         verify=verify)
         units_ok = bool(read and read[-1])
+        if units_ok and stop not in (0, 5, None):  # 5: not loaded. Anything else may be a refused sudo.
+            note = f"stop command exited {stop}; units read inactive"
+            self.log(f"7.1 note: {note}")
+            self.say(f"[7.1] note: {note}")
         if not units_ok:
             self.say("a bounded writer unit is not verified inactive", self.err)
         settle = getattr(self.runner, "settle", None)
@@ -1847,8 +1857,10 @@ def wait_ssh(run_directory, address, ssh, seconds, *, run=subprocess.run, monoto
             if run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                    timeout=30).returncode == 0:
                 return int(monotonic() - start)
-        except (OSError, subprocess.SubprocessError):
+        except subprocess.TimeoutExpired:
             pass
+        except OSError as problem:  # ssh missing or not executable: no later attempt can differ
+            raise Failed(f"ssh could not be started ({type(problem).__name__}): check --ssh and --child-path") from None
         sleep(max(0.0, SSH_INTERVAL - (monotonic() - began)))
     return None
 
@@ -1977,7 +1989,11 @@ def main(argv=None, runner=None):
             print(tree_manifest(args.tree))
             return EXIT_PASS
         if args.command == "wait-ssh":
-            seconds = wait_ssh(args.run_directory, args.address, args.ssh, args.seconds)
+            try:
+                seconds = wait_ssh(args.run_directory, args.address, args.ssh, args.seconds)
+            except Failed as failure:
+                print(str(failure))
+                return EXIT_STEP_FAILED
             print(f"SSH with the pinned host key {'answered after ' + str(seconds) + ' s' if seconds is not None else 'did not answer'}")
             return EXIT_PASS if seconds is not None else EXIT_STEP_FAILED
         if args.command == "stage-project":
