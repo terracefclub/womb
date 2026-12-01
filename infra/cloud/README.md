@@ -144,7 +144,12 @@ it to the reviewed Git source, input, stack config and plan bytes. Stage
 only the reviewed creator and its pinned dependency files in the private
 project directory. Compute `--source-sha` with `git_source_sha` from the
 reviewed commit, then install the locked dependencies there before loading
-the project token. Each phase has one dispatch marker. Cleanup reconciles a
+the project token. Every `preview` and `create` needs `--source-sha`: `operate()`
+refuses a preview whose digest is missing or differs from the staged project's
+(lease 7 stopped at its first preview for that reason, on 2026-12-01). A `create`
+also needs `--review-sha`, and `binding` needs `--role`. A rejection prints a fixed line
+and then `Reason:` with the rejection's own message (a literal, or the provider's HTTP
+status and error code), or `Error class:` with the exception's class name only. Each phase has one dispatch marker. Cleanup reconciles a
 failed or interrupted write, records any unresolved provider outcome, and
 keeps disarm closed while uncertainty remains. Replacement requires the original
 cohort's verified absence. `binding` independently reads each created host

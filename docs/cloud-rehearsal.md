@@ -222,7 +222,7 @@ data migration, cutover, alerting.
 
 The owner approved one more lease (lease 6) on 2026-11-26, to install the
 **production** app profile on one Hetzner server and exercise its first boot,
-adoption, a reboot and the signed deploy path. **Lease 6 stopped at step 0.8a** (see the [driver status](#production-lease-driver-lease-6)). What
+adoption, a reboot and the signed deploy path. **Lease 6 stopped at step 0.8a and lease 7 at step 1.2a** (see the [driver status](#production-lease-driver-lease-6)). What
 follows is the committed install side only. It has been evaluated and built on
 the Linux builder, and the [VM rehearsal](#vm-rehearsal-of-the-host-steps) installed
 and booted them and ran every host step against them; nothing of it has run at a
@@ -443,7 +443,7 @@ Exit codes:
 | 4 | Interrupted; clean-up ran and was verified |
 
 The evidence directory holds:
-- `steps.log`, one line per step and exit, plus the start, redactor, interruption and
+- `steps.log`, one line per step and exit (the final audit, 7.5, included), plus the start, redactor, interruption and
   clean-up lines;
 - `transcripts/<step>.log`, with every command, exit code and output. Output that
   carries a PEM, OpenSSH or age private key marker, a line of the run's private key
@@ -634,8 +634,8 @@ One passing run, or a few, is not a failure rate.
 The production backup module accepts only an `sftp:` restic repository with a pinned known-hosts entry, so a lease
 that runs the production profile needs an SFTP repository the leased host can reach. `infra/cloud/rehearsal_sftp.py`
 provides one on the build machine for the length of the lease; `infra/cloud/rehearsal_sftp_probe.sh` proves its
-confinement. Lease 6 was approved once on 2026-11-26 and stopped at step 0.8a; nothing here has touched a provider
-beyond that check.
+confinement. Lease 6 was approved once on 2026-11-26 and stopped at step 0.8a; lease 7 stopped at step 1.2a. Nothing here
+has touched a provider beyond their read-only listings.
 
 **Design.** The client key will sit on a rented machine on the public internet, so the endpoint must confine a
 holder of that key by construction, without root. A user-level `sshd` with `ForceCommand internal-sftp` cannot: there
@@ -733,10 +733,37 @@ existing tool with its documented arguments, and the driver writes only the inpu
 root key, the foundation and cohort inputs, the proof nonce through `rescue_install.write_proof_nonce`, and the
 private `rehearsal_lease.py` copy the timer runs).
 
-**Status.** The driver has run only offline: unit tests with a fake tool layer and real child processes, and a
-mutation check (below). Lease 6 was approved once on 2026-11-26. It was started on 2026-11-30 (UTC) and stopped at step 0.8a,
-before anything was armed or created, because the provider had removed the datacenters endpoint (HTTP 410). Its `plan` refused until `infra/nixos/lease_host_steps.py` was on trunk; that file lands with the host
-steps driver (above).
+**Status.** The driver's tests use a fake tool layer and real child processes, and a mutation check (below). Lease 6
+was approved once on 2026-11-26. It was started on 2026-11-30 (UTC) and stopped at step 0.8a, before anything was armed
+or created, because the provider had removed the datacenters endpoint (HTTP 410). Its `plan` refused until
+`infra/nixos/lease_host_steps.py` was on trunk; that file lands with the host steps driver (above).
+
+**Lease 7 (2026-12-01).** Lease 7 was started on 2026-12-01 (UTC) and stopped at step 1.2a, the foundation preview,
+0.3 s after the bounded unit started. Steps 0.8a (the stock check), 0.8b, 1.0 and 1.1a to 1.1c passed against the real
+provider for the first time, and `sudo -n systemd-run` started the bounded unit. The preview child
+(`rehearsal_apply.py preview foundation`) exited 1 and printed only its fixed rejection line. Cause: `operate()` in
+`rehearsal_apply.py` refuses every action, a preview included, unless `--source-sha` is the 64-hex fingerprint of the
+staged project, and the driver's two preview steps (1.2a and 1.3c) were built without `--source-sha` (the two creates
+carried it). The driver's tests used stand-in children, so no test had parsed a step's argv with the real tool's
+parser or run it through the tool's code. Teardown then verified clean: three absence reads, the independent
+inventory, the final audit and the disarm passed, `lease-closed.json` records "verified absent, baseline preserved",
+and nothing was created at the provider. The lease was consumed. Teardown step 7.1 printed "FAILED" because
+`systemctl stop` exits 5 for units that are not loaded, although the close record said every clean-up verified, and
+`steps.log` held no line for step 7.5. Both are corrected (below); the tests now parse every command the driver
+builds with the real argument parser of the tool it runs and check the combinations the tools' code requires (a
+`--source-sha` on every preview and create, `--review-sha` on a create, `--role` on a binding, the exact bounded unit
+name). No step from 1.2a on has run at the provider.
+
+**Step order 1.7 to 2.1 (changed after lease 7).** The wait after the installed boot used to test only that TCP 22
+answered. Step 1.7a returns when the provider accepts the reboot, not when the guest is down, so the RAM installer's
+sshd could still answer and the host steps' first `ssh true` (no retry) could meet a host that was rebooting. The
+order is now 1.7a boot, 1.7c binding, 2.0 pin (it needs only the address), then 1.7b: `rehearsal_lease_driver.py
+wait-ssh ADDRESS --run-directory RUN --ssh SSH --seconds 300`, which runs `ssh operator@ADDRESS true` with the host
+steps' own option list (`lease_host_steps.pinned_ssh_options`: the operator key, `StrictHostKeyChecking=yes` against
+the one pinned installed host key, no other known-hosts file). The RAM installer has another host key, so it cannot
+satisfy it. Attempts start at least 7 s apart (OpenSSH's per-source penalties dropped a fifth quick probe in an
+earlier development run), the step's bound is 360 s, and ssh's output is discarded. Nothing is trusted before the
+pin. Not run at the provider.
 
 **Fixed choices.** CPX42 in nbg1, `debian-13` then kexec, one IPv4, no IPv6; the single-host cohort
 (`"roles": ["app"]`); the provider firewall allows TCP 22 from the build machine's /32 only; the lease expires at
@@ -831,7 +858,9 @@ the run directory (it is never opened by the driver); the host-steps `prepare` l
 this revision; the staged tree's manifest equals the approved digest and contains `lease_host_steps.py`; every tool
 resolves; the staged creator equals the tree's (0.4); the kexec archive is exactly the output of this revision's
 `infra/nixos/kexec-installer.nix` (evaluated offline), its digest matches and its path names no diagnostic build
-(G5); the install and the seven variants are valid store paths, rooted by `RUN/lease` and `RUN/variants`, so nothing
+(G5); `--rclone` matches the throwaway SFTP helper's own store-path pattern, every bare command name the tools run
+(`sudo`, `ssh`, `ssh-keygen`, `nix`, `bash`, `curl`) resolves on `--child-path` and the run directory is its own real path (each
+refusal names the cause: these would otherwise fail after a server exists); the install and the seven variants are valid store paths, rooted by `RUN/lease` and `RUN/variants`, so nothing
 is built inside the lease (G6; a refusal names each missing path and what it is); free space suffices; no `terrace-cloud-*` or `terrace-lease-sftp-*` unit is loaded;
 and the planned lease, from start to the timer's own cleanup after expiry (4.5 h worst case), does not overlap 03:30
 UTC +-15 min or 22:25 to 03:10 UTC (G7). The latest start is therefore 17:55 UTC and the earliest 03:45 UTC; the
@@ -887,8 +916,11 @@ after the grace) or no status make the driver exit 3.
 arming dispatched; every sub-step is guarded on its own and receipts are best effort:
 
 1. wait up to 240 s for a running writer unit to finish, then `systemctl stop` the five units by exact name and read
-   each as literally `inactive` or `failed` (a failed read or anything else is unknown, and unknown is never
-   inactive); wait for any child the driver could not verify gone (if one stays, the run exits 3);
+   each with `systemctl show --property=ActiveState --value` (without sudo). The step passes when every unit reads
+   `inactive` or `failed` (a unit that is not loaded reads `inactive`), whatever the stop exited with:
+   `systemctl stop` exits 5 for a unit that is not loaded. A unit that is still active, a failed read or anything
+   unexpected fails the step and the run exits
+   3; wait for any child the driver could not verify gone (if one stays, the run exits 3);
 2. stop the SFTP endpoint if its receipt shows it still started;
 3. `rehearsal_lease.py cleanup` (three absence reads);
 4. an independent read-only inventory (`rehearsal_lease.py prepare` in a fresh `RUN/audit-*` directory under a new
@@ -927,7 +959,7 @@ absence has been confirmed twice.
 | 1.3a to 1.3c (foundation exists) | Cleanup deletes the key and firewall | verified-clean | Exit 3, timer armed; expiry cleanup deletes them |
 | During 1.3d cohort create, including a create refused for stock after the availability check | As 1.2b: wait, then cleanup deletes server, IPv4, firewall, key | verified-clean if `original-created.json` was written | **Unresolved dispatch: exit 3, timer left armed.** The person: let the timer fire at expiry (its cleanup deletes anything run-owned it finds), then run `resume-teardown --delete-after-person-check`: it stops the SFTP endpoint if needed, checks the writer units, runs the independent inventory and requires it to equal the baseline and both timer units to read `not-found`, and only then deletes the run material, writes `lease-closed.json` and removes the pointer. If the inventory shows a run resource, delete only `terrace-r-<run>-…` resources in the console and record it |
 | 1.4 to 1.6b (server exists) | Refresher stopped; the child's process group stopped; cleanup deletes server, IPv4, firewall, key | verified-clean | Exit 3, timer armed; expiry cleanup deletes them |
-| 1.7a boot, 1.7b TCP wait, 1.7c, 2.0 | Wait for the boot unit, then cleanup | verified-clean | As above |
+| 1.7a boot, 1.7c, 2.0 pin, 1.7b SSH wait | Wait for the boot unit, then cleanup | verified-clean | As above |
 | 2.1 to 6 host steps | SIGTERM to the host steps and up to 240 s for their clean-up; their real exit status is kept through further signals; the driver stops the SFTP endpoint itself if its receipt is still open; then cleanup | exit 4 or 1 when the host steps report 0, 1, 2 or 4 | Host steps report 3, die by signal or are SIGKILLed after the grace: exit 3 after the provider side is verified and disarmed; token and secrets deleted, `sftp/` and `host-steps/` kept |
 | Any signal while stopping a child or during teardown | Recorded and ignored | as above | — |
 | A receipt, transcript or closing write fails (disk full) | Ignored for behaviour; teardown continues to cleanup; recovery text printed before the closing writes (a fixed minimal text if the full one cannot be built) | from the state | — |
@@ -955,6 +987,16 @@ python3 -B infra/cloud/test_rehearsal_lease_driver.py -v   # also in the check-s
 python3 -B infra/cloud/test_rehearsal_lease.py -v          # includes the availability action
 python3 -B infra/cloud/lease_driver_mutants.py             # each mutant must fail the tests
 ```
+
+The `ToolContracts` and `RealValidators` tests close the gap that stopped lease 7: they strip the `sudo`/`systemd-run`
+and interpreter prefix from every command the driver builds (the step list and every call of a full fake run), parse
+the rest with the real argument parser of the tool it runs (each tool exposes `build_parser()`, or `parser()`), and
+check what the tools' code requires beyond argparse: `--source-sha` (64 hex) on every `rehearsal_apply.py` preview and
+create, `--review-sha` on a create, `--role` on a binding, the exact bounded-unit name `require_run_unit` expects,
+`--server-type` and `--location` for `availability`, `--run` and an `--expires` between 5 minutes and 6 hours for
+`prepare`, 64-hex digests for the kexec dispatch and the install approval, IPv4 addresses for the host steps and the
+SSH wait. The inputs the driver writes also pass the real preview's first checks (`bootstrap_material`, `cohort_roles`,
+`phase_targets`, the staged source digest) and the real proof-nonce reader.
 
 The tests replace every tool with a fake layer that records each call with its arguments and environment, writes the
 receipts the real tool would write, and can fail, hang or deliver real signals at any step; some steps are handed to
