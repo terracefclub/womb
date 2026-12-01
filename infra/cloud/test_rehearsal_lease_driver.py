@@ -1516,6 +1516,14 @@ class WriterUnitStop(Harness):
                 self.assertEqual(note in self.out.getvalue(), noted)
                 self.assertEqual(note in (self.R / "driver/steps.log").read_text(), noted)
 
+    def test_no_note_when_the_units_do_not_read_inactive(self):
+        self.shows(**{"original-apply": "active"})
+        self.tools.fail["7.1"] = 1
+        self.drive()
+        self.assertIn("[7.1] FAILED", self.out.getvalue())
+        self.assertNotIn("units read inactive", self.out.getvalue())
+        self.assertNotIn("units read inactive", (self.R / "driver/steps.log").read_text())
+
     def test_a_state_that_cannot_be_read_because_the_check_raised_is_not_verified(self):
         real = driver.Driver.units_stopped
 
@@ -1653,6 +1661,18 @@ class WaitSsh(Harness):
         self.assertEqual(code, driver.EXIT_STEP_FAILED)
         self.assertIn("ssh could not be started", out.getvalue())
 
+    def test_any_other_subprocess_error_fails_that_attempt_only(self):
+        self.pin()
+        state, monotonic, sleep = self.clock()
+        answers = iter([subprocess.SubprocessError("odd"), subprocess.CompletedProcess([], 0)])
+
+        def run(argv, **kw):
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        self.assertEqual(driver.wait_ssh(self.R, ADDRESS, "ssh", 300, run=run, monotonic=monotonic, sleep=sleep), 7)
+
     def test_the_command_exit_codes(self):
         out = io.StringIO()
         for answer, code in ((3, driver.EXIT_PASS), (None, driver.EXIT_STEP_FAILED)):
@@ -1752,12 +1772,17 @@ class PlanTimeInputs(Harness):
 
     def test_the_unit_path_must_resolve_pulumi_node_and_the_nodejs_language_host(self):
         self.bare_names.stop()
+        stubs = self.tmp / "child-stubs"  # every required child command, so only the unit path can be refused
+        stubs.mkdir()
+        for name in driver.CHILD_COMMANDS:
+            (stubs / name).write_text("#!/bin/sh\n")
+            (stubs / name).chmod(0o755)
         only = self.tmp / "unit-only"
         only.mkdir()
         (only / "pulumi").write_text("#!/bin/sh\n")
         (only / "pulumi").chmod(0o755)
         (only / "node").write_text("#!/bin/sh\n")  # not executable
-        text = self.refusal(child_path=f"{self.bin}:/usr/bin:/bin", unit_path=str(only))
+        text = self.refusal(child_path=str(stubs), unit_path=str(only))
         self.assertIn("--unit-path does not resolve node, pulumi-language-nodejs", text)
         self.assertEqual(driver.missing_on_path(str(only), driver.UNIT_COMMANDS), ["node", "pulumi-language-nodejs"])
         self.assertEqual(driver.UNIT_COMMANDS, ("pulumi", "node", "pulumi-language-nodejs"))

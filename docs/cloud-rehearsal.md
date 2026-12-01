@@ -818,7 +818,9 @@ armed) naming each tool whose binding changed and which fields, and the plan mus
 again. What the binding does not cover, for hashed and attribute-bound tools alike: ACLs, the sticky bit,
 symlinks on the path as given above the resolved file, and a swap between the check and the execution
 (backlog). Every directory in `--child-path` and
-`--unit-path` is resolved too: a store path by its real path (a system profile directory such as
+`--unit-path` (the bounded units' whole PATH: the pulumi package's bin, the `pulumi-nodejs` package's bin, which holds the
+`pulumi-language-nodejs` language host that `pulumi` starts for the TypeScript creator, and the node package's bin; `plan` refuses, naming
+each, a directory set in which `pulumi`, `node` or `pulumi-language-nodejs` does not resolve) is resolved too: a store path by its real path (a system profile directory such as
 `/run/current-system/sw/bin` resolves into the store, so a profile switch changes it), any other directory by a
 digest of its entries (each name's target, size and modification time). Those, the child environment and the host
 steps' own step list are part of the approved digest, and `run` refuses if any differs. Use only root-owned
@@ -846,7 +848,7 @@ checkout, on scratch storage that is not snapshotted), with `umask 077`:
 python3 -B STAGE/infra/cloud/rehearsal_lease_driver.py plan --run-directory RUN --source STAGE \
   --python /abs/python3 --revision <40-hex> --source-manifest-sha256 <digest> \
   --kexec-archive <store path>/nixos-kexec-installer-x86_64-linux.tar.gz --kexec-archive-sha256 <sha256> \
-  --ssh-cidr <build machine IPv4>/32 --unit-path <pulumi bin>:<node bin> --child-path <dirs> \
+  --ssh-cidr <build machine IPv4>/32 --unit-path <pulumi bin>:<pulumi-nodejs bin>:<node bin> --child-path <dirs> \
   --expect-baseline servers=N,primary_ips=N,ssh_keys=N \
   --ssh-keygen /abs --nix /abs --nix-store /abs --rclone /abs --restic /abs --sops /abs --terrace-secrets /abs \
   [--sudo /run/wrappers/bin/sudo] [--curl /abs] [--ssh /abs] [--queue-idle-command /abs] [--start YYYY-MM-DDTHH:MM]

@@ -1861,6 +1861,8 @@ def wait_ssh(run_directory, address, ssh, seconds, *, run=subprocess.run, monoto
             pass
         except OSError as problem:  # ssh missing or not executable: no later attempt can differ
             raise Failed(f"ssh could not be started ({type(problem).__name__}): check --ssh and --child-path") from None
+        except subprocess.SubprocessError:
+            pass  # anything else subprocess reports about one attempt is that attempt failing
         sleep(max(0.0, SSH_INTERVAL - (monotonic() - began)))
     return None
 
