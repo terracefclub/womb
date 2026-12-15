@@ -42,6 +42,7 @@ in {
 
     services.headscale = {
       enable = true;
+      package = import ./headscale-package.nix {inherit pkgs;};
       address = "127.0.0.1";
       port = 8080;
       settings = {

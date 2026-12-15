@@ -3,7 +3,11 @@
   inventory = builtins.fromJSON (builtins.readFile ./source-inventory.json);
   packages = builtins.filter (entry: entry.kind == "nixpkgs") inventory.components;
   describe = entry: let
-    package = builtins.getAttr entry.pin.package pkgs;
+    # The relay uses a source recipe until the locked nixpkgs catches up.
+    package =
+      if entry.id == "headscale"
+      then import ./headscale-package.nix {inherit pkgs;}
+      else builtins.getAttr entry.pin.package pkgs;
     # nixpkgs treats omitted sourceProvenance as source-built.
     provenance = package.meta.sourceProvenance or [pkgs.lib.sourceTypes.fromSource];
   in {

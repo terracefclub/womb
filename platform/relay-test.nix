@@ -61,6 +61,7 @@ in {
     client.succeed("nc -z -w 3 relay 443")
     for port in [8080, 9090, 50443, 6443]:
         client.fail(f"nc -z -w 3 relay {port}")
+    relay.succeed("headscale version | grep -F -- '${(import ./headscale-package.nix {inherit pkgs;}).version}'")
     relay.succeed("headscale --config /etc/headscale/server-test.yaml configtest >/dev/null 2>&1")
     relay.succeed("headscale users create persistence-test >/dev/null 2>&1")
     relay.succeed("test -s /var/lib/headscale/noise_private.key && test -s /var/lib/headscale/derp_server_private.key")

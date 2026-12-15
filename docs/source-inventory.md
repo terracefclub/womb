@@ -12,7 +12,9 @@ referenced release JSON. The inventory does not repeat version values.
 
 - `nixpkgs` records the expected nixpkgs source provenance. The checker reads
   the package's `meta.sourceProvenance` when Nix is available and follows
-  nixpkgs' default of `fromSource` when the field is absent. Keycloak is
+  nixpkgs' default of `fromSource` when the field is absent. Headscale uses
+  the local source recipe documented in [Headscale updates](headscale-update.md).
+  Keycloak is
   currently packaged from upstream Java bytecode.
 - `source-recipe` identifies the Vaultwarden server's pinned source and Cargo
   dependency recipe. The separate web vault remains an upstream archive.
