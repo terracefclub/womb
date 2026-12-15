@@ -559,7 +559,8 @@ canonical trailing slashes and require a route-specific HTML marker. The tool
 does not follow redirects, use proxies, send credentials or print response
 bodies. It reports per-route success and error counts, nearest-rank latency
 percentiles and peak concurrency. Missing samples, unexpected responses,
-timeouts, a concurrency limit violation or an exceeded p95 budget fail the
+timeouts, failure to reach the requested concurrency, a concurrency limit
+violation or an exceeded p95 budget fail the
 check. The default 1,000 ms budget is an initial local smoke threshold. Choose
 a documented budget for the test environment before comparing releases.
 

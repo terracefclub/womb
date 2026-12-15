@@ -65,12 +65,12 @@ def fetch(port, path, marker, timeout, deadline):
             fields = {}
             for line in lines[1:]:
                 key, sep, value = line.partition(b":")
-                if not sep:
+                if not sep or not key or (key.lower() in fields and key.lower() in (b"content-type", b"content-length", b"transfer-encoding")):
                     return "protocol", None
                 fields[key.lower()] = value.strip()
             if b"transfer-encoding" in fields:
                 return "protocol", None
-            if not fields.get(b"content-type", b"").lower().startswith(b"text/html"):
+            if fields.get(b"content-type", b"").split(b";", 1)[0].strip().lower() != b"text/html":
                 return "content", None
             if b"content-length" in fields:
                 try:
@@ -123,7 +123,7 @@ def run(port, workers, requests, timeout, p95_ms):
 
 def summarize(results, requests, workers, peak, p95_ms):
     routes = {}
-    passed = 0 < peak <= workers
+    passed = min(workers, requests * len(ROUTES)) <= peak <= workers
     for path, _ in ROUTES:
         samples = [result for route, result in results if route == path]
         errors = {}

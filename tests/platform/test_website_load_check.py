@@ -39,7 +39,9 @@ def fixture(mode="ok"):
                 return
             body = markers.get(self.path, b"missing") if mode != "wrong" else b"generic error"
             self.send_response(503 if mode == "error" else 200)
-            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Type", "text/htmlever" if mode == "media" else "text/html")
+            if mode == "duplicate":
+                self.send_header("Content-Type", "text/html")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             try:
@@ -76,7 +78,7 @@ class WebsiteLoadCheck(unittest.TestCase):
             self.assertIsNotNone(route["p95_ms"])
 
     def test_status_redirect_and_wrong_content_fail(self):
-        for mode, reason in (("redirect", "status"), ("error", "status"), ("wrong", "content")):
+        for mode, reason in (("redirect", "status"), ("error", "status"), ("wrong", "content"), ("media", "content"), ("duplicate", "protocol")):
             with self.subTest(mode=mode), fixture(mode) as port:
                 result = CHECK["run"](port, 2, 1, 2, 10000)
                 self.assertFalse(result["pass"])
@@ -99,6 +101,7 @@ class WebsiteLoadCheck(unittest.TestCase):
         near_budget = [(path, ("ok", 10.001)) for path, _ in CHECK["ROUTES"]]
         self.assertFalse(summarize(near_budget, 1, 1, 1, 10)["pass"])
         self.assertFalse(summarize(samples, 1, 1, 2, 10)["pass"])
+        self.assertFalse(summarize(samples, 1, 4, 1, 10)["pass"])
         samples[0] = (samples[0][0], ("ok", float("nan")))
         self.assertFalse(summarize(samples, 1, 1, 1, 10)["pass"])
 
@@ -111,7 +114,7 @@ class WebsiteLoadCheck(unittest.TestCase):
     def test_cli_reports_only_aggregates(self):
         with fixture() as port:
             proc = subprocess.run([str(TOOL), "--synthetic", "--port", str(port),
-                                   "--requests", "1"], capture_output=True, text=True, timeout=10)
+                                   "--requests", "1", "--workers", "1"], capture_output=True, text=True, timeout=10)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = json.loads(proc.stdout)
         self.assertTrue(result["pass"])
