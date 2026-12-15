@@ -580,9 +580,9 @@ against the switch; one the switch ran again counts. And the automatic revert of
 boot default (owner decision of 2026-11-26).
 
 **What it changed in this document.** Step 6 to step 13: an activation or rollback
-starts again the timers step 6 stopped (section 2, step 7). Step 10: a failed
-migration writes nothing to the journal (website gap, fixed in the website at
-tfc-website dev `57b4649`, not on hosts until the pin moves); what the command allows after each kind
+starts again the timers step 6 stopped (section 2, step 7). Step 10: the `dd1aef7`
+migration failure was silent in the application journal, later fixed in website
+`57b4649`; what the command allows after each kind
 of failure; the orphaned database session after a timeout. Section 3: the relay's
 update is now run in a VM. Section 1.5: the stopped-switch report, the revert, units
 failed before a switch.
@@ -598,6 +598,14 @@ runs on the way, and their causes: the client reporting success for a stopped sw
 drill's own bug, not a hang); the user manager race (once); the namespace journal read
 for A1 (two runs: the line never exists, the website gap); the deploy proof's second
 run in the first final chain (defect 3). The pull request lists each run.
+
+On 2026-12-15, Womb `8a9e18e` passed the production update drill with the kept
+`680ad56` and `772f72f` archives (174 assertions in 1158.01 seconds). The A1
+conflicting-object case verified exit status 1 and exactly one redacted line
+from the failed invocation in the `terrace-apps` journal. It identified the
+roster-journal migration, `DatabaseError 42710` and the conflicting enum type.
+The old revision marker, migration ledger and fixture data matched their
+pre-migration state. This run used synthetic data on the Linux builder.
 
 ## 2. The app host procedure
 
@@ -1164,20 +1172,15 @@ has the recovery, then run step 10 again.
 **Failed inside `bin/migrate`, or killed by the time limit.** How you see it: `systemctl
 start terrace-cms-migrate.service` fails; `systemctl show terrace-cms-migrate.service -p
 Result -p ExecMainStatus` says `Result=exit-code` and `ExecMainStatus=1` for a failure,
-`Result=timeout` for the time limit. **Do not expect a message in the unit's journal**:
-when a migration itself fails, the pinned release writes nothing there (RAN IN VM,
-update drill A1, 2026-11-27: no line in `journalctl --namespace=terrace-apps -u
-terrace-cms-migrate.service` for the failed run, only systemd's own lines in the
-system journal). The reason, read in the pinned CMS bundle: Payload's migration
-runner logs the error through the Payload logger and calls `process.exit(1)` itself
-(`node_modules/@payloadcms/drizzle/dist/migrate.js`), and `release-migrate.ts` (website
-`dd1aef7`) silences that logger, so its own `CMS release migration failed; ...` line
-is never reached. That line appears only for failures outside a migration (for
-example at start-up). A gap in the website release, fixed there at tfc-website dev
-`57b4649` (one redacted line naming the migration and the error class); it reaches a
-host only when Womb's pin moves past it. Recorded in the
-[backlog](backlog.md#host-update-follow-ups-g-37--97-recorded-2026-11-24); the cause
-of a failed migration is therefore not visible on the host. Then:
+`Result=timeout` for the time limit. For a failed migration on the pinned release,
+read `journalctl --namespace=terrace-apps -u terrace-cms-migrate.service -o cat --no-pager`.
+The packaged migrator writes one redacted line of the form
+`CMS release migration <name> failed (<ErrorClass> <SQLSTATE>): <reason>.` The
+SQLSTATE is included when available. The migrator suppresses the underlying reason
+unless it is an allow-listed PostgreSQL schema error. For a failure outside a migration
+(for example at startup) it writes `CMS release migration failed; inspect the protected
+runtime configuration and database state.` The earlier `dd1aef7` bundle recorded a
+failed migration only via systemd's result and exit status. Then:
 
 - The marker still holds the **old** revision. On the new generation the gate stays
   closed (old marker, new pin), so the CMS, the website, the sweep and the tools
@@ -1672,9 +1675,8 @@ Hazards, each also in the [backlog](backlog.md#host-update-follow-ups-g-37--97-r
   the owner's).
 - **H10. An activation re-arms the timers step 6 stopped** (step 7): RAN IN VM for the
   sweep timer; stop them again after each activation or rollback.
-- **H11. A failed migration is silent** in the pinned release (step 10): only the
-  unit's result and exit status show it. Fixed in the website at tfc-website dev `57b4649`; not on
-  hosts until Womb's pin moves.
+- **H11. A failed migration is silent in `dd1aef7`.** The unit's result and exit status show
+  it. The pinned bundle writes one redacted diagnostic to the application journal (step 10).
 
 ## 6. Traceability: evidence per step
 
@@ -1743,8 +1745,8 @@ asserting each step's "worked" output. Beyond what the existing checks assert, i
 needs:
 
 1. **Two revisions.** Build the app and relay roles at the pinned revision and at a
-   second one (a real later pin, or the previous kept pin `eab4189` to the current
-   `dd1aef7`), adopt the first, write data with the first release (members, roster
+   second one (a real later pin, or the previous kept pin `dd1aef7` to the current
+   `772f72f`), adopt the first, write data with the first release (members, roster
    journal, media, outbox), then update to the second by steps 3 to 13.
 2. **The transfer mechanism chosen at U0**, including the refusal of an unsigned or
    untrusted copy.

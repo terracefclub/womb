@@ -1,8 +1,8 @@
 {
-  "revision": "dd1aef7a06ddfa2a31a7cd215afe0f6f10b23191",
+  "revision": "772f72f9b4bb55b92007ca617f7d4aabb1378ea6",
   "node": "24.21.0",
-  "web": "1a4e07f790ec16ebd133479699095ea12d3b8f91bc092a57542c2db70d69bd12",
-  "cms": "8929443f1607fbb3d26698475d111f00b2b3d993f8eae54be0c6ba12ac032a4c",
+  "web": "27213a33b5dde95840df4dcf39ca2bbdc373c5639b96b464684c155caf94af6d",
+  "cms": "047a3ae4fe9f940c7f2406fa1b1b054dabcabbac300d56d9cb0eb8b505b6d232",
   "migrations": [
     "20261028_080047",
     "20261029_053207",
