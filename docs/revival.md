@@ -153,3 +153,5 @@ Sources: [HumHub](https://docs.humhub.org/docs/about/humhub),
 [Discourse](https://www.discourse.org/features),
 [Mobilizon](https://docs.mobilizon.org/about/),
 [WorkAdventure license](https://workadventu.re/faq/is-workadventure-open-source/).
+
+See [offline Nix runtime closure inventory](nix-runtime-closure.md) for the read-only closure report and drift procedure.
