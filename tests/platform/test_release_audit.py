@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import subprocess
@@ -119,6 +120,47 @@ class ReleaseAuditTests(unittest.TestCase):
         (self.root / "web/package.json").write_text('{"devDependencies":{"missing":"1"}}')
         with self.assertRaisesRegex(ValueError, "Bun"):
             audit.verify_coverage("source", self.root, report("source"))
+
+    def test_images_reject_wrong_archive_before_invoking_scanner(self):
+        archive = self.root / "invalid"
+        archive.write_bytes(b"not an image")
+        with mock.patch.object(audit.shutil, "disk_usage", return_value=mock.Mock(free=1)):
+            with self.assertRaisesRegex(ValueError, "space"):
+                audit.image_input("documenso", archive, self.root)
+        fifo = self.root / "pipe"
+        os.mkfifo(fifo)
+        with self.assertRaisesRegex(ValueError, "regular"):
+            audit.image_input("documenso", fifo, self.root)
+        with mock.patch.object(audit.shutil, "disk_usage", return_value=mock.Mock(free=2**35)):
+            with self.assertRaisesRegex(ValueError, "archive"):
+                audit.image_input("documenso", archive, self.root)
+
+    def test_image_platform_layers_os_and_application_are_required(self):
+        tag = "ghcr.io/example:1"
+        meta = {"ImageConfig": {"os": "linux", "architecture": "amd64", "rootfs": {"diff_ids": ["a"]}},
+                "OS": {"Family": "alpine"}, "RepoTags": [tag], "ImageID": "sha256:" + "a" * 64,
+                "DiffIDs": ["a"], "Layers": [{}]}
+        os_packages = {"Class": "os-pkgs", "Type": "alpine", "Packages": [{"Name": "musl", "Version": "1"}]}
+        service = {"Type": "node-pkg", "Class": "lang-pkgs", "Packages": [
+            {"Name": "@documenso/" + n, "FilePath": "app/packages/" + n + "/package.json", "Version": "1"}
+            for n in ("signing", "auth")]}
+        data = {"Metadata": meta, "ArtifactType": "container_image", "Results": [os_packages, service]}
+        audit.verify_image("documenso", data, tag)
+        for update in ({"DiffIDs": ["b"]}, {"Layers": []}, {"RepoTags": ["other"]},
+                       {"ImageConfig": dict(meta["ImageConfig"], architecture="arm64")}):
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                audit.verify_image("documenso", dict(data, Metadata=meta | update), tag)
+        for results in ([service], [os_packages], []):
+            with self.assertRaises(ValueError):
+                audit.verify_image("documenso", dict(data, Results=results), tag)
+
+        tools = dict(service, Packages=[{"Name": name} for name in ("windmill-cli", "windmill-client")])
+        rust = {"Type": "rustbinary", "Target": "usr/bin/uv", "Class": "lang-pkgs",
+                "Packages": [{"Name": "serde", "Version": "1"}]}
+        data["Results"] = [os_packages, tools, rust]
+        self.assertFalse(audit.verify_image("windmill", data, tag))
+        rust["Target"] = "usr/bin/windmill"
+        self.assertTrue(audit.verify_image("windmill", data, tag))
 
     def test_database_age_and_schema(self):
         cache = self.root / "db"
