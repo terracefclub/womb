@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 PARTS = ("web", "cms")
@@ -26,6 +27,69 @@ EXPECTED = {
 IMAGES = {"documenso": ("documenso/image.json", "sha256"),
           "windmill": ("windmill/release.json", "archiveHash")}
 LEVELS = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")
+WINDMILL_FILES = ("backend/Cargo.lock", "backend/Cargo.toml",
+                  "frontend/package-lock.json", "frontend/package.json")
+
+
+def bounded_file(path, limit):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as f:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= limit, "invalid input file")
+        data = f.read(limit + 1)
+        require(len(data) == info.st_size, "input changed")
+        return data
+
+
+def windmill_sources(source, manifest, manifest_hash, version, revision, candidate, dest):
+    require(re.fullmatch(r"[0-9a-f]{64}", manifest_hash) and
+            re.fullmatch(r"[0-9a-f]{40}", revision) and
+            re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", version), "invalid source binding")
+    pin = json.loads((ROOT / "platform/windmill/release.json").read_bytes())
+    require(candidate or version == "v" + pin["version"], "source version differs from pin")
+    raw = bounded_file(manifest, 1024 * 1024)
+    require(hashlib.sha256(raw).hexdigest() == manifest_hash, "manifest digest mismatch")
+    entry = json.loads(raw)[version]
+    require(entry["commit"] == revision, "revision mismatch")
+    hashes = {}
+    for name in WINDMILL_FILES:
+        record = entry["files"][name]
+        path = source / name
+        require(not any(p.is_symlink() for p in (source, path.parent, path)), "linked source")
+        data = bounded_file(path, 64 * 1024 * 1024)
+        sha = hashlib.sha256(data).hexdigest()
+        blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+        require(type(record["bytes"]) is int and record["bytes"] == len(data)
+                and record["sha256"] == sha and record["gitBlob"] == blob, "source blob mismatch")
+        output = dest / name
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_bytes(data)
+        hashes[name] = sha
+    return {"version": version, "revision": revision, "binding": "candidate" if candidate else "pinned-version",
+            "manifestSha256": manifest_hash, "files": hashes}
+
+
+def windmill_coverage(target, report):
+    cargo = tomllib.loads((target / "backend/Cargo.lock").read_text())["package"]
+    tomllib.loads((target / "backend/Cargo.toml").read_text())
+    npm = json.loads((target / "frontend/package-lock.json").read_bytes())
+    json.loads((target / "frontend/package.json").read_bytes())
+    require(npm["lockfileVersion"] in (2, 3) and isinstance(npm["packages"], dict), "unsupported npm lock")
+    expected_cargo = {(p["name"], p["version"]) for p in cargo if p.get("source")}
+    expected_npm = set()
+    for path, package in npm["packages"].items():
+        if not path or package.get("link"):
+            continue
+        require("node_modules/" in path and package.get("version"), "unsupported npm package")
+        name = package.get("name") or path.rsplit("node_modules/", 1)[1]
+        expected_npm.add((name, package["version"]))
+    require(expected_cargo and expected_npm, "empty source lock")
+    for kind, filename, expected in (("cargo", "backend/Cargo.lock", expected_cargo),
+                                     ("npm", "frontend/package-lock.json", expected_npm)):
+        rows = [r for r in report["Results"] if r["Type"] == kind
+                and r["Target"] in (filename, "windmill-source/" + filename)]
+        actual = {(p["Name"], p["Version"]) for r in rows for p in r.get("Packages", [])}
+        require(expected <= actual, "missing source lock coverage")
 
 
 def require(condition, reason):
@@ -181,7 +245,7 @@ def summarize(part, report):
             "unsupported scanner or report version")
     found, packages = {}, set()
     missing = set(EXPECTED.get(part, {}))
-    require(part in EXPECTED or part in IMAGES, "unexpected scope")
+    require(part in EXPECTED or part in IMAGES or part == "windmill-source", "unexpected scope")
     for result in report["Results"]:
         key = result["Type"], result["Target"]
         rows = result.get("Packages", [])
@@ -209,7 +273,7 @@ def summarize(part, report):
 
 
 def scan(scanner, work, cache, part, output, image=None):
-    mode = ["fs", "--include-dev-deps"] if part == "source" else ["rootfs"]
+    mode = ["fs", "--include-dev-deps"] if part in ("source", "windmill-source") else ["rootfs"]
     target = [part]
     if image:
         mode = ["image", "--parallel", "2", "--timeout", "12m"]
@@ -226,6 +290,8 @@ def scan(scanner, work, cache, part, output, image=None):
             summary["coverageGap"] = "missing Windmill server Rust dependency metadata"
             summary["blocked"] = True
         summary["imageID"] = report["Metadata"]["ImageID"]
+    elif part == "windmill-source":
+        windmill_coverage(work / part, report)
     else:
         verify_coverage(part, work / part, report)
     sbom = output.with_suffix(".cdx.json")
@@ -242,7 +308,8 @@ def audit(args):
     scanner = pinned_scanner()
     require(not args.output.is_symlink(), "linked output")
     out = args.output.resolve()
-    require(not out.is_relative_to(ROOT) and (not args.tfc_source or not out.is_relative_to(args.tfc_source.resolve())),
+    require(not out.is_relative_to(ROOT) and (not args.tfc_source or not out.is_relative_to(args.tfc_source.resolve()))
+            and (not args.windmill_source or not out.is_relative_to(args.windmill_source.resolve())),
             "choose a private output outside both repositories")
     out.mkdir(mode=0o700)
     if args.documenso:
@@ -257,7 +324,14 @@ def audit(args):
         for name in ("metadata.json", "trivy.db"):
             shutil.copyfile(cache / "db" / name, local / "db" / name)
         require(meta == database(local, datetime.now(timezone.utc)), "database changed while copying")
-        if args.documenso:
+        if args.windmill_source:
+            summary["windmillSource"] = windmill_sources(
+                args.windmill_source, args.windmill_manifest, args.windmill_manifest_sha256,
+                args.windmill_source_version, args.windmill_revision, args.windmill_candidate,
+                work / "windmill-source")
+            summary["results"]["windmill-source"] = scan(
+                scanner, work, local, "windmill-source", out / "windmill-source.json")
+        elif args.documenso:
             summary["images"] = {}
             for part in IMAGES:
                 image = image_input(part, getattr(args, part), work)
@@ -287,11 +361,20 @@ def main():
         parser.add_argument("--" + flag, type=Path)
     for flag in ("cache", "output"):
         parser.add_argument("--" + flag, type=Path, required=True)
+    for flag in ("windmill-source", "windmill-manifest"):
+        parser.add_argument("--" + flag, type=Path)
+    for flag in ("windmill-manifest-sha256", "windmill-source-version", "windmill-revision"):
+        parser.add_argument("--" + flag)
+    parser.add_argument("--windmill-candidate", action="store_true")
     args = parser.parse_args()
     website = [args.web, args.cms, args.tfc_source]
     images = [args.documenso, args.windmill]
-    if not ((all(website) and not any(images)) or (all(images) and not any(website))):
-        parser.error("supply either --web, --cms and --tfc-source together or both --documenso and --windmill")
+    locks = [args.windmill_source, args.windmill_manifest, args.windmill_manifest_sha256,
+             args.windmill_source_version, args.windmill_revision]
+    if not ((all(website) and not any(images) and not any(locks) and not args.windmill_candidate)
+            or (all(images) and not any(website) and not any(locks) and not args.windmill_candidate)
+            or (all(locks) and not any(website) and not any(images))):
+        parser.error("supply exactly one complete website, image or Windmill source-lock mode")
     try:
         return audit(args)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, EOFError,

@@ -194,6 +194,45 @@ class ReleaseAuditTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit.sources(self.root, "HEAD", self.root / "other")
 
+    def test_windmill_manifest_binding_and_coverage(self):
+        source = self.root / "export"
+        contents = {
+            "backend/Cargo.lock": b'[[package]]\nname="serde"\nversion="1.0.0"\nsource="registry+example"\n',
+            "backend/Cargo.toml": b'[package]\nname="example"\nversion="1.0.0"\n',
+            "frontend/package-lock.json": b'{"lockfileVersion":3,"packages":{"":{},"node_modules/ws":{"version":"1"}}}',
+            "frontend/package.json": b'{"dependencies":{"ws":"1"}}',
+        }
+        files = {}
+        for name, data in contents.items():
+            path = source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            files[name] = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+                           "gitBlob": hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()}
+        version = "v1.861.0"
+        revision = "a" * 40
+        manifest = self.root / "manifest"
+        manifest.write_text(json.dumps({version: {"commit": revision, "files": files}}))
+        sha = audit.digest(manifest)
+        dest = self.root / "windmill-source"
+        bound = audit.windmill_sources(source, manifest, sha, version, revision, False, dest)
+        self.assertEqual(bound["binding"], "pinned-version")
+        with self.assertRaises(ValueError):
+            audit.windmill_sources(source, manifest, "0" * 64, version, revision, False, dest)
+        with self.assertRaises(ValueError):
+            audit.windmill_sources(source, manifest, sha, version, "b" * 40, False, dest)
+        (source / "backend/Cargo.lock").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            audit.windmill_sources(source, manifest, sha, version, revision, False, dest)
+        rows = [{"Type": "cargo", "Target": "backend/Cargo.lock",
+                 "Packages": [{"Name": "serde", "Version": "1.0.0"}]},
+                {"Type": "npm", "Target": "frontend/package-lock.json",
+                 "Packages": [{"Name": "ws", "Version": "1"}]}]
+        audit.windmill_coverage(dest, {"Results": rows})
+        for missing in (rows[:1], rows[1:], [dict(rows[0], Packages=[]), rows[1]]):
+            with self.assertRaises(ValueError):
+                audit.windmill_coverage(dest, {"Results": missing})
+
 
 if __name__ == "__main__":
     unittest.main()
