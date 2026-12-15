@@ -197,7 +197,7 @@ class ReleaseAuditTests(unittest.TestCase):
     def test_windmill_manifest_binding_and_coverage(self):
         source = self.root / "export"
         contents = {
-            "backend/Cargo.lock": b'[[package]]\nname="serde"\nversion="1.0.0"\nsource="registry+example"\n',
+            "backend/Cargo.lock": b'[[package]]\nname="serde"\nversion="1.0.0"\nsource="registry+example"\ndependencies=["winresource"]\n[[package]]\nname="winresource"\nversion="0.1.34"\nsource="registry+example"\n',
             "backend/Cargo.toml": b'[package]\nname="example"\nversion="1.0.0"\n',
             "frontend/package-lock.json": b'{"lockfileVersion":3,"packages":{"":{},"node_modules/ws":{"version":"1"}}}',
             "frontend/package.json": b'{"dependencies":{"ws":"1"}}',
@@ -228,10 +228,46 @@ class ReleaseAuditTests(unittest.TestCase):
                  "Packages": [{"Name": "serde", "Version": "1.0.0"}]},
                 {"Type": "npm", "Target": "frontend/package-lock.json",
                  "Packages": [{"Name": "ws", "Version": "1"}]}]
-        audit.windmill_coverage(dest, {"Results": rows})
+        coverage = audit.windmill_coverage(dest, {"Results": rows})
+        self.assertEqual(coverage["cargo"], {"expected": 2, "covered": 1,
+                                           "omitted": [{"name": "winresource", "version": "0.1.34"}]})
+        self.assertEqual(coverage["npm"], {"expected": 1, "covered": 1, "omitted": []})
         for missing in (rows[:1], rows[1:], [dict(rows[0], Packages=[]), rows[1]]):
-            with self.assertRaises(ValueError):
-                audit.windmill_coverage(dest, {"Results": missing})
+            coverage = audit.windmill_coverage(dest, {"Results": missing})
+            self.assertTrue(any(item["omitted"] for item in coverage.values()))
+        lock = dest / "backend/Cargo.lock"
+        lock.write_text(lock.read_text().replace('name="winresource"', 'name="other"'))
+        with self.assertRaisesRegex(ValueError, "incomplete Cargo lock graph"):
+            audit.windmill_coverage(dest, {"Results": rows})
+
+    def test_windmill_scan_preserves_sbom_on_coverage_gap(self):
+        work = self.root / "work"
+        target = work / "windmill-source"
+        (target / "backend").mkdir(parents=True)
+        (target / "frontend").mkdir()
+        (target / "backend/Cargo.lock").write_text(
+            '[[package]]\nname="winresource"\nversion="0.1.34"\nsource="registry+example"\n')
+        (target / "backend/Cargo.toml").write_text('[package]\nname="example"\nversion="1"\n')
+        (target / "frontend/package-lock.json").write_text(
+            '{"lockfileVersion":3,"packages":{"node_modules/ws":{"version":"1"}}}')
+        (target / "frontend/package.json").write_text('{"dependencies":{"ws":"1"}}')
+        output = self.root / "scan.json"
+        report = {"SchemaVersion": 2, "Trivy": {"Version": "0.77.0"}, "Results": [
+            {"Type": "npm", "Target": "frontend/package-lock.json",
+             "Packages": [{"Name": "ws", "Version": "1"}]}]}
+
+        def scanner(cmd, **kwargs):
+            dest = Path(cmd[cmd.index("--output") + 1])
+            dest.write_text(json.dumps({"bomFormat": "CycloneDX", "components": [{}]}
+                                       if "convert" in cmd else report))
+
+        with mock.patch.object(subprocess, "run", side_effect=scanner):
+            summary = audit.scan("scanner", work, self.root, "windmill-source", output)
+        self.assertTrue(summary["blocked"])
+        self.assertIn("coverageGap", summary)
+        self.assertEqual(summary["coverage"]["cargo"]["omitted"],
+                         [{"name": "winresource", "version": "0.1.34"}])
+        self.assertTrue(output.with_suffix(".cdx.json").is_file())
 
 
 if __name__ == "__main__":

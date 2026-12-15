@@ -125,10 +125,13 @@ direnv exec . python3 -B tools/release-audit.py --cache "$private/cache" \
 ```
 
 The scanner reads only copied source files and performs an offline scan. The
-report requires Cargo and npm lock coverage of the locked external packages.
-The output contains private JSON, CycloneDX and a summary with hashes and the
-source binding. Exit 2 indicates incomplete evidence, including missing
-coverage. Exit 1 indicates high or critical findings for review. Discard
-partial results after errors. A source version label and verified source
+report checks Cargo and npm lock coverage of the locked external packages.
+The private summary records expected and covered unique name/version pairs
+and lists omitted pairs for each ecosystem. Scanner omissions, including
+platform-specific build dependencies, remain coverage gaps. The JSON and
+CycloneDX files are retained for review when coverage is incomplete, and the
+summary marks the result blocked. Exit 2 indicates incomplete evidence,
+including missing coverage. Exit 1 indicates high or critical findings for
+review. Discard partial results after other errors. A source version label and verified source
 revision do not establish that an OCI image was built from that revision.
 Source matches do not establish runtime exposure. Keep reports private.

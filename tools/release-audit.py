@@ -71,6 +71,21 @@ def windmill_sources(source, manifest, manifest_hash, version, revision, candida
 
 def windmill_coverage(target, report):
     cargo = tomllib.loads((target / "backend/Cargo.lock").read_text())["package"]
+    require(isinstance(cargo, list) and cargo, "invalid Cargo lock")
+    require(all(isinstance(p, dict) and isinstance(p.get("name"), str) and p["name"]
+                and isinstance(p.get("version"), str) and p["version"] for p in cargo),
+            "invalid Cargo package")
+    cargo_pairs = {(p["name"], p["version"]) for p in cargo}
+    cargo_names = {name for name, _ in cargo_pairs}
+    for package in cargo:
+        deps = package.get("dependencies", [])
+        require(isinstance(deps, list), "invalid Cargo dependencies")
+        for dep in deps:
+            require(isinstance(dep, str), "invalid Cargo dependency")
+            parts = dep.split()
+            require(parts and parts[0] in cargo_names and
+                    (len(parts) == 1 or (parts[0], parts[1]) in cargo_pairs),
+                    "incomplete Cargo lock graph")
     tomllib.loads((target / "backend/Cargo.toml").read_text())
     npm = json.loads((target / "frontend/package-lock.json").read_bytes())
     json.loads((target / "frontend/package.json").read_bytes())
@@ -84,12 +99,16 @@ def windmill_coverage(target, report):
         name = package.get("name") or path.rsplit("node_modules/", 1)[1]
         expected_npm.add((name, package["version"]))
     require(expected_cargo and expected_npm, "empty source lock")
+    coverage = {}
     for kind, filename, expected in (("cargo", "backend/Cargo.lock", expected_cargo),
                                      ("npm", "frontend/package-lock.json", expected_npm)):
         rows = [r for r in report["Results"] if r["Type"] == kind
                 and r["Target"] in (filename, "windmill-source/" + filename)]
         actual = {(p["Name"], p["Version"]) for r in rows for p in r.get("Packages", [])}
-        require(expected <= actual, "missing source lock coverage")
+        omitted = sorted(expected - actual)
+        coverage[kind] = {"expected": len(expected), "covered": len(expected & actual),
+                          "omitted": [{"name": n, "version": v} for n, v in omitted]}
+    return coverage
 
 
 def require(condition, reason):
@@ -291,7 +310,11 @@ def scan(scanner, work, cache, part, output, image=None):
             summary["blocked"] = True
         summary["imageID"] = report["Metadata"]["ImageID"]
     elif part == "windmill-source":
-        windmill_coverage(work / part, report)
+        coverage = windmill_coverage(work / part, report)
+        summary["coverage"] = coverage
+        if any(item["omitted"] for item in coverage.values()):
+            summary["coverageGap"] = "incomplete Windmill source lock coverage"
+            summary["blocked"] = True
     else:
         verify_coverage(part, work / part, report)
     sbom = output.with_suffix(".cdx.json")
@@ -348,7 +371,11 @@ def audit(args):
                 summary["results"][part] = scan(scanner, work, local, part, out / (part + ".json"))
         require(meta == database(local, datetime.now(timezone.utc)), "database changed during scan")
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-    print(json.dumps(summary["results"], sort_keys=True))
+    if args.windmill_source:
+        print(json.dumps({"blocked": summary["results"]["windmill-source"]["blocked"],
+                          "coverageGap": "coverageGap" in summary["results"]["windmill-source"]}))
+    else:
+        print(json.dumps(summary["results"], sort_keys=True))
     if any("coverageGap" in item for item in summary["results"].values()):
         return 2
     return int(any(item["blocked"] for item in summary["results"].values()))
