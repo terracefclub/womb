@@ -4,6 +4,7 @@
 runtimes, container runtime and backup tool used by the production or optional
 service profiles. It excludes test-only guests and general operating-system
 utilities. Review this list whenever a service or runtime is added.
+Use the [upstream version check](upstream-drift.md) to identify newer releases.
 
 Each entry points to its existing version source. Nixpkgs package versions come
 from the locked `platform/flake.lock`. Other versions and hashes come from the

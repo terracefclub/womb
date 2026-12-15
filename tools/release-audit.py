@@ -1,6 +1,7 @@
-"""Audit a pinned website release and both Bun dependency graphs. Python 3.12+."""
+"""Audit the pinned website and source graphs or service image archives. Python 3.12+."""
 
 import argparse
+import base64
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -8,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -21,6 +23,8 @@ EXPECTED = {
     "source": {("bun", "web/bun.lock"): {"@sveltejs/kit", "svelte"},
                ("bun", "cms/bun.lock"): {"payload", "next"}},
 }
+IMAGES = {"documenso": ("documenso/image.json", "sha256"),
+          "windmill": ("windmill/release.json", "archiveHash")}
 LEVELS = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")
 
 
@@ -121,18 +125,70 @@ def verify_coverage(part, target, report):
             require(path.relative_to(target).as_posix() in go, "missing Go executable")
 
 
+def image_input(part, archive, work):
+    relative, key = IMAGES[part]
+    pin = json.loads((ROOT / "platform" / relative).read_bytes())
+    expected = base64.b64decode(pin[key].removeprefix("sha256-"), validate=True)
+    require(pin[key].startswith("sha256-") and len(expected) == 32, "invalid archive pin")
+    private = work / (part + ".tar")
+    fd = os.open(archive, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= 10 * 2**30,
+                "expected a regular service archive up to 10 GiB")
+        require(shutil.disk_usage(work).free >= info.st_size + 2**30, "insufficient scratch space")
+        remaining = info.st_size
+        with private.open("xb") as dest:
+            while remaining:
+                block = source.read(min(remaining, 1024 * 1024))
+                require(block, "truncated service archive")
+                dest.write(block)
+                remaining -= len(block)
+            require(not source.read(1), "growing service archive")
+    require(digest(private) == expected.hex(), "service image archive does not match pin")
+    return {"tag": pin["imageName"] + ":" + pin["version"], "sha256": expected.hex(),
+            "digest": pin["imageDigest"]}
+
+
+def verify_image(part, report, tag):
+    meta = report["Metadata"]
+    config = meta["ImageConfig"]
+    require(report["ArtifactType"] == "container_image" and meta["RepoTags"] == [tag]
+            and (config["os"], config["architecture"]) == ("linux", "amd64")
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", meta["ImageID"])
+            and meta["DiffIDs"] and meta["DiffIDs"] == config["rootfs"]["diff_ids"]
+            and len(meta["Layers"]) == len(meta["DiffIDs"]), "unexpected image or layers")
+    results = report["Results"]
+    require(any(r["Class"] == "os-pkgs" and r["Type"] == meta["OS"]["Family"]
+                and r.get("Packages") for r in results), "missing OS coverage")
+    names = {p["Name"] for r in results if r["Type"] == "node-pkg" for p in r.get("Packages", [])}
+    if part == "documenso":
+        paths = {(p["Name"], p.get("FilePath")) for r in results if r["Type"] == "node-pkg"
+                 for p in r.get("Packages", [])}
+        for name in ("signing", "auth"):
+            require(("@documenso/" + name, "app/packages/" + name + "/package.json") in paths,
+                    "missing document service coverage")
+    else:
+        require({"windmill-cli", "windmill-client"} <= names, "missing workflow tools coverage")
+        # Rust metadata for other utilities in this image cannot stand in for the server.
+        return any(r["Type"] == "rustbinary" and Path(r["Target"]).name == "windmill"
+                   and r.get("Packages") for r in results)
+    return True
+
+
 def summarize(part, report):
     require(report["SchemaVersion"] == 2 and report["Trivy"]["Version"] == "0.77.0",
             "unsupported scanner or report version")
     found, packages = {}, set()
-    missing = set(EXPECTED[part])
+    missing = set(EXPECTED.get(part, {}))
+    require(part in EXPECTED or part in IMAGES, "unexpected scope")
     for result in report["Results"]:
         key = result["Type"], result["Target"]
         rows = result.get("Packages", [])
         names = set()
         for row in rows:
             name, version = row["Name"], row.get("Version", "")
-            require(name and (version or key[0] == "gobinary"), "invalid package")
+            require(name and (version or key[0] in ("gobinary", "rustbinary")), "invalid package")
             packages.add((key[0], name, version))
             names.add(name)
         if key in missing and EXPECTED[part][key] <= names:
@@ -146,20 +202,32 @@ def summarize(part, report):
     require(not missing, "incomplete package coverage")
     counts = {level: sum(sev == level for sev, _ in found.values()) for level in LEVELS}
     return {"packages": len(packages), "findings": counts,
+            "fixableHighOrCritical": sum(fixed and severity in ("HIGH", "CRITICAL")
+                                          for severity, fixed in found.values()),
             "fixable": sum(fixed for _, fixed in found.values()),
             "blocked": bool(counts["HIGH"] + counts["CRITICAL"])}
 
 
-def scan(scanner, work, cache, part, output):
+def scan(scanner, work, cache, part, output, image=None):
     mode = ["fs", "--include-dev-deps"] if part == "source" else ["rootfs"]
+    target = [part]
+    if image:
+        mode = ["image", "--parallel", "2", "--timeout", "12m"]
+        target = ["--input", part + ".tar"]
     cmd = [scanner, *mode, "--cache-dir", cache, "--skip-db-update", "--skip-java-db-update",
            "--skip-version-check", "--disable-telemetry", "--offline-scan", "--no-progress",
-           "--scanners", "vuln", "--list-all-pkgs", "--format", "json", "--output", output, part]
-    subprocess.run(cmd, cwd=work, timeout=180, check=True, stdout=subprocess.DEVNULL,
+           "--scanners", "vuln", "--list-all-pkgs", "--format", "json", "--output", output, *target]
+    subprocess.run(cmd, cwd=work, timeout=735 if image else 180, check=True, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, env={"HOME": str(work), "PATH": os.defpath})
     report = json.loads(output.read_bytes())
     summary = summarize(part, report)
-    verify_coverage(part, work / part, report)
+    if image:
+        if not verify_image(part, report, image["tag"]):
+            summary["coverageGap"] = "missing Windmill server Rust dependency metadata"
+            summary["blocked"] = True
+        summary["imageID"] = report["Metadata"]["ImageID"]
+    else:
+        verify_coverage(part, work / part, report)
     sbom = output.with_suffix(".cdx.json")
     subprocess.run([scanner, "convert", "--format", "cyclonedx", "--output", sbom, output],
                    cwd=work, timeout=90, check=True, stdout=subprocess.DEVNULL,
@@ -171,17 +239,17 @@ def scan(scanner, work, cache, part, output):
 
 
 def audit(args):
-    pin = json.loads((ROOT / "platform/website-release.json").read_bytes())
     scanner = pinned_scanner()
     require(not args.output.is_symlink(), "linked output")
     out = args.output.resolve()
-    require(not out.is_relative_to(ROOT) and not out.is_relative_to(args.tfc_source.resolve()),
+    require(not out.is_relative_to(ROOT) and (not args.tfc_source or not out.is_relative_to(args.tfc_source.resolve())),
             "choose a private output outside both repositories")
     out.mkdir(mode=0o700)
+    if args.documenso:
+        require(shutil.disk_usage(out).free >= 15 * 2**30, "insufficient image audit space")
     cache = args.cache.resolve(strict=True)
     meta = database(cache, datetime.now(timezone.utc))
-    summary = {"revision": pin["revision"], "archives": {k: pin[k] for k in PARTS},
-               "database": meta, "scanner": digest(scanner), "results": {}}
+    summary = {"database": meta, "scanner": digest(scanner), "results": {}}
     with tempfile.TemporaryDirectory(dir=out) as temp:
         work = Path(temp)
         local = work / "cache"
@@ -189,23 +257,41 @@ def audit(args):
         for name in ("metadata.json", "trivy.db"):
             shutil.copyfile(cache / "db" / name, local / "db" / name)
         require(meta == database(local, datetime.now(timezone.utc)), "database changed while copying")
-        sources(args.tfc_source, pin["revision"], work / "source")
-        for part in PARTS:
-            unpack(getattr(args, part), work / part, part, pin)
-        for part in EXPECTED:
-            summary["results"][part] = scan(scanner, work, local, part, out / (part + ".json"))
+        if args.documenso:
+            summary["images"] = {}
+            for part in IMAGES:
+                image = image_input(part, getattr(args, part), work)
+                summary["images"][part] = image
+                summary["results"][part] = scan(scanner, work, local, part, out / (part + ".json"), image)
+                (work / (part + ".tar")).unlink()
+        else:
+            pin = json.loads((ROOT / "platform/website-release.json").read_bytes())
+            summary.update(revision=pin["revision"], archives={k: pin[k] for k in PARTS})
+            sources(args.tfc_source, pin["revision"], work / "source")
+            for part in PARTS:
+                unpack(getattr(args, part), work / part, part, pin)
+            for part in EXPECTED:
+                summary["results"][part] = scan(scanner, work, local, part, out / (part + ".json"))
         require(meta == database(local, datetime.now(timezone.utc)), "database changed during scan")
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary["results"], sort_keys=True))
+    if any("coverageGap" in item for item in summary["results"].values()):
+        return 2
     return int(any(item["blocked"] for item in summary["results"].values()))
 
 
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    for flag in ("web", "cms", "tfc-source", "cache", "output"):
+    for flag in (*PARTS, "tfc-source", *IMAGES):
+        parser.add_argument("--" + flag, type=Path)
+    for flag in ("cache", "output"):
         parser.add_argument("--" + flag, type=Path, required=True)
     args = parser.parse_args()
+    website = [args.web, args.cms, args.tfc_source]
+    images = [args.documenso, args.windmill]
+    if not ((all(website) and not any(images)) or (all(images) and not any(website))):
+        parser.error("supply either --web, --cms and --tfc-source together or both --documenso and --windmill")
     try:
         return audit(args)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, EOFError,
