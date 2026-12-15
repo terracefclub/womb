@@ -261,7 +261,7 @@ are the run's, passed at build time and never committed:
 | `runCa` | the run CA certificate, as a path |
 | `backupPort`, `backupHostKey` (`backupAddress`, default `127.0.0.1`) | the throwaway SFTP endpoint (`rehearsal_sftp.py`, below) as the host reaches it: the near end of the reverse SSH forward `rehearsal_sftp.py forward` prints, pinned to the endpoint's ed25519 host key (the `knownHosts` key in the receipt `start` prints). The repository is `sftp:terrace@<address>:app`, as that receipt names it; the known_hosts line is `[<address>]:<port> <key>`; the SFTP client key is the store's `backup/primary/sftp-key` (its public half from `terrace-secrets public app backup/primary/sftp-key`) |
 | `previousWebArchive`, `previousCmsArchive` | the kept `680ad56` release the host is installed at |
-| `webArchive`, `cmsArchive`, `tfcSource` | the pinned `dd1aef7` release it is updated to, and the TFC source at that pin for the identity contract |
+| `webArchive`, `cmsArchive`, `tfcSource` | the pinned release from `platform/website-release.json` and its TFC source for the identity contract |
 | `wombRevision` | optional, recorded in each manifest |
 
 Outputs: `install`, a JSON file naming the role, the disk device, and V0's
@@ -275,7 +275,7 @@ differs from the running system by its change alone:
 | --- | --- | --- | --- |
 | V0 | install | the production app at `680ad56` | installed by `rescue_install.py` |
 | V1 | plain switch, then rollback | an `/etc` marker | switch |
-| release | release change with migration | `680ad56` to `dd1aef7`, its migration list | switch; down until the CMS migration |
+| release | release change with migration | `680ad56` to the pinned release and its migration list | switch; down until the CMS migration |
 | V2 | boot into a new generation | one more initrd driver (`virtio_input`) | refuse without `--boot`, then `--boot` and a reboot |
 | V3 | a switch that restarts sshd | `services.openssh.settings.LogLevel = "VERBOSE"` (sshd's restart trigger is its config file) | switch, restarting sshd |
 | V4 | a failed switch | a unit wanted at boot that fails and restarts, as in the update drill | register the generation, switch, fail (exit 4): the new system runs, nothing is set back |

@@ -636,16 +636,16 @@ in {
         # release's own migration fails on its first statement.
         sql("create type public.enum_roster_runs_status as enum ('drill-leftover')")
         mark = app.succeed("date +%s").strip()
-        migrate_rc, _ = migrate_invocation("A1", block=True)
+        migrate_rc, invocation = migrate_invocation("A1", block=True)
         ok(migrate_rc != 0 and state(app, "terrace-cms-migrate.service", "Result") == "exit-code", f"A1: the migration failed (exit {migrate_rc}, Result exit-code)")
-        # What the operator sees of this failure. The pinned bundle's Payload exits on a failed migration itself
-        # (node_modules/@payloadcms/drizzle/dist/migrate.js: payload.logger.error, then process.exit(1)), and
-        # release-migrate.ts silences that logger, so its own "CMS release migration failed" line never runs: the run
-        # writes NOTHING to the unit's journal (found by this drill; a gap in the website release, not fixed here).
+        # Payload exits on a failed migration. The packaged logger writes one redacted line before that exit.
         ok(state(app, "terrace-cms-migrate.service", "ExecMainStatus") == "1", "A1: the migration's main process exited with status 1")
         app.succeed("journalctl --namespace=terrace-apps --sync && journalctl --sync")
-        lines = app.succeed("journalctl --namespace=terrace-apps -u terrace-cms-migrate.service --since @" + mark + " -o cat --no-pager").strip()
-        ok(lines == "", f"A1 (gap): this failed run wrote no line to the unit's journal in the terrace-apps namespace: {lines!r}")
+        lines = app.succeed("journalctl --namespace=terrace-apps -u terrace-cms-migrate.service -o cat --no-pager "
+                            + shlex.quote("_SYSTEMD_INVOCATION_ID=" + invocation)).splitlines()
+        expected = ('CMS release migration 20261119_165021_roster_journal failed (DatabaseError 42710): '
+                    'type "enum_roster_runs_status" already exists.')
+        ok(lines == [expected], "A1: the migration wrote exactly one redacted line to the terrace-apps journal")
         system = app.succeed("journalctl -u terrace-cms-migrate.service --since @" + mark + " -o cat --no-pager")
         ok("terrace-cms-migrate.service: Main process exited, code=exited, status=1/FAILURE" in system and "Failed with result 'exit-code'" in system,
            f"A1: the system journal shows only systemd's own lines for it: {system.strip()[-400:]!r}")

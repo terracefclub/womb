@@ -51,7 +51,7 @@ of their native modules.
 
 ## Disposable actual-bundle proof
 
-The check consumes the pinned `dd1aef7` web/CMS archives and **only three
+The check consumes the pinned `772f72f` web/CMS archives and **only three
 hash-pinned, secret-free source files** from that TFC revision: the realm
 generator, shared client/role contract and pure production-input validator.
 Their hashes are checked before Nix-store copying; the source checkout and its
@@ -62,9 +62,9 @@ On the x86-64 Linux builder, under the shared heavy-job queue:
 
 ```sh
 BUILD_LOCK=/path/to/shared-heavy.lock platform/website-gateway-check \
-  /protected/releases/terrace-web-dd1aef7a06ddfa2a31a7cd215afe0f6f10b23191-linux-x64-gnu.tar.gz \
-  /protected/releases/terrace-cms-dd1aef7a06ddfa2a31a7cd215afe0f6f10b23191-linux-x64-gnu.tar.gz \
-  /source/tfc-at-dd1aef7a06ddfa2a31a7cd215afe0f6f10b23191
+  /protected/releases/terrace-web-772f72f9b4bb55b92007ca617f7d4aabb1378ea6-linux-x64-gnu.tar.gz \
+  /protected/releases/terrace-cms-772f72f9b4bb55b92007ca617f7d4aabb1378ea6-linux-x64-gnu.tar.gz \
+  /source/tfc-at-772f72f9b4bb55b92007ca617f7d4aabb1378ea6
 ```
 
 Two guests contain the actual immutable app pair and native PostgreSQL/Keycloak.

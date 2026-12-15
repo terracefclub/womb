@@ -1,5 +1,7 @@
 # Optional native website host
 
+> **Note, 2026-12-15.** Website `dev` `772f72f` includes the dependency updates and CMS archive changes from PR #27. The packaged migrator writes one redacted journal line on failure, as described in the [migration procedure](host-updates.md#part-d-identity-then-the-migration-app-role).
+
 > **Note, 2026-11-24.** Re-pinned to website `dev` `dd1aef7` (website PRs #23 and #24: the CMS bundle now ships the operator tools `bin/roster-invite` and `bin/wp-import`). No migration and no realm producer changed. The module adds `terrace-cms-tool`, the root-only way to run them as the CMS account, an operator directory outside every backup set, and the `lifecycleLockTimeoutMs` option (see [Operator tools](#operator-tools-terrace-cms-tool)).
 
 > **Note, 2026-11-23.** Re-pinned to website `dev` `eab4189` (website PRs #19 to #22: bulk roster onboarding, review follow-ups, realm admin events). The ledger now has twelve migrations (adds `20261119_165021_roster_journal`). Nothing new to wire: the roster tool is not in the bundle and its journal is ordinary database state (see [Member lifecycle](#member-lifecycle-settings-outbox-and-sweep)); the realm producer's hash changed in `platform/identity-contract.json`.
@@ -20,7 +22,7 @@ remain disabled in actual host profiles; CDN activation remains separate.
 ## Accepted inputs
 
 `platform/website-release.json` pins the exact secret-free Linux x86-64 glibc
-archives from TFC source `dd1aef7a06ddfa2a31a7cd215afe0f6f10b23191` (website `dev`, PR #24).
+archives from TFC source `772f72f9b4bb55b92007ca617f7d4aabb1378ea6` (website `dev`, PR #27).
 `website-release.nix` checks the raw archive SHA256, source/runtime manifest and
 every packaged file hash before producing immutable Nix packages. The archive hash
 must match before that archive is copied into the Nix store. It uses local retained
@@ -37,8 +39,8 @@ Never put environment files, credentials, uploads or a database into a bundle.
 
 Import `platform/website.nix` or `nixosModules.website`. A reviewed host can
 construct `release = import ./platform/website-release.nix { inherit pkgs;
-webArchive = "/protected/releases/terrace-web-dd1aef7a06ddfa2a31a7cd215afe0f6f10b23191-linux-x64-gnu.tar.gz";
-cmsArchive = "/protected/releases/terrace-cms-dd1aef7a06ddfa2a31a7cd215afe0f6f10b23191-linux-x64-gnu.tar.gz"; };`
+webArchive = "/protected/releases/terrace-web-772f72f9b4bb55b92007ca617f7d4aabb1378ea6-linux-x64-gnu.tar.gz";
+cmsArchive = "/protected/releases/terrace-cms-772f72f9b4bb55b92007ca617f7d4aabb1378ea6-linux-x64-gnu.tar.gz"; };`
 and set `terrace.website.webPackage = release.web`, `cmsPackage = release.cms`,
 `revision = release.revision` and `enable = true`. This is an integration
 example, not an enabled host configuration.
@@ -425,8 +427,8 @@ On the x86-64 Linux builder, under the shared queue:
 
 ```sh
 BUILD_LOCK=/path/to/shared-heavy.lock platform/website-check \
-  /protected/releases/terrace-web-dd1aef7a06ddfa2a31a7cd215afe0f6f10b23191-linux-x64-gnu.tar.gz \
-  /protected/releases/terrace-cms-dd1aef7a06ddfa2a31a7cd215afe0f6f10b23191-linux-x64-gnu.tar.gz
+  /protected/releases/terrace-web-772f72f9b4bb55b92007ca617f7d4aabb1378ea6-linux-x64-gnu.tar.gz \
+  /protected/releases/terrace-cms-772f72f9b4bb55b92007ca617f7d4aabb1378ea6-linux-x64-gnu.tar.gz
 ```
 
 This separate check accepts local hash-pinned artifacts so ordinary flake
