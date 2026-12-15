@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Offline inventory of a single Nix runtime closure."""
+import hashlib
+import json
+import re
+import sys
+
+LIMIT = 32 * 1024 * 1024
+MAX_PATHS = 100000
+STORE = re.compile(r"/nix/store/[0123456789abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+._?=-]+")
+PACKAGE = re.compile(r"([A-Za-z][A-Za-z0-9+._-]*?)-([0-9]+(?:[.][0-9A-Za-z]+)*(?:[-+._][0-9A-Za-z]+)*)")
+
+
+def require(ok):
+    if not ok:
+        raise ValueError()
+
+
+def pairs(items):
+    result = {}
+    for key, value in items:
+        require(key not in result)
+        result[key] = value
+    return result
+
+
+def decode(data):
+    require(len(data) <= LIMIT)
+    return json.loads(data, object_pairs_hook=pairs, parse_constant=lambda _: require(False))
+
+
+def read_file(path):
+    with open(path, "rb") as stream:
+        return decode(stream.read(LIMIT + 1))
+
+
+def identity(path):
+    require(isinstance(path, str) and len(path) <= 256 and STORE.fullmatch(path))
+    return hashlib.sha256(path.encode()).hexdigest()
+
+
+def package(path):
+    match = PACKAGE.fullmatch(path.split("/", 3)[-1][33:])
+    if not match or len(match[1]) > 100 or len(match[2]) > 60:
+        return None
+    return {"name": match[1], "version": match[2]}
+
+
+def summarize(root, entries):
+    groups = {}
+    unknown = 0
+    for entry in entries:
+        pkg = entry["inferredPackage"]
+        if pkg is None:
+            unknown += 1
+        else:
+            key = (pkg["name"], pkg["version"])
+            groups[key] = groups.get(key, 0) + 1
+    return {"schemaVersion": 1, "rootId": root, "uniquePaths": len(entries),
+            "totalNarBytes": sum(e["narBytes"] for e in entries),
+            "unknownPackagePaths": unknown,
+            "inferredPackages": [{"name": n, "version": v, "count": c}
+                                 for (n, v), c in sorted(groups.items())],
+            "entries": entries}
+
+
+def inventory(root, records):
+    root_id = identity(root)
+    require(isinstance(records, dict) and 0 < len(records) <= MAX_PATHS and root in records)
+    ids = {}
+    for path, record in records.items():
+        ids[path] = identity(path)
+        require(isinstance(record, dict))
+        size = record.get("narSize")
+        refs = record.get("references")
+        require(type(size) is int and 0 < size < 2**63 and isinstance(refs, list)
+                and len(refs) <= MAX_PATHS and all(isinstance(r, str) for r in refs)
+                and len(set(refs)) == len(refs))
+        require(all(r in records for r in refs))
+    seen = set()
+    pending = [root]
+    while pending:
+        path = pending.pop()
+        if path not in seen:
+            seen.add(path)
+            pending.extend(records[path]["references"])
+    require(len(seen) == len(records))
+    entries = sorted(({"id": ids[p], "narBytes": records[p]["narSize"],
+                       "inferredPackage": package(p)} for p in seen), key=lambda e: e["id"])
+    return summarize(root_id, entries)
+
+
+def validate(report):
+    require(isinstance(report, dict) and set(report) == {
+        "schemaVersion", "rootId", "uniquePaths", "totalNarBytes",
+        "unknownPackagePaths", "inferredPackages", "entries"})
+    hexid = lambda v: isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v)
+    require(hexid(report["rootId"]))
+    entries = report["entries"]
+    require(isinstance(entries, list) and 0 < len(entries) <= MAX_PATHS)
+    for e in entries:
+        require(isinstance(e, dict) and set(e) == {"id", "narBytes", "inferredPackage"}
+                and hexid(e["id"]) and type(e["narBytes"]) is int and 0 < e["narBytes"] < 2**63)
+        p = e["inferredPackage"]
+        if p is not None:
+            require(isinstance(p, dict) and set(p) == {"name", "version"}
+                    and isinstance(p["name"], str) and isinstance(p["version"], str)
+                    and PACKAGE.fullmatch(p["name"] + "-" + p["version"])
+                    and len(p["name"]) <= 100 and len(p["version"]) <= 60)
+    keys = [e["id"] for e in entries]
+    require(keys == sorted(set(keys)) and report["rootId"] in keys)
+    expected = summarize(report["rootId"], entries)
+    require(json.dumps(report, sort_keys=True) == json.dumps(expected, sort_keys=True))
+    return report
+
+
+def diff(before, after):
+    a, b = validate(before), validate(after)
+    old = {e["id"]: e for e in a["entries"]}
+    new = {e["id"]: e for e in b["entries"]}
+    common = old.keys() & new.keys()
+    require(all(old[k] == new[k] for k in common))
+    def counts(report):
+        return {(p["name"], p["version"]): p["count"] for p in report["inferredPackages"]}
+    x, y = counts(a), counts(b)
+    return {"schemaVersion": 1, "rootChanged": a["rootId"] != b["rootId"],
+            "narByteDelta": b["totalNarBytes"] - a["totalNarBytes"],
+            "addedIds": sorted(new.keys() - old.keys()), "removedIds": sorted(old.keys() - new.keys()),
+            "packageCountChanges": [{"name": n, "version": v, "before": x.get((n, v), 0),
+                                     "after": y.get((n, v), 0)}
+                                    for n, v in sorted(x.keys() | y.keys())
+                                    if x.get((n, v), 0) != y.get((n, v), 0)]}
+
+
+def main(args):
+    if len(args) == 2 and args[0] == "inventory":
+        return inventory(args[1], decode(sys.stdin.buffer.read(LIMIT + 1)))
+    if len(args) == 3 and args[0] == "diff":
+        return diff(read_file(args[1]), read_file(args[2]))
+    raise ValueError()
+
+
+if __name__ == "__main__":
+    try:
+        result = main(sys.argv[1:])
+        print(json.dumps(result, sort_keys=True))
+    except (ValueError, TypeError, KeyError, OSError, RecursionError, OverflowError):
+        print("closure input invalid or incomplete", file=sys.stderr)
+        sys.exit(2)
