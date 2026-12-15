@@ -105,7 +105,7 @@
         ]
       },
       "exception": {
-        "reason": "The reviewed CI release bundles are hash-checked by Nix. A reproducible Nix source build of both applications remains to be proven.",
+        "reason": "The reviewed website release bundles are hash-checked by Nix. A reproducible Nix source build of both applications remains to be proven.",
         "reviewed": "2026-12-15",
         "reviewBy": "2027-01-15"
       }

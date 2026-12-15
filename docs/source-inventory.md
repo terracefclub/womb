@@ -17,7 +17,7 @@ referenced release JSON. The inventory does not repeat version values.
   dependency recipe. The separate web vault remains an upstream archive.
 - `upstream-image` and `upstream-archive` identify pinned upstream binaries.
   `ci-release` identifies the hash-checked website and CMS bundles produced by
-  the website release workflow.
+  the documented website build and packaging scripts on a Linux builder.
 - Non-source inputs require an owner, rationale and dated review. Update the
   review only after assessing the remaining exception. Expired exceptions fail
   the check.
