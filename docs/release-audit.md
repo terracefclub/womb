@@ -18,7 +18,7 @@ absolute input paths.
 set -eu
 umask 077
 mkdir -m 700 "$private"
-scanner=$(nix build --impure --file tools/release-scanner.nix \
+scanner=$(flock -w 3600 "${BUILD_LOCK:?set the shared builder lock}" nix build --impure --file tools/release-scanner.nix \
   --no-link --print-out-paths)/bin/trivy
 (cd "$private" && timeout 240 env -i PATH=/run/current-system/sw/bin HOME="$private" \
   "$scanner" image --cache-dir "$private/cache" --download-db-only \
