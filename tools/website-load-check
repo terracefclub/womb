@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Bounded, loopback-only HTTP smoke load for a synthetic website release."""
+import argparse
+import concurrent.futures
+import json
+import math
+import socket
+import threading
+import time
+
+# SvelteKit uses trailingSlash = 'always'. Check content as well as status.
+ROUTES = (
+    ("/", b"Food, music, other dimensions"),
+    ("/events/", b"The noticeboard."),
+    ("/about/", b"Belonging is on the menu."),
+    ("/news/", b"What has been happening at Terrace."),
+)
+MAX_RESPONSE = 2 * 1024 * 1024
+RUN_SECONDS = 120
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse's default error can echo arbitrary arguments.
+        self.exit(2, "website-load-check: invalid arguments (see --help)\n")
+
+
+def fetch(port, path, marker, timeout, deadline):
+    """Read a bounded HTTP/1.0 response without proxy, credentials or redirects."""
+    start = time.monotonic()
+    until = min(deadline, start + timeout)
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as conn:
+            def remaining():
+                left = until - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError()
+                conn.settimeout(left)
+
+            remaining()
+            conn.connect(("127.0.0.1", port))
+            remaining()
+            conn.sendall(
+                f"GET {path} HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n"
+                "Connection: close\r\nAccept: text/html\r\n\r\n".encode("ascii")
+            )
+            data = bytearray()
+            while True:
+                remaining()
+                chunk = conn.recv(min(65536, MAX_RESPONSE + 1 - len(data)))
+                if not chunk:
+                    break
+                data.extend(chunk)
+                if len(data) > MAX_RESPONSE:
+                    return "size", None
+            headers, separator, body = bytes(data).partition(b"\r\n\r\n")
+            if not separator or len(headers) > 65536:
+                return "protocol", None
+            lines = headers.split(b"\r\n")
+            status = lines[0].split(b" ")
+            if len(status) < 2 or status[0] not in (b"HTTP/1.0", b"HTTP/1.1"):
+                return "protocol", None
+            if status[1] != b"200":
+                return "status", None
+            fields = {}
+            for line in lines[1:]:
+                key, sep, value = line.partition(b":")
+                if not sep:
+                    return "protocol", None
+                fields[key.lower()] = value.strip()
+            if b"transfer-encoding" in fields:
+                return "protocol", None
+            if not fields.get(b"content-type", b"").lower().startswith(b"text/html"):
+                return "content", None
+            if b"content-length" in fields:
+                try:
+                    if int(fields[b"content-length"]) != len(body):
+                        return "protocol", None
+                except ValueError:
+                    return "protocol", None
+            if marker not in body:
+                return "content", None
+        return "ok", (time.monotonic() - start) * 1000
+    except TimeoutError:
+        return "timeout", None
+    except OSError:
+        return "connection", None
+
+
+def percentile(values, percent):
+    if not values:
+        return None
+    return round(sorted(values)[math.ceil(len(values) * percent / 100) - 1], 2)
+
+
+def run(port, workers, requests, timeout, p95_ms):
+    if not (1 <= port <= 65535 and 1 <= workers <= 8 and 1 <= requests <= 50
+            and 0.1 <= timeout <= 10 and 1 <= p95_ms <= 10000):
+        raise ValueError()
+    lock = threading.Lock()
+    active = peak = 0
+    deadline = time.monotonic() + RUN_SECONDS
+
+    def sample(route):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        try:
+            return fetch(port, *route, timeout, deadline)
+        finally:
+            with lock:
+                active -= 1
+
+    # Interleave routes so a slow route does not occupy an entire batch.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [(path, pool.submit(sample, (path, marker)))
+                   for _ in range(requests) for path, marker in ROUTES]
+        results = [(path, future.result()) for path, future in futures]
+
+    return summarize(results, requests, workers, peak, p95_ms)
+
+
+def summarize(results, requests, workers, peak, p95_ms):
+    routes = {}
+    passed = 0 < peak <= workers
+    for path, _ in ROUTES:
+        samples = [result for route, result in results if route == path]
+        errors = {}
+        times = []
+        for outcome, elapsed in samples:
+            if outcome == "ok" and elapsed is not None and math.isfinite(elapsed) and elapsed >= 0:
+                times.append(elapsed)
+            else:
+                reason = outcome if outcome in ("timeout", "connection", "size", "protocol", "status", "content") else "invalid"
+                errors[reason] = errors.get(reason, 0) + 1
+        p95 = percentile(times, 95)
+        routes[path] = {
+            "expected": requests, "received": len(samples), "ok": len(times),
+            "errors": errors, "p50_ms": percentile(times, 50),
+            "p95_ms": p95, "p99_ms": percentile(times, 99),
+        }
+        raw_p95 = sorted(times)[math.ceil(len(times) * 95 / 100) - 1] if times else None
+        if len(samples) != requests or len(times) != requests or raw_p95 is None or raw_p95 > p95_ms:
+            passed = False
+    if len(results) != requests * len(ROUTES):
+        passed = False
+    return {"pass": passed, "workers": workers, "peak_concurrency": peak,
+            "p95_budget_ms": p95_ms, "routes": routes}
+
+
+def main():
+    parser = Parser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--synthetic", action="store_true", required=True,
+                        help="confirm this is an isolated synthetic release")
+    parser.add_argument("--port", type=int, required=True, help="loopback HTTP port")
+    parser.add_argument("--workers", type=int, default=4, help="1–8 concurrent requests")
+    parser.add_argument("--requests", type=int, default=10, help="1–50 requests per route")
+    parser.add_argument("--timeout", type=float, default=3, help="per-request seconds, 0.1–10")
+    parser.add_argument("--p95-ms", type=int, default=1000, help="per-route budget, 1–10000 ms")
+    args = parser.parse_args()
+    try:
+        report = run(args.port, args.workers, args.requests, args.timeout, args.p95_ms)
+    except (ValueError, OSError, RuntimeError):
+        print('{"pass":false,"error":"invalid configuration or execution failure"}')
+        return 1
+    print(json.dumps(report, sort_keys=True))
+    return 0 if report["pass"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

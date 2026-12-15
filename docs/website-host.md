@@ -541,3 +541,30 @@ was rejected before package copy.
 
 This evidence does not establish public TLS, public SSO, gateway/CDN rules,
 live provider recovery, WordPress parity, full-stack load or actual off-site DR.
+
+## Synthetic loopback load check
+
+`tools/website-load-check` sends a small, bounded set of unauthenticated GETs
+to an isolated synthetic website release on IPv4 loopback. Run it only inside
+a disposable VM or against a locally started synthetic release. Never point a
+forwarded port at a live service. The tool cannot determine what owns a port.
+
+```bash
+tools/website-load-check --synthetic --port 14294 --workers 4 --requests 10 --timeout 3 --p95-ms 1000
+python3 -B -m unittest discover -s tests/platform -p 'test_website_load_check.py' -v
+```
+
+The port must be the synthetic SvelteKit listener. The fixed routes use their
+canonical trailing slashes and require a route-specific HTML marker. The tool
+does not follow redirects, use proxies, send credentials or print response
+bodies. It reports per-route success and error counts, nearest-rank latency
+percentiles and peak concurrency. Missing samples, unexpected responses,
+timeouts, a concurrency limit violation or an exceeded p95 budget fail the
+check. The default 1,000 ms budget is an initial local smoke threshold. Choose
+a documented budget for the test environment before comparing releases.
+
+The check measures complete HTML responses over loopback, including connection
+setup. It does not measure browser rendering, mobile network performance,
+production capacity or the gateway. Use a separate representative browser
+measurement and combined-stack observation before making a production
+capacity decision.
