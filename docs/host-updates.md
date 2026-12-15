@@ -599,6 +599,14 @@ drill's own bug, not a hang); the user manager race (once); the namespace journa
 for A1 (two runs: the line never exists, the website gap); the deploy proof's second
 run in the first final chain (defect 3). The pull request lists each run.
 
+On 2026-12-15, Womb `8a9e18e` passed the production update drill with the kept
+`680ad56` and `772f72f` archives (174 assertions in 1158.01 seconds). The A1
+conflicting-object case verified exit status 1 and exactly one redacted line
+from the failed invocation in the `terrace-apps` journal. It identified the
+roster-journal migration, `DatabaseError 42710` and the conflicting enum type.
+The old revision marker, migration ledger and fixture data matched their
+pre-migration state. This run used synthetic data on the Linux builder.
+
 ## 2. The app host procedure
 
 All commands run as root on the app host (`ssh -t operator@<app address>`, then
