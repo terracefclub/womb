@@ -1,4 +1,4 @@
-# Website release audit
+# Website and service release audit
 
 Run this on the Linux builder for every candidate pin, before promotion. Use
 a private directory outside the two repositories. Supply the reviewed TFC Git
@@ -65,3 +65,34 @@ on the exact private release archives and records its verdict with the VM proof.
 ```sh
 direnv exec . python3 -B tests/platform/test_release_audit.py -v
 ```
+
+## Service images
+
+For the two pinned application images, use the immutable Linux x86-64 Docker
+archives already realized by the builder. No Docker daemon is needed. Run
+the setup and database download above, then use a different output directory.
+
+```sh
+direnv exec . python3 -B tools/release-audit.py --cache "$private/cache" \
+  --documenso "$documenso_archive" --windmill "$windmill_archive" \
+  --output "$private/image-reports"
+```
+
+Use a private scratch directory with at least 15 GiB free. Each archive is
+limited to a regular file of at most 10 GiB, copied privately and checked against its pinned Nix output hash before it is
+read by Trivy. The report verifies the repository tag, architecture, layer
+metadata and presence of an operating-system package inventory. The digest
+in the summary comes from the reviewed pin. The scanner reads the locally
+realized bytes without querying the registry. A scan cannot prove the
+upstream publisher's identity.
+
+Review the full JSON and CycloneDX inventories privately. Language package
+metadata may be incomplete for compiled executables. An image can include
+third-party SBOMs or tools that are never used at runtime. Track those
+coverage limits alongside any remediation or exception.
+A workflow image can expose dependency metadata for utilities such as uv
+while omitting it for the main Windmill executable. In that case the command
+preserves the available reports, records a coverage gap, and exits 2 even if
+other packages have no findings. A source lock and build provenance check are
+still needed for the service binary. Treat every nonzero result as a stop
+for production promotion.
