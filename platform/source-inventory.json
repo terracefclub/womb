@@ -1,0 +1,266 @@
+{
+  "schemaVersion": 1,
+  "components": [
+    {
+      "id": "postgresql",
+      "kind": "nixpkgs",
+      "owner": "platform",
+      "pin": {
+        "package": "postgresql_18"
+      },
+      "bindings": {
+        "platform/production/app.nix": [
+          "services.postgresql.package = pkgs.postgresql_18;"
+        ]
+      },
+      "provenance": "fromSource"
+    },
+    {
+      "id": "nginx",
+      "kind": "nixpkgs",
+      "owner": "platform",
+      "pin": {
+        "package": "nginx"
+      },
+      "bindings": {
+        "platform/website-gateway.nix": [
+          "services.nginx = {"
+        ],
+        "platform/relay.nix": [
+          "services.nginx = {"
+        ]
+      },
+      "provenance": "fromSource"
+    },
+    {
+      "id": "headscale",
+      "kind": "nixpkgs",
+      "owner": "platform",
+      "pin": {
+        "package": "headscale"
+      },
+      "bindings": {
+        "platform/relay.nix": [
+          "services.headscale = {",
+          "config.services.headscale.package"
+        ]
+      },
+      "provenance": "fromSource"
+    },
+    {
+      "id": "keycloak",
+      "kind": "nixpkgs",
+      "owner": "platform",
+      "pin": {
+        "package": "keycloak"
+      },
+      "bindings": {
+        "platform/identity.nix": [
+          "services.keycloak = {"
+        ],
+        "platform/production/app.nix": [
+          "config.services.keycloak.package.version"
+        ]
+      },
+      "provenance": "binaryBytecode",
+      "exception": {
+        "reason": "Nixpkgs packages the upstream Keycloak Java distribution. A source Maven/Quarkus build requires a separate compatibility proof.",
+        "reviewed": "2026-12-15",
+        "reviewBy": "2027-01-15"
+      }
+    },
+    {
+      "id": "node",
+      "kind": "nixpkgs",
+      "owner": "platform",
+      "pin": {
+        "package": "nodejs_24"
+      },
+      "bindings": {
+        "platform/website.nix": [
+          "default = pkgs.nodejs_24;",
+          "lib.getVersion cfg.nodePackage == pin.node"
+        ]
+      },
+      "provenance": "fromSource",
+      "matches": {
+        "file": "platform/website-release.json",
+        "field": "node"
+      }
+    },
+    {
+      "id": "website-and-cms",
+      "kind": "ci-release",
+      "owner": "website",
+      "pin": {
+        "file": "platform/website-release.json"
+      },
+      "bindings": {
+        "platform/website-release.nix": [
+          "builtins.readFile ./website-release.json",
+          "builtins.hashFile \"sha256\" archive"
+        ],
+        "platform/website.nix": [
+          "lib.getVersion cfg.nodePackage == pin.node"
+        ]
+      },
+      "exception": {
+        "reason": "The reviewed website release bundles are hash-checked by Nix. A reproducible Nix source build of both applications remains to be proven.",
+        "reviewed": "2026-12-15",
+        "reviewBy": "2027-01-15"
+      }
+    },
+    {
+      "id": "vaultwarden",
+      "kind": "source-recipe",
+      "owner": "platform",
+      "pin": {
+        "file": "platform/vaultwarden/release.json"
+      },
+      "bindings": {
+        "platform/vaultwarden/release.nix": [
+          "pkgs.fetchFromGitHub",
+          "hash = pin.sourceHash",
+          "hash = pin.cargoHash",
+          "builtins.readFile ./release.json"
+        ],
+        "platform/vaultwarden.nix": [
+          "package = release.server;"
+        ]
+      }
+    },
+    {
+      "id": "webvault",
+      "kind": "upstream-archive",
+      "owner": "platform",
+      "pin": {
+        "file": "platform/vaultwarden/release.json"
+      },
+      "bindings": {
+        "platform/vaultwarden/release.nix": [
+          "pkgs.fetchurl",
+          "hash = pin.webvaultArchiveHash",
+          "pin.webvaultVersion",
+          "builtins.readFile ./release.json"
+        ],
+        "platform/vaultwarden.nix": [
+          "webVaultPackage = release.webvault;"
+        ]
+      },
+      "exception": {
+        "reason": "The web vault is a pinned upstream compiled release archive. Building the matching web vault from source needs a separate build and client compatibility proof.",
+        "reviewed": "2026-12-15",
+        "reviewBy": "2027-01-15"
+      }
+    },
+    {
+      "id": "windmill",
+      "kind": "upstream-image",
+      "owner": "platform",
+      "pin": {
+        "file": "platform/windmill/release.json"
+      },
+      "bindings": {
+        "platform/windmill/image.nix": [
+          "pkgs.dockerTools.pullImage",
+          "inherit (pin) imageName imageDigest",
+          "sha256 = pin.archiveHash;",
+          "builtins.readFile ./release.json"
+        ],
+        "platform/windmill.nix": [
+          "import ./windmill/image.nix"
+        ]
+      },
+      "exception": {
+        "reason": "The pinned upstream image includes the worker runtime contract. A source replacement needs migration and worker dependency parity proofs.",
+        "reviewed": "2026-12-15",
+        "reviewBy": "2027-01-15"
+      }
+    },
+    {
+      "id": "documenso",
+      "kind": "upstream-image",
+      "owner": "platform",
+      "pin": {
+        "file": "platform/documenso/image.json"
+      },
+      "bindings": {
+        "platform/documenso/image.nix": [
+          "pkgs.dockerTools.pullImage",
+          "inherit (pin) imageName imageDigest sha256",
+          "builtins.readFile ./image.json"
+        ],
+        "platform/documenso.nix": [
+          "import ./documenso/image.nix"
+        ]
+      },
+      "exception": {
+        "reason": "The pinned upstream image supplies the application and migration tooling. A source build needs signing, migration and recovery parity proofs.",
+        "reviewed": "2026-12-15",
+        "reviewBy": "2027-01-15"
+      }
+    },
+    {
+      "id": "k3s",
+      "kind": "nixpkgs",
+      "owner": "platform",
+      "pin": {
+        "package": "k3s"
+      },
+      "bindings": {
+        "platform/single-node.nix": [
+          "services.k3s = {"
+        ]
+      },
+      "provenance": "fromSource"
+    },
+    {
+      "id": "podman",
+      "kind": "nixpkgs",
+      "owner": "platform",
+      "pin": {
+        "package": "podman"
+      },
+      "bindings": {
+        "platform/documenso.nix": [
+          "virtualisation.podman.enable = true;",
+          "${pkgs.podman}/bin/podman"
+        ],
+        "platform/windmill.nix": [
+          "${pkgs.podman}/bin/podman"
+        ]
+      },
+      "provenance": "fromSource"
+    },
+    {
+      "id": "restic",
+      "kind": "nixpkgs",
+      "owner": "platform",
+      "pin": {
+        "package": "restic"
+      },
+      "bindings": {
+        "platform/backup.nix": [
+          "runtimeInputs = with pkgs; [",
+          "restic"
+        ]
+      },
+      "provenance": "fromSource"
+    },
+    {
+      "id": "openssh",
+      "kind": "nixpkgs",
+      "owner": "platform",
+      "pin": {
+        "package": "openssh"
+      },
+      "bindings": {
+        "platform/production/base.nix": [
+          "services.openssh = {",
+          "PermitRootLogin = \"no\";"
+        ]
+      },
+      "provenance": "fromSource"
+    }
+  ]
+}

@@ -1,0 +1,157 @@
+import hashlib
+import importlib.util
+import io
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location("audit", ROOT / "tools/release-audit.py")
+audit = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(audit)
+
+
+def report(part="web"):
+    results = [{"Type": kind, "Target": path,
+                "Packages": [{"Name": name, "Version": "1"} for name in names]}
+               for (kind, path), names in audit.EXPECTED[part].items()]
+    return {"SchemaVersion": 2, "Trivy": {"Version": "0.77.0"}, "Results": results}
+
+
+class ReleaseAuditTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.pin = {"node": "24.21.0", "revision": "a" * 40}
+
+    def archive(self, part, extra=None):
+        archive = self.root / (part + ".tgz")
+        manifest = {"component": part, "revision": self.pin["revision"], "schemaVersion": 1,
+                    "runtime": {"platform": "linux", "node": self.pin["node"], "arch": "x64",
+                                "libc": "glibc"},
+                    "files": {"bin/start": hashlib.sha256(b"test").hexdigest()}}
+        with tarfile.open(archive, "w:gz") as tar:
+            for name, data in (("./bin/start", b"test"), ("release.json", json.dumps(manifest).encode())):
+                item = tarfile.TarInfo(name)
+                item.mode = 0o6755
+                item.size = len(data)
+                tar.addfile(item, io.BytesIO(data))
+            if extra:
+                tar.addfile(extra)
+        self.pin[part] = audit.digest(archive)
+        return archive
+
+    def test_unpack_preserves_binary_detection_without_special_bits(self):
+        dest = self.root / "out"
+        audit.unpack(self.archive("cms"), dest, "cms", self.pin)
+        self.assertEqual((dest / "bin/start").stat().st_mode & 0o7777, 0o700)
+
+    def test_hash_then_manifest_then_exact_files(self):
+        archive = self.archive("web")
+        with self.assertRaisesRegex(ValueError, "pin"):
+            audit.unpack(archive, self.root / "a", "web", dict(self.pin, web="0" * 64))
+        self.assertFalse((self.root / "a").exists())
+        with self.assertRaisesRegex(ValueError, "manifest"):
+            audit.unpack(archive, self.root / "b", "web", dict(self.pin, node="22"))
+        with self.assertRaisesRegex(ValueError, "files"):
+            audit.unpack(self.archive("web", tarfile.TarInfo("extra")), self.root / "c",
+                         "web", self.pin)
+
+    def test_unsafe_archive(self):
+        for index, (path, kind) in enumerate([("../escape", tarfile.REGTYPE), ("/unsafe", tarfile.REGTYPE),
+                                              ("sym", tarfile.SYMTYPE), ("hardlink", tarfile.LNKTYPE),
+                                              ("fifo", tarfile.FIFOTYPE)]):
+            item = tarfile.TarInfo(path)
+            item.type = kind
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "unsafe"):
+                audit.unpack(self.archive("cms", item), self.root / str(index), "cms", self.pin)
+
+    def test_coverage_requires_each_lock_and_expected_packages(self):
+        for part in audit.EXPECTED:
+            data = report(part)
+            self.assertFalse(audit.summarize(part, data)["blocked"])
+            data["Results"][0]["Packages"].pop()
+            with self.assertRaisesRegex(ValueError, "coverage"):
+                audit.summarize(part, data)
+            data["Results"] = []
+            with self.assertRaisesRegex(ValueError, "coverage"):
+                audit.summarize(part, data)
+        with self.assertRaises(ValueError):
+            audit.summarize("web", dict(report(), SchemaVersion=1))
+
+    def test_dedup_worst_severity_unfixed_and_embedded_go(self):
+        data = report("cms")
+        v = {"PkgName": "stdlib", "VulnerabilityID": "TEST-1", "InstalledVersion": "1",
+             "Severity": "MEDIUM", "FixedVersion": "2"}
+        data["Results"].append({"Type": "gobinary", "Target": "compiler",
+                                "Packages": [{"Name": "main"}, {"Name": "stdlib", "Version": "1"}],
+                                "Vulnerabilities": [v, dict(v, Severity="CRITICAL", FixedVersion=""),
+                                                    dict(v, InstalledVersion="0", Severity="HIGH", FixedVersion="")]})
+        result = audit.summarize("cms", data)
+        self.assertTrue(result["blocked"])
+        self.assertEqual(result["fixable"], 1)
+        self.assertEqual(result["findings"], dict(CRITICAL=1, HIGH=1, MEDIUM=0, LOW=0, UNKNOWN=0))
+
+    def test_markers_alone_cannot_hide_runtime_or_source_omissions(self):
+        data = report("web")
+        pkg = self.root / "node_modules/ws/package.json"
+        pkg.parent.mkdir(parents=True)
+        pkg.write_text('{"name":"ws","version":"8"}')
+        with self.assertRaisesRegex(ValueError, "Node package"):
+            audit.verify_coverage("web", self.root, data)
+        data["Results"][0]["Packages"].append({"Name": "ws", "Version": "8"})
+        audit.verify_coverage("web", self.root, data)
+        exe = self.root / "compiler"
+        exe.write_bytes(b"ELF\xff Go buildinf:")
+        exe.chmod(0o700)
+        with self.assertRaisesRegex(ValueError, "Go executable"):
+            audit.verify_coverage("web", self.root, data)
+        data["Results"].append({"Type": "gobinary", "Target": "compiler",
+                                "Packages": [{"Name": "stdlib", "Version": "1.25"}]})
+        audit.verify_coverage("web", self.root, data)
+        (self.root / "web").mkdir()
+        (self.root / "web/package.json").write_text('{"devDependencies":{"missing":"1"}}')
+        with self.assertRaisesRegex(ValueError, "Bun"):
+            audit.verify_coverage("source", self.root, report("source"))
+
+    def test_database_age_and_schema(self):
+        cache = self.root / "db"
+        cache.mkdir()
+        (cache / "trivy.db").write_bytes(b"db")
+        now = datetime.now(timezone.utc)
+        for age, version in ((49, 2), (-1, 2), (1, 3), (48, 2)):
+            meta = {"Version": version, "UpdatedAt": (now - timedelta(hours=age)).isoformat()}
+            (cache / "metadata.json").write_text(json.dumps(meta))
+            if age == 48:
+                self.assertEqual(audit.database(self.root, now)["sha256"], audit.digest(cache / "trivy.db"))
+            else:
+                with self.subTest(age=age), self.assertRaises(ValueError):
+                    audit.database(self.root, now)
+
+    def test_scanner_error_is_not_clean(self):
+        with mock.patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(1, "test")) as run:
+            with self.assertRaises(subprocess.CalledProcessError):
+                audit.scan("scanner", self.root, self.root, "cms", self.root / "out")
+            self.assertIn("rootfs", run.call_args.args[0])
+            self.assertEqual(set(run.call_args.kwargs["env"]), {"HOME", "PATH"})
+
+    def test_source_blobs_from_exact_revision(self):
+        with mock.patch.object(subprocess, "run", return_value=mock.Mock(stdout=b"tracked")) as run:
+            audit.sources(self.root, self.pin["revision"], self.root / "src")
+            self.assertEqual(run.call_count, 4)
+            self.assertEqual((self.root / "src/web/bun.lock").read_bytes(), b"tracked")
+            for call in run.call_args_list:
+                self.assertTrue(call.args[0][-1].startswith("a" * 40 + ":"))
+                self.assertIn("--no-replace-objects", call.args[0])
+            with self.assertRaises(ValueError):
+                audit.sources(self.root, "HEAD", self.root / "other")
+
+
+if __name__ == "__main__":
+    unittest.main()
