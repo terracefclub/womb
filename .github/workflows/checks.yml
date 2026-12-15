@@ -36,5 +36,7 @@ jobs:
           python3 -B tests/platform/test_terrace_deploy.py -v
           python3 -B tests/platform/test_promotion_drill.py -v
           python3 -B tests/platform/test_release_audit.py -v
+          python3 -B tests/platform/test_source_inventory.py -v
+          python3 -B tools/source_inventory.py
       - name: Run the pinned contract environment
         run: python3 tools/github-ci.py "${{ matrix.job }}"

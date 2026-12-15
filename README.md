@@ -34,6 +34,7 @@ its configuration remains local to this worktree.
 
 - [Architecture, inventory, and decisions](docs/revival.md)
 - [Incremental delivery and acceptance criteria](docs/backlog.md)
+- [Runtime source inventory and binary exceptions](docs/source-inventory.md)
 - [Website release audit and software inventory](docs/release-audit.md)
 - [Migration and recovery requirements](docs/migration.md)
 - [Restore promotion: putting a recovery into service (written from the rehearsals, not drilled)](docs/restore-promotion.md)
