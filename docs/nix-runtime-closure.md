@@ -17,12 +17,13 @@ mv "$private/diff.json.tmp" "$private/diff.json"
 The inventory accepts the Nix 2.36 object keyed by full store path. It checks
 that every reference exists, every record is reachable from the supplied
 root, and each path contributes its NAR size once. Self references and cycles
-are supported. Input is limited to 32 MiB and 100,000 paths. Exit 2 indicates
+are supported. Input and output are limited to 32 MiB, with at most 100,000
+paths and 1,000,000 references. Exit 2 indicates
 invalid or incomplete input; discard temporary output and investigate.
 Only successful output is a report.
 
-The versioned JSON contains a root ID, unique path count, total NAR bytes,
-per-path IDs and sizes, inferred name/version counts and the number of paths
+The version 2 JSON contains a root ID, unique path count, total NAR bytes,
+per-path IDs, sizes and SHA-256 NAR hashes, inferred name/version counts and the number of paths
 without an inferred package. IDs are SHA-256 of the full store path. Package
 names and versions are inferred from the store basename and can be ambiguous.
 Unknowns remain explicit. The report omits raw paths and Nix metadata such as
@@ -31,7 +32,11 @@ and stable IDs may reveal software information. Review unusual package names
 before sharing.
 
 Diff validates both reports and lists added and removed IDs, package count
-changes, root change and NAR byte delta. NAR bytes describe serialized store
+changes, root change and NAR byte delta. A common path with a changed NAR
+hash appears in `reproducibilityChanges`, even when its size is unchanged.
+Investigate these changes before promotion. Equal hashes with different sizes
+are rejected as inconsistent. Version 1 reports must be regenerated.
+NAR bytes describe serialized store
 objects, not disk usage. The inventory covers the Nix reference graph, including
 references that may be unused at runtime. It does not identify packages inside
 bundles or prove vulnerability exposure. Use inferred package pairs as leads

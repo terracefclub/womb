@@ -1,3 +1,4 @@
+import base64
 import importlib.machinery
 import importlib.util
 import json
@@ -21,9 +22,10 @@ A, B, C = path("a", "system"), path("b", "glibc-2.44-57"), path("c", "readline-8
 
 
 def graph():
-    return {A: {"narSize": 10, "references": [A, B, C]},
-            B: {"narSize": 20, "references": [C]},
-            C: {"narSize": 30, "references": []}}
+    h = "sha256-" + base64.b64encode(bytes(32)).decode()
+    return {A: {"narSize": 10, "narHash": h, "references": [A, B, C]},
+            B: {"narSize": 20, "narHash": h, "references": [C]},
+            C: {"narSize": 30, "narHash": h, "references": []}}
 
 
 class ClosureTests(unittest.TestCase):
@@ -72,6 +74,30 @@ class ClosureTests(unittest.TestCase):
             closure.diff(r, r)
         with self.assertRaises(ValueError):
             closure.decode(b'{"a":1,"a":2}')
+
+    def test_same_path_changed_bytes(self):
+        before = closure.inventory(A, graph())
+        g = graph()
+        g[B]["narHash"] = "sha256-" + base64.b64encode(bytes([1]) * 32).decode()
+        delta = closure.diff(before, closure.inventory(A, g))
+        self.assertEqual(delta["narByteDelta"], 0)
+        self.assertEqual(delta["addedIds"], [])
+        self.assertEqual(delta["reproducibilityChanges"], [{
+            "id": closure.identity(B), "beforeNarHash": graph()[B]["narHash"],
+            "afterNarHash": g[B]["narHash"], "beforeNarBytes": 20, "afterNarBytes": 20}])
+
+    def test_invalid_fingerprints_and_old_schema(self):
+        for value in (None, "sha256-abc", "sha512-" + "A" * 44,
+                      "sha256-" + "A" * 42 + "B="):
+            with self.subTest(value=value):
+                g = graph()
+                g[A]["narHash"] = value
+                with self.assertRaises(ValueError):
+                    closure.inventory(A, g)
+        r = closure.inventory(A, graph())
+        r["schemaVersion"] = 1
+        with self.assertRaises(ValueError):
+            closure.validate(r)
 
     def test_cli_redacts_errors(self):
         p = subprocess.run([sys.executable, str(TOOL), "inventory", "/secret/token"],
