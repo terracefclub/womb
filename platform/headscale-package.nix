@@ -31,7 +31,7 @@ in
       export NIX_REDIRECTS=/etc/protocols=${pkgs.iana-etc}/etc/protocols:/etc/services=${pkgs.iana-etc}/etc/services
     '';
 
-    postInstall = lib.optionalString pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform ''
+    postInstall = lib.optionalString (pkgs.stdenv.buildPlatform.canExecute pkgs.stdenv.hostPlatform) ''
       installShellCompletion --cmd headscale \
         --bash <($out/bin/headscale completion bash) \
         --fish <($out/bin/headscale completion fish) \

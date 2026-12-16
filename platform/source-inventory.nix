@@ -12,10 +12,15 @@
     provenance = package.meta.sourceProvenance or [pkgs.lib.sourceTypes.fromSource];
   in {
     name = entry.id;
-    value = {
-      inherit (package) version;
-      provenance = map (type: type.shortName) provenance;
-    };
+    value =
+      builtins.seq (
+        if entry.id == "headscale"
+        then package.drvPath
+        else null
+      ) {
+        inherit (package) version;
+        provenance = map (type: type.shortName) provenance;
+      };
   };
 in
   builtins.listToAttrs (map describe packages)
