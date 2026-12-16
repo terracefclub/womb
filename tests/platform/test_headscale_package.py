@@ -30,8 +30,8 @@ class HeadscalePackageTests(unittest.TestCase):
                 self.assertIn("import ./headscale-package.nix", (ROOT / path).read_text())
 
     def test_source_inventory_forces_local_derivation_evaluation(self):
-        inventory = (ROOT / "platform/source-inventory.nix").read_text()
-        self.assertIn('builtins.seq (if entry.id == "headscale" then package.drvPath else null)', inventory)
+        inventory = re.sub(r"\s+", "", (ROOT / "platform/source-inventory.nix").read_text())
+        self.assertIn('builtins.seq(ifentry.id=="headscale"thenpackage.drvPathelsenull)', inventory)
 
 
 if __name__ == "__main__":
