@@ -607,6 +607,23 @@ roster-journal migration, `DatabaseError 42710` and the conflicting enum type.
 The old revision marker, migration ledger and fixture data matched their
 pre-migration state. This run used synthetic data on the Linux builder.
 
+### Rerun the production update drill
+
+On the x86-64 Linux builder, use the kept pair for the current website pin, the
+matching TFC checkout and the kept `680ad56` pair recorded in
+`platform/production/deploy-previous-release.json`. The drill adopts the
+eleven-migration fixture first so it can exercise the roster-journal migration,
+including failure and recovery with populated synthetic data.
+
+```sh
+direnv exec . env BUILD_LOCK=$HOME/.falcon-heavy.lock ./platform/production-update-drill-check \
+  /protected/releases/terrace-web-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz \
+  /protected/releases/terrace-cms-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz \
+  /source/tfc-at-d3a7ba3a98a07517ad8efd3c7800e4f52777a878 \
+  /protected/releases/terrace-web-680ad567f553449280664cafad2d200011b6abac-linux-x64-gnu.tar.gz \
+  /protected/releases/terrace-cms-680ad567f553449280664cafad2d200011b6abac-linux-x64-gnu.tar.gz
+```
+
 ## 2. The app host procedure
 
 All commands run as root on the app host (`ssh -t operator@<app address>`, then
@@ -1745,8 +1762,8 @@ asserting each step's "worked" output. Beyond what the existing checks assert, i
 needs:
 
 1. **Two revisions.** Build the app and relay roles at the pinned revision and at a
-   second one (a real later pin, or the previous kept pin `dd1aef7` to the current
-   `772f72f`), adopt the first, write data with the first release (members, roster
+   second one (for example, the kept `772f72f` archives and the current
+   `d3a7ba3` pin), adopt the first, write data with the first release (members, roster
    journal, media, outbox), then update to the second by steps 3 to 13.
 2. **The transfer mechanism chosen at U0**, including the refusal of an unsigned or
    untrusted copy.

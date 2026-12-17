@@ -22,7 +22,8 @@ remain disabled in actual host profiles; CDN activation remains separate.
 ## Accepted inputs
 
 `platform/website-release.json` pins the exact secret-free Linux x86-64 glibc
-archives from TFC source `772f72f9b4bb55b92007ca617f7d4aabb1378ea6` (website `dev`, PR #27).
+archives from TFC source `d3a7ba3a98a07517ad8efd3c7800e4f52777a878` (website `dev`, [SvelteKit upgrade](https://github.com/terracefclub/tfc-website/pull/28) and
+[first-party CMS JSON fields](https://github.com/terracefclub/tfc-website/pull/29)).
 `website-release.nix` checks the raw archive SHA256, source/runtime manifest and
 every packaged file hash before producing immutable Nix packages. The archive hash
 must match before that archive is copied into the Nix store. It uses local retained
@@ -37,10 +38,28 @@ release archive and its off-site preservation; this module does not configure
 an artifact registry or claim that an external retained copy already exists.
 Never put environment files, credentials, uploads or a database into a bundle.
 
+For a new pin, obtain the web and CMS artifacts from a clean Linux build of the
+full reviewed TFC revision. Use the successful push CI run for that revision or
+run `./tools/release/build /absolute/private/output` in a dedicated TFC checkout
+on Falcon under the shared heavy-job queue. Keep one pair, the two archive
+checksum sidecars and their manifests. Verify the checksums and confirm that
+both manifests name the reviewed revision and runtime. In a fresh checkout of
+that same TFC revision, approve its CMS and identity direnv environments and run
+`./tools/release/smoke /absolute/private/output` under the queue against the kept
+pair. The relocated smoke checks the migration ledger, editorial editing and
+browser request boundaries, member sign-in and moderation, and private media.
+
+Set the candidate's `platform/website-release.json` to the same revision and
+archive hashes and verify the CMS migration list from the matching source. Use
+that pair for the [release audit](release-audit.md), native and gateway checks,
+[all-services recovery](full-rehearsal.md#all-services-composition) and
+[signed update drill](host-updates.md#rerun-the-production-update-drill).
+Preserve the archive hashes alongside the test evidence.
+
 Import `platform/website.nix` or `nixosModules.website`. A reviewed host can
 construct `release = import ./platform/website-release.nix { inherit pkgs;
-webArchive = "/protected/releases/terrace-web-772f72f9b4bb55b92007ca617f7d4aabb1378ea6-linux-x64-gnu.tar.gz";
-cmsArchive = "/protected/releases/terrace-cms-772f72f9b4bb55b92007ca617f7d4aabb1378ea6-linux-x64-gnu.tar.gz"; };`
+webArchive = "/protected/releases/terrace-web-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz";
+cmsArchive = "/protected/releases/terrace-cms-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz"; };`
 and set `terrace.website.webPackage = release.web`, `cmsPackage = release.cms`,
 `revision = release.revision` and `enable = true`. This is an integration
 example, not an enabled host configuration.
@@ -427,8 +446,8 @@ On the x86-64 Linux builder, under the shared queue:
 
 ```sh
 BUILD_LOCK=/path/to/shared-heavy.lock platform/website-check \
-  /protected/releases/terrace-web-772f72f9b4bb55b92007ca617f7d4aabb1378ea6-linux-x64-gnu.tar.gz \
-  /protected/releases/terrace-cms-772f72f9b4bb55b92007ca617f7d4aabb1378ea6-linux-x64-gnu.tar.gz
+  /protected/releases/terrace-web-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz \
+  /protected/releases/terrace-cms-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz
 ```
 
 This separate check accepts local hash-pinned artifacts so ordinary flake
