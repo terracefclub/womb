@@ -18,6 +18,20 @@ Use the x86-64 Linux builder with its existing passwordless transient-unit
 support and shared build lock. Supply the accepted website/CMS archives and
 reviewed TFC source. Inputs are verified before copying their public code into
 the store; runtime secrets/accounts are generated only in disposable guests.
+
+On the NixOS builder, check the supervisor launcher in the same shell before
+warming the guest images. A non-interactive SSH shell may resolve an unprivileged
+`sudo` in the system profile first. Put the existing NixOS wrappers first for
+this shell only. Stop if the check fails. Keep the host's permissions unchanged.
+
+```sh
+export PATH="/run/wrappers/bin:$PATH"
+direnv exec . sh -ec 'test "$(command -v sudo)" = /run/wrappers/bin/sudo && sudo -n true' || exit 1
+```
+
+This checks command resolution and non-interactive access on the current
+builder. The driver separately verifies that its transient unit can start.
+
 Create a private output parent outside the checkout and Nix store, using a
 normalized absolute path containing only letters, digits, slash, underscore,
 dot and hyphen:
@@ -395,8 +409,8 @@ Vaultwarden inputs do not escrow each person's master password. This test's
 private administrator readback does not prove it can decrypt real users' vaults.
 
 With the pinned archives and the matching website checkout already present on the
-builder, substitute their retained absolute paths as needed and run from a clean
-Womb checkout:
+builder, run the [launcher preflight](#run-from-a-clean-checkout) first. Use a
+clean Womb checkout and substitute the retained absolute paths as needed.
 
 ```sh
 install -d -m 0700 $HOME/work/terrace-rehearsal/full-d3a7ba3
