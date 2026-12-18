@@ -6,7 +6,7 @@
 # docs/host-updates.md ("Deploy path").
 #
 #   terrace-production adopt --new [--first-deployment-without-repository HOSTNAME] | adopt --restored
-#   terrace-production arm-timers [--in-service] | status
+#   terrace-production arm-timers [--in-service] | status | health
 #   terrace-production activate STORE_PATH [--boot] [--cms-stays-down] [--accept-upstream-schema-change] [--dry-run]
 #   terrace-production rollback [--generation N] [--boot] [--cms-stays-down] [--accept-upstream-schema-change] [--dry-run]
 #
@@ -67,6 +67,77 @@ settled() {
     echo "terrace-production: not adopted yet; not running: ${problems[*]}. Fix them and run the same adopt command again (it resumes)." >&2
     return 1
   fi
+}
+
+# Keep probe output behind the gate. Only fixed messages and configured unit names are printed.
+health_unit() {
+  local unit=$1 expected=$2 state
+  state=$(timeout -k 1 3 systemctl show --no-pager -p LoadState -p ActiveState "$unit" 2>/dev/null) || return 1
+  grep -Fxq 'LoadState=loaded' <<<"$state" && grep -Fxq "ActiveState=$expected" <<<"$state"
+}
+
+health_identity() {
+  local state completed=$'(^|\n)ExecMainExitTimestampMonotonic=[1-9][0-9]*(\n|$)'
+  state=$(timeout -k 1 3 systemctl show --no-pager -p LoadState -p ActiveState -p Result \
+    -p ExecMainExitTimestampMonotonic terrace-identity-health.service 2>/dev/null) || return 1
+  grep -Fxq 'LoadState=loaded' <<<"$state" && grep -Fxq 'ActiveState=inactive' <<<"$state" &&
+    grep -Fxq 'Result=success' <<<"$state" && [[ $state =~ $completed ]]
+}
+
+health() {
+  local unit health_failed=0 withheld=0
+  case "$role:$instance" in
+    app:production | app:rehearsal | relay:production | relay:rehearsal) printf 'Terrace %s (%s)\n' "$role" "$instance" ;;
+    *) echo 'FAIL production profile'; return 1 ;;
+  esac
+  if [[ -s $adopted && ! -e $adopting ]]; then
+    echo 'PASS adoption complete'
+  else
+    echo 'FAIL adoption incomplete'
+    health_failed=1
+  fi
+  for unit in terrace-production.target "${writers[@]/%/.service}"; do
+    if health_unit "$unit" active; then
+      printf 'PASS %s active\n' "$unit"
+    else
+      printf 'FAIL %s unavailable or inactive\n' "$unit"
+      health_failed=1
+    fi
+  done
+  for unit in "${timers[@]}"; do
+    if is_held "$unit"; then
+      if health_unit "$unit.timer" inactive; then
+        printf 'HELD %s.timer after restore\n' "$unit"
+        withheld=1
+      else
+        printf 'FAIL %s.timer unavailable or running with a restore hold\n' "$unit"
+        health_failed=1
+      fi
+    elif health_unit "$unit.timer" active; then
+      printf 'PASS %s.timer active\n' "$unit"
+    else
+      printf 'FAIL %s.timer unavailable or inactive\n' "$unit"
+      health_failed=1
+    fi
+  done
+  if [[ $role == app ]]; then
+    if health_identity; then
+      echo 'PASS last local identity readiness check'
+    else
+      echo 'FAIL local identity readiness check failed, pending or unavailable'
+      health_failed=1
+    fi
+  fi
+  if [[ -e $hold ]]; then
+    echo 'HELD backup freshness assessment after restore'
+  elif (( ${#targets[@]} )) && timeout -k 1 5 env -u TERRACE_BACKUP_MAX_AGE "$current_system/sw/bin/terrace-backup" age >/dev/null 2>&1; then
+    echo 'PASS backup freshness for all configured targets'
+  else
+    echo 'FAIL backup freshness stale, missing or unavailable'
+    health_failed=1
+  fi
+  (( health_failed == 0 )) || return 1
+  (( withheld == 0 )) || return 3
 }
 
 # ---- Deploy path: activate a signed closure, roll back a generation (docs/host-updates.md, "Deploy path") ----
@@ -714,6 +785,10 @@ case "${1:-}" in
       echo 'Every writer timer is active now and at every boot.'
     fi
     ;;
+  health)
+    [[ $# == 1 ]] || { echo 'usage: terrace-production health' >&2; exit 2; }
+    health
+    ;;
   status)
     if [[ -e "$adopted" ]]; then echo "adopted $(cat "$adopted")"; elif [[ -e $adopting ]]; then echo "adoption as $(cat "$adopting") not finished"; else echo 'not adopted: no writer starts at boot'; fi
     if [[ -e $hold ]]; then echo "timers held after a restored adoption: $(timer_list "${held[@]}")(run terrace-production arm-timers once the restored services are verified)"; fi
@@ -723,5 +798,5 @@ case "${1:-}" in
     ;;
   activate | rollback) deploy "$@" ;;
   __apply) shift; apply "$@" ;;
-  *) echo 'usage: terrace-production adopt --new [--first-deployment-without-repository HOSTNAME] | adopt --restored | arm-timers [--in-service] | status | activate STORE_PATH [--boot] [--cms-stays-down] [--accept-upstream-schema-change] [--dry-run] | rollback [--generation N] [--boot] [--cms-stays-down] [--accept-upstream-schema-change] [--dry-run]' >&2; exit 2 ;;
+  *) echo 'usage: terrace-production adopt --new [--first-deployment-without-repository HOSTNAME] | adopt --restored | arm-timers [--in-service] | status | health | activate STORE_PATH [--boot] [--cms-stays-down] [--accept-upstream-schema-change] [--dry-run] | rollback [--generation N] [--boot] [--cms-stays-down] [--accept-upstream-schema-change] [--dry-run]' >&2; exit 2 ;;
 esac

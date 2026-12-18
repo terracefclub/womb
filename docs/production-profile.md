@@ -268,10 +268,10 @@ host once, explicitly:
   (`the backup timers are still held ...; run terrace-production arm-timers first
   ...; nothing armed`) while the backup hold exists, so the order is enforced; on the
   relay, which has no sweep, it says so and does not fail. `terrace-production
-  status` prints one line per held group. **Nothing else reports a held timer**:
-  the markers never expire and the freshness timer that would report a missing
-  backup is held too, so a restored host on which `arm-timers` is never run takes
-  no scheduled backup and nothing alerts ([restore promotion](restore-promotion.md),
+  status` prints one line per held group. The [host health check](#host-health-check)
+  reports each held timer. The markers never expire and the freshness timer that
+  would report a missing backup is held too, so a restored host on which
+  `arm-timers` is never run takes no scheduled backup and nothing alerts ([restore promotion](restore-promotion.md),
   step 21). The other writer timers (`writerTimers`: the identity health check in
   `app.nix`, the TLS expiry check and, in ACME mode, renewal added by `tls.nix`, the
   temporary-administrator check added by `identity-admin.nix`) are armed by the
@@ -290,6 +290,30 @@ running, the command names it and stops; fix the cause and **run the same adopt
 command again**: while `adopting` says `new`, `adopt --new` resumes instead of
 refusing the database its first attempt created. `terrace-production status`
 shows an unfinished adoption.
+
+## Host health check
+
+On a host running this production profile, run `sudo terrace-production health`
+from its operator shell. Use it before and after host changes. Each systemd
+query has a 3-second timeout and the backup age query has a 5-second timeout,
+with a further second for forced termination of each. Output is limited to the
+profile role, configured unit names, and fixed verdicts.
+
+- Exit `0` means adoption is complete, the production target, role's writers
+  and configured timers are active, and every enabled backup target has a fresh
+  local success record. On the app role this also requires a successful
+  completed run of the local Keycloak readiness timer's service.
+- Exit `1` means a required check failed or its evidence was unavailable. A CMS
+  migration gate that leaves the CMS or website down causes this exit too. If
+  the identity check is pending, rerun after the timer service completes.
+- Exit `3` means the remaining checks passed and one or more restore-held timers
+  are inactive as intended. While the backup hold is set, backup age is deferred
+  to the [restore promotion procedure](restore-promotion.md).
+
+The command reads systemd state and local backup success records. Public
+routing, signed-in access and remote restore are separate checks. Rerun the
+mocked tests from a clean repository checkout with
+`direnv exec . python3 -B tests/platform/test_terrace_production.py -v`.
 
 ## Cold start of a new deployment
 

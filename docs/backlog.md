@@ -197,9 +197,10 @@ None of these was done in that pull request; the production safeguards follow-up
   the two is caught only by the production VM proof. `terrace-production.sh` keeps
   the indentation it had inside `base.nix` (cosmetic, left as is).
 - A restored host whose timers are never armed takes no scheduled backup and
-  nothing says so: the hold markers never expire, the freshness timer that would
-  report a missing backup is itself held, and only `terrace-production status`
-  shows the hold. Belongs to the alerting gap (G-23); not built here.
+  no alert reaches an operator (G-23). The hold markers never expire and the
+  freshness timer that would report a missing backup is itself held. The
+  [host health check](production-profile.md#host-health-check) and
+  `terrace-production status` report the hold on demand.
 - Decide and document: the production website backup set is the `terrace_cms`
   database, the media directory (`/var/lib/terrace-cms-media`) and the outbox
   (`/var/lib/terrace-cms-outbox`), plus the `keycloak` database. It does not
