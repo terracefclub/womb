@@ -1692,8 +1692,9 @@ Hazards, each also in the [backlog](backlog.md#host-update-follow-ups-g-37--97-r
 ## 6. Traceability: evidence per step
 
 "Production VM check" is `platform/production/test.nix` (production profile, instance
-`rehearsal`, synthetic `.invalid` names, guests on a private test network). Nothing
-below ran on a provider: lease 5 ran the rehearsal profile and no update.
+`rehearsal`, synthetic `.invalid` names, guests on a private test network). The table
+records VM evidence. See [Lease 8](cloud-rehearsal.md#lease-8-result-2026-12-18)
+for the app update, signed boot, SSH and rollback checks on a provider.
 
 | Step | Code that does the equivalent | What it asserts | Evidence, and how it differs from an update |
 | --- | --- | --- | --- |

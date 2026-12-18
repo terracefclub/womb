@@ -775,8 +775,8 @@ Evidence is kept on the build machine, not in the repository.
 and evaluated on the build machine for the lease host of the unmerged lease-host change (the V0 system, repository
 `sftp:terrace@127.0.0.1:app`, port 22433, no failed assertion out of 1624): sshd sets no `AllowTcpForwarding`,
 `PermitListen` or `Match`, and `GatewayPorts` is `no`, so the OpenSSH defaults apply (forwarding on, remote forwards
-bound to the host's loopback). That evaluation is not the full production evaluation check. Nothing was exercised on
-a booted host.
+bound to the host's loopback). That evaluation is not the full production evaluation check. The later [Lease 8](#lease-8-result-2026-12-18) test
+verified a working reverse forward and both snapshots on the builder.
 
 ## Production lease driver (lease 6)
 
@@ -817,7 +817,7 @@ steps' own option list (`lease_host_steps.pinned_ssh_options`: the operator key,
 the one pinned installed host key, no other known-hosts file). The RAM installer has another host key, so it cannot
 satisfy it. Attempts start at least 7 s apart (OpenSSH's per-source penalties dropped a fifth quick probe in an
 earlier development run), the step's bound is 360 s, and ssh's output is discarded. Nothing is trusted before the
-pin. Not run at the provider.
+pin. [Lease 8](#lease-8-result-2026-12-18) passed this check on Hetzner.
 
 **Fixed choices.** CPX42 in nbg1, `debian-13` then kexec, one IPv4, no IPv6; the single-host cohort
 (`"roles": ["app"]`); the provider firewall allows TCP 22 from the build machine's /32 only; the lease expires at

@@ -130,9 +130,9 @@ change to the evaluation rules: `dhcpcd` was already on the allowlist of units
 wanted at boot, and the default `useDHCP` of every Hetzner variant in the check
 already started it. The evaluation check now also evaluates the production app
 on this module (no violation; DHCP, the virtio drivers, systemd-boot without
-firmware variables and the disk asserted). **The production profile has not
-booted on a provider or in a VM with this module**; see
-[cloud rehearsal](cloud-rehearsal.md#production-lease-host-prepared-for-lease-6).
+firmware variables and the disk asserted). The VM test and
+[Lease 8](cloud-rehearsal.md#lease-8-result-2026-12-18) booted the app role
+with this module in rehearsal mode.
 
 ## Invariants enforced at evaluation
 
