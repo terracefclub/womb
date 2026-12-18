@@ -32,6 +32,7 @@ its configuration remains local to this worktree.
 
 ## Workstreams
 
+- [Service placement, backup coverage and deployment evidence](docs/service-inventory.md)
 - [Architecture, inventory, and decisions](docs/revival.md)
 - [Incremental delivery and acceptance criteria](docs/backlog.md)
 - [All-services rehearsal measurements and teardown evidence](docs/rehearsal-evidence.md)
