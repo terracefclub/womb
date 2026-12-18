@@ -25,7 +25,7 @@
   backupPort,
   backupHostKey,
   # The release pairs: installed at the previous kept release (680ad56, platform/production/deploy-previous-release.json),
-  # updated to the pinned one (dd1aef7, platform/website-release.json), as in the deploy VM proof.
+  # updated to the one pinned in platform/website-release.json, as in the deploy VM proof.
   webArchive ? null,
   cmsArchive ? null,
   previousWebArchive ? null,
@@ -103,7 +103,7 @@
     inherit v0;
     # V1: a plain switch (an /etc file), at the installed release.
     v1 = extend v0 [(marker "v1")];
-    # The release change with its CMS migration (680ad56 to dd1aef7), from V0 (V1 is rolled back first).
+    # The release change and pending CMS migration from V0 (V1 is rolled back first).
     release = extend v0 [
       {
         terrace.website = {

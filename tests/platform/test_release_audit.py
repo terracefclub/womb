@@ -99,6 +99,42 @@ class ReleaseAuditTests(unittest.TestCase):
         self.assertEqual(result["fixable"], 1)
         self.assertEqual(result["findings"], dict(CRITICAL=1, HIGH=1, MEDIUM=0, LOW=0, UNKNOWN=0))
 
+    def test_triage_counts_each_identity_once_and_preserves_uncertainty(self):
+        data = report()
+        finding = {"VulnerabilityID": "TEST-1", "PkgName": "private-name", "InstalledVersion": "1",
+                   "Severity": "MEDIUM", "FixedVersion": "2"}
+        data["Results"].extend([
+            {"Type": "os", "Target": "os", "Class": "os-pkgs", "Vulnerabilities": [
+                finding, finding, dict(finding, InstalledVersion="0", Severity="HIGH", FixedVersion=" ")]},
+            {"Type": "node-pkg", "Target": "module", "Class": "lang-pkgs", "Vulnerabilities": [
+                dict(finding, Severity="CRITICAL", FixedVersion=""), dict(finding, PkgName="different")]},
+            {"Type": "other", "Target": "redacted", "Class": "unrecognized", "Vulnerabilities": [
+                dict(finding, VulnerabilityID="TEST-2", Severity="HIGH")]},
+        ])
+        result = audit.summarize("web", data)
+        self.assertTrue(result["blocked"])
+        self.assertEqual(result["fixable"], 3)
+        self.assertEqual(result["fixableHighOrCritical"], 2)
+        self.assertEqual(result["byPackageClass"], {
+            "os": dict(total=1, fixable=0, highOrCritical=1, fixableHighOrCritical=0),
+            "language": dict(total=1, fixable=1, highOrCritical=0, fixableHighOrCritical=0),
+            "mixed": dict(total=1, fixable=1, highOrCritical=1, fixableHighOrCritical=1),
+            "unknown": dict(total=1, fixable=1, highOrCritical=1, fixableHighOrCritical=1),
+        })
+        for text in ("private-name", "redacted", "TEST-1", "unrecognized"):
+            self.assertNotIn(text, json.dumps(result))
+        self.assertEqual(audit.summarize("web", report())["byPackageClass"], {})
+        data["Results"].reverse()
+        self.assertEqual(result, audit.summarize("web", data))
+
+    def test_malformed_fix_or_identity_cannot_count_as_patchable(self):
+        for key, value in (("PkgName", 42), ("InstalledVersion", " "), ("FixedVersion", ["2"])):
+            data = report()
+            finding = dict(VulnerabilityID="TEST-1", PkgName="package", InstalledVersion="1", Severity="HIGH")
+            data["Results"][0]["Vulnerabilities"] = [finding | {key: value}]
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                audit.summarize("web", data)
+
     def test_markers_alone_cannot_hide_runtime_or_source_omissions(self):
         data = report("web")
         pkg = self.root / "node_modules/ws/package.json"

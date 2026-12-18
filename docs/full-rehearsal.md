@@ -18,6 +18,20 @@ Use the x86-64 Linux builder with its existing passwordless transient-unit
 support and shared build lock. Supply the accepted website/CMS archives and
 reviewed TFC source. Inputs are verified before copying their public code into
 the store; runtime secrets/accounts are generated only in disposable guests.
+
+On the NixOS builder, check the supervisor launcher in the same shell before
+warming the guest images. A non-interactive SSH shell may resolve an unprivileged
+`sudo` in the system profile first. Put the existing NixOS wrappers first for
+this shell only. Stop if the check fails. Keep the host's permissions unchanged.
+
+```sh
+export PATH="/run/wrappers/bin:$PATH"
+direnv exec . sh -ec 'test "$(command -v sudo)" = /run/wrappers/bin/sudo && sudo -n true' || exit 1
+```
+
+This checks command resolution and non-interactive access on the current
+builder. The driver separately verifies that its transient unit can start.
+
 Create a private output parent outside the checkout and Nix store, using a
 normalized absolute path containing only letters, digits, slash, underscore,
 dot and hyphen:
@@ -26,8 +40,8 @@ dot and hyphen:
 install -d -m 0700 /absolute/private/terrace-rehearsals
 direnv exec . env BUILD_LOCK=/absolute/shared-heavy.lock ./platform/full-rehearsal run \
   --output /absolute/private/terrace-rehearsals \
-  --webArchive /protected/releases/terrace-web-dd1aef7a06ddfa2a31a7cd215afe0f6f10b23191-linux-x64-gnu.tar.gz \
-  --cmsArchive /protected/releases/terrace-cms-dd1aef7a06ddfa2a31a7cd215afe0f6f10b23191-linux-x64-gnu.tar.gz \
+  --webArchive /protected/releases/terrace-web-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz \
+  --cmsArchive /protected/releases/terrace-cms-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz \
   --tfcSource /path/to/reviewed/tfc-checkout
 ```
 
@@ -121,6 +135,26 @@ the independently validated transient system service/cgroup: queue 1200 seconds,
 active 1800 seconds, then 15 seconds of host stop grace. The build phase retains run-check's documented
 boundary; it is not claimed universally cgroup-contained. No cloud apply,
 purchase, real provider, mail, payment, signature or device is used.
+
+On a cold builder the Vaultwarden source build can exhaust the warm-phase
+deadline before the driver starts. After the failed run is purged, build the
+exact server derivation from the same clean Womb checkout under the shared
+builder lock. Supply `BUILD_LOCK` as the absolute path to that lock.
+
+```sh
+flock -w 900 "${BUILD_LOCK:?set the shared builder lock}" \
+  timeout --kill-after=30s 35m nix build --impure --no-link --print-out-paths \
+  --option builders "" --option post-build-hook "" --max-jobs 1 --cores 8 --timeout 1800 \
+  --expr '
+    let
+      platform = builtins.getFlake (toString ./platform);
+      pkgs = import platform.inputs.nixpkgs { system = "x86_64-linux"; };
+    in (import ./platform/vaultwarden/release.nix { inherit pkgs; }).server
+  '
+```
+
+Run the normal rehearsal again after the build succeeds. This keeps the
+rehearsal's warm-phase and guest limits and uses the same package derivation.
 
 ## Acceptance and retained state
 
@@ -375,16 +409,17 @@ Vaultwarden inputs do not escrow each person's master password. This test's
 private administrator readback does not prove it can decrypt real users' vaults.
 
 With the pinned archives and the matching website checkout already present on the
-builder, the complete invocation from a clean repository checkout is:
+builder, run the [launcher preflight](#run-from-a-clean-checkout) first. Use a
+clean Womb checkout and substitute the retained absolute paths as needed.
 
 ```sh
-install -d -m 0700 $HOME/terrace-work/full-rehearsal-output
+install -d -m 0700 $HOME/work/terrace-rehearsal/full-d3a7ba3
 direnv exec . env BUILD_LOCK=$HOME/.falcon-heavy.lock \
   ./platform/full-rehearsal run --all-services \
-  --output $HOME/terrace-work/full-rehearsal-output \
-  --webArchive $HOME/terrace-work/website-bundle-dd1aef7-output/terrace-web-dd1aef7a06ddfa2a31a7cd215afe0f6f10b23191-linux-x64-gnu.tar.gz \
-  --cmsArchive $HOME/terrace-work/website-bundle-dd1aef7-output/terrace-cms-dd1aef7a06ddfa2a31a7cd215afe0f6f10b23191-linux-x64-gnu.tar.gz \
-  --tfcSource $HOME/terrace-work/website-bundle-dd1aef7
+  --output $HOME/work/terrace-rehearsal/full-d3a7ba3 \
+  --webArchive $HOME/terrace-work/website-bundle-d3a7ba3-output/terrace-web-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz \
+  --cmsArchive $HOME/terrace-work/website-bundle-d3a7ba3-output/terrace-cms-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz \
+  --tfcSource $HOME/terrace-work/website-bundle-d3a7ba3
 ```
 
 Successful `run` stops all owned compute and preserves its disks, encrypted
@@ -393,7 +428,7 @@ completed synthetic purge removes that run's retained payloads:
 
 ```sh
 direnv exec . ./platform/full-rehearsal purge \
-  $HOME/terrace-work/full-rehearsal-output/run-REPLACE_WITH_RECEIPT_RUN_ID \
+  $HOME/work/terrace-rehearsal/full-d3a7ba3/run-REPLACE_WITH_RECEIPT_RUN_ID \
   --synthetic-only --yes
 ```
 
@@ -437,6 +472,27 @@ into the restored outbox; the invitation files still name the applicants),
 `sweep` by the real timer, and `redaction` (both invitations redacted, two
 erasure confirmations, every file `0600` and owned by the CMS account). The
 receipt records each step's seconds.
+
+### Observed all-services rehearsal with website `772f72f` — December 15, 2026 (Pacific)
+
+The exact kept website `772f72f` archives passed the relocated release smoke.
+Womb `8a9e18e` then ran them through the `--all-services` driver. Rehearsal
+`71ed2a983a324887afb7ebbe40e619b8` passed in 1776.16 seconds of driver time
+(1774.20 seconds for the scenario), with 198 HTTPS protocol assertions in each
+phase. The run verified the encrypted backup, replacement recovery and the
+absence of all seven original or final guest identities. It then purged its
+synthetic disks, repository and escrow. The SHA256 of the final private receipt
+is `95c053ccebcacc0582940d53b806c7ca58a6eb5860d7f1806b3f861b3534a160`.
+
+The original and restored PostgreSQL samplers recorded 219 and 220 samples,
+respectively, with peaks of 27 and 26 clients against the configured maximum
+of 64. The [evidence overview](rehearsal-evidence.md) classified the retained
+receipt as complete for backup, restore, functional checks and teardown.
+
+The first attempt reached the 1800-second warm deadline during a cold
+Vaultwarden build, before the VM driver started. Its scratch state was
+purged. The separately bounded pinned Vaultwarden build passed, and the
+retry used the regular rehearsal command and limits.
 
 ### Observed rehearsals after the PR 68 review — November 24, 2026 (Pacific)
 
