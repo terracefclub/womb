@@ -8,7 +8,7 @@ usage() {
 usage: terrace-backup init TARGET        initialise the restic repository (once; never automatic)
        terrace-backup run [TARGET...]    dump databases, hash files, back up, prune
        terrace-backup check [TARGET...]  restic check (metadata plus a data subset)
-       terrace-backup age                print backup age; exit 1 if stale or never run
+       terrace-backup age                print backup age; exit 1 if stale or invalid
        terrace-backup metrics            rewrite the Prometheus textfile
        terrace-backup restic TARGET ...  run restic against a configured target
 USAGE
@@ -180,11 +180,15 @@ cmd_check() {
 
 cmd_age() {
   local max=${TERRACE_BACKUP_MAX_AGE:-$MAX_AGE} now t last rc=0
+  [[ $max =~ ^(0|[1-9][0-9]{0,11})$ ]] || die "invalid backup age limit"
   now=$(date +%s)
   for t in "${TARGETS[@]}"; do
     last=$(status_get "$t" backup_last_success)
     if [[ -z $last ]]; then
       echo "target $t: no successful backup recorded"
+      rc=1
+    elif [[ ! $last =~ ^[1-9][0-9]{0,11}$ ]] || (( last > now )); then
+      echo "target $t: invalid last success timestamp"
       rc=1
     elif ((now - last > max)); then
       echo "target $t: STALE, last success $((now - last))s ago (limit ${max}s)"
