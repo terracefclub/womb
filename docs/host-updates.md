@@ -5,17 +5,12 @@ G-37 (step 9.7, updates): how an operator puts a new Womb revision or a new
 website pin on a running production host, in what order relative to secrets, TLS,
 identity and backups, and what can and cannot be undone when it goes wrong.
 
-**Status of this document.** It was written by reading the modules, the tools and
-the VM checks at trunk. Nobody has run it as a written procedure, on any host. No
-production host exists, and no production-profile host has ever run on a provider:
-the only provider runs were synthetic rehearsals of the rehearsal profile on
-temporary Hetzner hosts (lease 5, [cloud rehearsal](cloud-rehearsal.md#lease-5-result-2026-11-20)),
-and none of them updated a running host. No test anywhere switches a running
-production-profile host to a new system closure, migrates data written by an
-older release, or rolls a generation back. Every step below says what evidence
-exists for it; most of it is "not exercised anywhere". Do not read "the VM check
-for the new pin passed" as "this update is safe": the VM checks prove the new
-revision on a fresh host, not the move to it.
+**Evidence as of 2026-12-18.** The dated entries below describe what had
+been tested at the time of each entry. [Lease 8](cloud-rehearsal.md#lease-8-result-2026-12-18) exercised the signed deployment
+path on a temporary Hetzner app host in rehearsal mode. Its private TLS,
+synthetic state and test keys limit the result to the steps listed there.
+The full operator procedure, real data, live DNS, independent off-site
+recovery and production traffic remain separate acceptance work.
 
 **Update of 2026-11-24: a deploy path exists, opt-in.** Option 1 of owner decision
 U0 (signed closures, section 1.2) is now built: an option that makes a host trust a
@@ -27,8 +22,7 @@ module sets the option. (When this was written the owner had not chosen it; on
 it replaces a hand-typed command. Its proof is a VM rehearsal of the production app
 role, `platform/production/deploy-test.nix` (synthetic data), which updates a
 populated host from one website release to the next, including a real CMS
-migration, and rolls back; it has not run on any real host. Where the document
-below still says "not exercised anywhere", that is true outside that proof.
+migration, and rolls back.
 
 **Update of 2026-11-25: follow-ups to the deploy path, and the website gate.** The
 website now has the CMS's migration gate (H7, closed by an engineering change; on
@@ -195,7 +189,7 @@ profile):
 Options 1 and 2 are themselves private-module changes, so they must be in the
 module a host is **installed** with, or the first update has no path. Option 1 exists
 in the repository as a setting (section 1.5) and is the owner's choice (2026-11-26);
-it has run only in VMs. On the same day he decided to keep an offline spare deploy
+the app role also ran on Hetzner in rehearsal mode. The design includes a spare deploy
 key, trusted by every host from its first install: two public keys in
 `deploy.trustedKeys` ([secrets](secrets.md#deploy-signing-key)).
 
@@ -233,7 +227,7 @@ Each is a stop point: nothing after it runs until the owner says go.
 Built 2026-11-24 as one way to settle U0; **the owner chose it on 2026-11-26** as the
 way builds reach the hosts. It stays a setting: nothing in it is active unless the
 private host module sets `terrace.production.deploy.trustedKeys`, so a host must be
-installed with it. It has run only in VMs (synthetic data), never on a real host.
+installed with it. See [Lease 8](cloud-rehearsal.md#lease-8-result-2026-12-18) for the provider test.
 Evidence labels in this section: **RAN IN VM** (the deploy VM rehearsal,
 `platform/production/deploy-test.nix`, run with `platform/production-deploy-check`,
 synthetic data, the production app role at instance `rehearsal`); **unit test**
@@ -241,7 +235,7 @@ synthetic data, the production app role at instance `rehearsal`); **unit test**
 `tests/platform/test_terrace_deploy.py`, stub tools, run by CI;
 `tests/platform/deploy_mutants.py` removes each guard in turn and shows the tests
 fail); **RAN (eval)** (`infra/nixos/production-eval-check.nix` or a derivation
-comparison); **READ**; **NOT EXERCISED**. Nothing here ran on a real host.
+comparison); **READ**; **NOT EXERCISED**. The labels predate the provider test.
 
 **The pieces.**
 

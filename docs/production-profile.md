@@ -459,7 +459,7 @@ path, the private module also sets `terrace.production.deploy.trustedKeys`, and
 the built toplevel reaches an installed host by
 `platform/production/terrace-deploy.sh` ([host updates](host-updates.md#15-the-deploy-path-option-1-of-u0-opt-in)).
 
-For the one provider lease the owner approved on 2026-11-26, the committed
+For single-host app rehearsals, the committed
 builder `infra/nixos/lease-host.nix` composes this same file with the Hetzner
 hardware module and a lease host module (`instance = "rehearsal"`, `.invalid`
 names, a run CA, two deploy keys) from run inputs, and builds the install
@@ -518,9 +518,9 @@ changed. The relay role was then booted only in that VM proof (secrets, an
 unreachable-repository refusal and the named override, adoption, Headscale,
 HTTPS, redirect, backup); since then the restore promotion drill (2026-11-25)
 also replaced and rebooted it in a VM, and the update drill updated and rolled
-it back in a VM. It has never run on a provider. Not proven: a real provider
-host, real DNS and certificates, real secret values or an escrow retrieval with
-the owner. Since `bb0d526` (a test-only fix, PR 55) the production VM proof has
+it back in a VM. [Lease 8](cloud-rehearsal.md#lease-8-result-2026-12-18) ran only the app role on a provider. The production
+relay on a provider, real DNS and certificates, production secrets and escrow
+retrieval with the owner remain unverified. Since `bb0d526` (a test-only fix, PR 55) the production VM proof has
 200 assertions; the figure above is the dated run at `cbf129f`. The VM proofs
 give the expiry check an explicit trust anchor file, so the default system
 trust store path of `terrace-tls check` is not exercised by any VM proof
