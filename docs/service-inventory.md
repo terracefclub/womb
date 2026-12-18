@@ -1,7 +1,7 @@
 # Terrace service inventory
 
-Snapshot as of 2026-12-18, based on Womb `2a2b448` and the December 17
-release evidence. This inventory uses repository and handoff records.
+Snapshot as of 2026-12-18, based on the Womb `2a2b448` release, the
+December 17 VM results and the December 18 cloud rehearsal.
 
 ## Current service and legacy infrastructure
 
@@ -58,11 +58,13 @@ production secrets, OIDC, backup ownership and application-level restore checks.
   [Lease 5 result](cloud-rehearsal.md#lease-5-result-2026-11-20).
 - **December 17 release:** Womb `2a2b448` pins TFC website `d3a7ba3`.
   The evidence records passing synthetic builder recovery, update/rollback,
-  native website and HTTPS checks, with zero guests left. Lease 8 was staged
-  for one temporary app host. The single-host plan cannot establish fresh cloud
-  replacement. The December 17 evidence records staging only.
+  native website and HTTPS checks, with zero guests left.
   [December 17 evidence](https://github.com/terracefclub/womb/issues/11#issuecomment-7804293745),
   [release pin](https://github.com/terracefclub/womb/pull/101).
+- **December 18 [Lease 8](cloud-rehearsal.md#lease-8-result-2026-12-18)**
+  verified installation, signed website migration, two full snapshot reads,
+  rollback and teardown on a temporary app host. The single-host plan did
+  not perform a fresh cloud restore. [Next replacement test](cloud-rehearsal.md#next-replacement-test).
 
 ## Checking service coverage
 
