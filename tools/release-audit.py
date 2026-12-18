@@ -180,6 +180,7 @@ def summarize(part, report):
     require(report["SchemaVersion"] == 2 and report["Trivy"]["Version"] == "0.77.0",
             "unsupported scanner or report version")
     found, packages = {}, set()
+    classes = {"os-pkgs": "os", "lang-pkgs": "language"}
     missing = set(EXPECTED.get(part, {}))
     require(part in EXPECTED or part in IMAGES, "unexpected scope")
     for result in report["Results"]:
@@ -196,15 +197,29 @@ def summarize(part, report):
         for vuln in result.get("Vulnerabilities", []):
             ident = vuln["VulnerabilityID"], vuln["PkgName"], vuln["InstalledVersion"]
             level = vuln["Severity"]
-            require(all(ident) and level in LEVELS, "invalid finding")
-            prior, fixed = found.get(ident, (level, False))
-            found[ident] = (min(prior, level, key=LEVELS.index), fixed or bool(vuln.get("FixedVersion")))
+            require(all(isinstance(v, str) and v.strip() for v in ident) and level in LEVELS,
+                    "invalid finding")
+            fix = vuln.get("FixedVersion", "")
+            require(isinstance(fix, str), "invalid fix version")
+            family = classes.get(result.get("Class"), "unknown")
+            prior, fixed, origin = found.get(ident, (level, False, family))
+            found[ident] = (min(prior, level, key=LEVELS.index), fixed or bool(fix.strip()),
+                            family if family == origin else "mixed")
     require(not missing, "incomplete package coverage")
-    counts = {level: sum(sev == level for sev, _ in found.values()) for level in LEVELS}
-    return {"packages": len(packages), "findings": counts,
-            "fixableHighOrCritical": sum(fixed and severity in ("HIGH", "CRITICAL")
-                                          for severity, fixed in found.values()),
-            "fixable": sum(fixed for _, fixed in found.values()),
+    counts = dict.fromkeys(LEVELS, 0)
+    triage = {}
+    for severity, fixed, family in found.values():
+        counts[severity] += 1
+        group = triage.setdefault(family, {"total": 0, "fixable": 0, "highOrCritical": 0,
+                                           "fixableHighOrCritical": 0})
+        severe = severity in ("HIGH", "CRITICAL")
+        group["total"] += 1
+        group["fixable"] += int(fixed)
+        group["highOrCritical"] += int(severe)
+        group["fixableHighOrCritical"] += int(severe and fixed)
+    return {"packages": len(packages), "findings": counts, "byPackageClass": triage,
+            "fixableHighOrCritical": sum(row["fixableHighOrCritical"] for row in triage.values()),
+            "fixable": sum(row["fixable"] for row in triage.values()),
             "blocked": bool(counts["HIGH"] + counts["CRITICAL"])}
 
 
