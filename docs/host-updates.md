@@ -724,9 +724,10 @@ scheduled backup has completed**. The `list-timers` line carries the weight here
 `terrace-backup age` prints the seconds since the last success against a limit
 (`cmd_age` in `platform/backup/backup.sh`; 26 hours by default), so yesterday's
 success passes it too. The timer is `03:15`
-with up to 15 minutes' random delay (`RandomizedDelaySec = "15m"`,
-`platform/backup.nix`), so "after 03:15" is not enough: check. Do not start while
-the weekly `terrace-backup-check` (Sundays 05:30, up to 30 minutes' delay,
+with up to 10 minutes' random delay plus the 1 minute accuracy window
+(`platform/maintenance.json`), so "after 03:15" is not enough: check. Do not
+start while the weekly `terrace-backup-check` (Sundays 05:30, up to 30 minutes'
+delay plus 1 minute accuracy,
 [backups](backups.md#what-runs-and-its-resource-bounds)) is due or running: its
 `restic check` and step 6's backup and prune use the same repository. Keep all
 this output: it is what step 13 and a rollback compare against.

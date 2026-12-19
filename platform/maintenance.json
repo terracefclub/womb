@@ -1,0 +1,17 @@
+{
+  "backup": {
+    "calendar": "*-*-* 03:15:00",
+    "jitter": "10m",
+    "accuracy": "1m"
+  },
+  "backupCheck": {
+    "calendar": "Sun *-*-* 05:30:00",
+    "jitter": "30m",
+    "accuracy": "1m"
+  },
+  "cmsSweep": {
+    "calendar": "*-*-* 03:30:00",
+    "jitter": "0",
+    "accuracy": "1m"
+  }
+}

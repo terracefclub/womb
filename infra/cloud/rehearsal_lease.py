@@ -132,15 +132,28 @@ def cohort_roles(config, phase):
     return ROLES
 
 
+def parse_json(data):
+    def unique(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise Rejected("duplicate JSON key")
+        return result
+
+    def invalid(_value):
+        raise Rejected("invalid JSON constant")
+
+    return json.loads(data, object_pairs_hook=unique, parse_constant=invalid)
+
+
 def reviewed_phase_input(directory, phase):
     """Read only the phase input that authorized the recorded dispatch."""
     if phase not in PHASES:
         raise Rejected("reviewed phase rejected")
-    dispatch = json.loads(read_private(directory / f"{phase}-dispatched.json", 4096))
+    dispatch = parse_json(read_private(directory / f"{phase}-dispatched.json", 4096))
     review_data = read_private(directory / phase / "review.json", 65536)
     input_data = read_private(directory / f"{phase}-input.json", 65536)
-    review = json.loads(review_data)
-    config = json.loads(input_data)
+    review = parse_json(review_data)
+    config = parse_json(input_data)
     probe_only = review.get("probeOnly", False)
     if (dispatch["reviewSha256"] != hashlib.sha256(review_data).hexdigest()
             or review["inputSha256"] != hashlib.sha256(input_data).hexdigest()
@@ -405,6 +418,14 @@ def clean(api, manifest, phase, known, *, deadline, delay, pending=(),
             owned, _ = select_owned(manifest["run"], manifest["baseline"], inventory, phase)
             if phase == "original" and any("-replacement-" in r["name"] for rows in all_owned.values() for r in rows):
                 raise Rejected("replacement already exists")
+            # A replacement is only safe for the exact original IDs we backed up.
+            # Final cleanup must still recover a partial create with no receipt.
+            if phase == "original":
+                for kind in ("servers", "primary_ips"):
+                    live = {row["id"] for row in inventory[kind]}
+                    matched = {row["id"] for row in owned[kind]}
+                    if collisions or matched != live.intersection(known.get(kind, ())):
+                        raise Rejected("live originals differ from the recorded cohort")
             # Re-list each dependency after deletion rather than assuming DELETE is synchronous.
             active = next((kind for kind in DELETION_ORDER if owned[kind]), None)
             for kind, rows in owned.items():
@@ -476,16 +497,63 @@ def availability(api, server_type, location):
     return {"serverType": server_type, "location": location, "serverTypeId": type_id, "deprecated": deprecated}
 
 
+def require_restore_fields(backup):
+    """Validate the state the replacement needs to restore and resume writes."""
+    pvc = backup.get("pvc")
+    uid = r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}"
+    if (not isinstance(pvc, dict) or set(pvc) != {"nodeUid", "volume"}
+            or not isinstance(pvc["nodeUid"], str) or not re.fullmatch(uid, pvc["nodeUid"])
+            or not isinstance(pvc["volume"], str) or not re.fullmatch(r"pvc-[a-f0-9-]{36}", pvc["volume"])
+            or type(backup.get("protocolAssertions")) is not int or backup["protocolAssertions"] != 198):
+        raise Rejected("original volume or protocol witness rejected")
+    replicas = backup.get("replicas")
+    if not isinstance(replicas, list) or len(replicas) > 32:
+        raise Rejected("deployment inventory rejected")
+    seen = set()
+    for row in replicas:
+        if (not isinstance(row, list) or len(row) != 3
+                or not all(isinstance(name, str) and re.fullmatch(r"[a-z0-9](?:[-.a-z0-9]{0,251}[a-z0-9])?", name)
+                           for name in row[:2])
+                or type(row[2]) is not int or not 0 <= row[2] <= 32 or tuple(row[:2]) in seen):
+            raise Rejected("saved deployment rejected")
+        seen.add(tuple(row[:2]))
+
+
 def require_retirement_scope(directory, manifest):
-    """Retirement precedes a replacement, which only the two-role cohort has."""
-    if reviewed_roles(directory, "original") != ROLES:
+    """Require both originals and their recovery evidence before switching cohorts."""
+    config, _ = reviewed_phase_input(directory, "original")
+    if config["run"] != manifest["run"] or cohort_roles(config, "original") != ROLES:
         raise Rejected("retire-original requires the reviewed two-role cohort")
-    backup = json.loads(read_private(directory / "backup-verified.json", 16384))
-    original = json.loads(read_private(directory / "original-created.json", 16384))
-    if (backup["run"] != manifest["run"] or backup["verified"] is not True
-            or sorted(backup["servers"]) != sorted(original["servers"])
-            or len(set(original["servers"])) != len(ROLES)):
+    backup = parse_json(read_private(directory / "backup-verified.json", 16384))
+    original = parse_json(read_private(directory / "original-created.json", 16384))
+
+    def pair(ids):
+        return (isinstance(ids, list) and len(ids) == 2
+                and all(type(i) is int and i > 0 for i in ids) and ids[0] != ids[1])
+
+    def digest(value):
+        return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value)
+
+    if (not isinstance(backup, dict) or not isinstance(original, dict)
+            or set(original) != set(DELETION_ORDER) or original["firewalls"] != [] or original["ssh_keys"] != []
+            or not pair(original["servers"]) or not pair(original["primary_ips"])
+            or any(str(rid) in manifest["baseline"][kind] for kind, ids in original.items() for rid in ids)
+            or not pair(backup.get("servers")) or backup["servers"] != sorted(original["servers"])
+            or backup.get("run") != manifest["run"] or backup.get("phase") != "original"
+            or backup.get("verified") is not True or backup.get("writersStopped") is not True
+            or backup.get("idempotentBootstrap") is not True
+            or not all(digest(backup.get(k)) for k in ("gatewaySignature", "relaySignature", "repositoryConfigSha256"))):
         raise Rejected("off-host backup receipt rejected")
+    snapshots = backup.get("snapshots")
+    inputs = backup.get("inputSha256")
+    if (not isinstance(snapshots, dict) or set(snapshots) != {"gateway", "relay"}
+            or not all(map(digest, snapshots.values())) or snapshots["gateway"] == snapshots["relay"]
+            or not isinstance(inputs, dict) or set(inputs) != {
+                "ca.pem", "app-cert.pem", "app-key.pem", "relay-cert.pem", "relay-key.pem", "repository-password"}
+            or not all(map(digest, inputs.values()))):
+        raise Rejected("off-host snapshot or escrow evidence rejected")
+    require_restore_fields(backup)
+    return original
 
 
 def build_parser():
@@ -542,8 +610,7 @@ def main():
             if manifest["schema"] != 1 or manifest["credentialSha256"] != digest:
                 raise Rejected("credential does not match the lease")
             phase = "original" if args.action == "retire-original" else "final"
-            if phase == "original":
-                require_retirement_scope(directory, manifest)
+            retiring = require_retirement_scope(directory, manifest) if phase == "original" else None
             if phase == "final" and not (directory / "closed.json").exists():
                 write_private(directory / "closed.json", {"closedAt": int(time.time())})
             # Recorded numeric IDs survive a lost label or changed provider name.
@@ -553,8 +620,9 @@ def main():
             unresolved = []
             for cohort in phases:
                 path = directory / f"{cohort}-created.json"
-                if path.exists():
-                    for kind, ids in json.loads(read_private(path, 16384)).items():
+                if retiring is not None or path.exists():
+                    created = retiring if retiring is not None else json.loads(read_private(path, 16384))
+                    for kind, ids in created.items():
                         known[kind].update(positive_id(rid) for rid in ids)
                 elif (dispatch := directory / f"{cohort}-dispatched.json").exists():
                     attempt = json.loads(read_private(dispatch, 1024))
@@ -568,6 +636,8 @@ def main():
             for journal_phase in journal_phases:
                 for path in directory.glob(f"{journal_phase}-owned-*.json"):
                     entry = json.loads(read_private(path, 1024))
+                    if retiring is not None and positive_id(entry["id"]) not in retiring[entry["kind"]]:
+                        raise Rejected("unexpected original identity in cleanup journal")
                     known[entry["kind"]].add(positive_id(entry["id"]))
             def record_action(aid):
                 path = directory / f"{phase}-action-{aid}.json"
