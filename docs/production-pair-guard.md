@@ -49,6 +49,17 @@ direnv exec . python3 -B infra/cloud/test_rehearsal_pair_guard.py -v
 direnv exec . python3 -B infra/cloud/test_rehearsal_timer.py -v
 ```
 
-The tests do not arm systemd or contact Hetzner. A live rehearsal still needs
-the provider and host adapters, separate storage and reader verification,
-a fresh approved plan and supervision of any additional transport processes.
+Those fixtures do not arm systemd or contact Hetzner. For a separate Linux
+test of all six transient writer units, use the configured builder account
+with permission to start the bounded units. Run from the repository root.
+
+```sh
+TERRACE_TEST_WRITER_UNITS=1 python3 -B infra/cloud/test_rehearsal_writer_linux.py -v
+```
+
+The test checks the actual process identity, cgroup, core limits and
+[transport deadline](production-pair-transport.md) in each writer, then
+verifies systemd collected the unit. It uses a fresh random run name,
+an empty directory and no provider credentials. It never arms expiry,
+calls Pulumi or starts a cloud lease. Live testing still needs the assembled
+host and storage operations, a fresh approved plan and supervision.

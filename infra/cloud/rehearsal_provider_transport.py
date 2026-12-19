@@ -5,6 +5,7 @@ import hmac
 import json
 import math
 import os
+import pwd
 from pathlib import Path
 import re
 import resource
@@ -16,6 +17,7 @@ import time
 
 import rehearsal_apply as apply
 import rehearsal_lease as lease
+import rehearsal_pair_guard as guard
 from rehearsal_lease_driver import Runner
 
 
@@ -23,6 +25,14 @@ REQUEST_SECONDS = 20
 INVENTORY_SECONDS = 75
 HTTP_REAP_SECONDS = 2
 PULUMI_STOP_ALLOWANCE = 25  # Runner.stop reserves TERM, KILL, and group checks.
+WRITER_SECONDS = 230
+JOURNAL_SECONDS = 8
+OUTPUT_SECONDS = 15
+MIN_UPDATE_SECONDS = 45
+UNIT_QUERY_SECONDS = 15  # rehearsal_timer.read_properties
+LOCAL_CHECK_SECONDS = 5  # artifact scans and local validation, shared across both commands
+AFTER_UPDATE = (UNIT_QUERY_SECONDS + LOCAL_CHECK_SECONDS + OUTPUT_SECONDS + PULUMI_STOP_ALLOWANCE
+                + INVENTORY_SECONDS + HTTP_REAP_SECONDS)
 POLL_SECONDS = 0.1
 TOKEN_RE = re.compile(rb"[A-Za-z0-9_-]{16,256}")
 DIGEST_RE = re.compile(r"[a-f0-9]{64}")
@@ -104,6 +114,24 @@ class ProviderTransport:
         self.runner = runner or Runner()
         self._api_pid = None
         self._api_status = 0
+        self._writer = None
+
+    def bind_writer(self, phase, action):
+        require(self._writer is None and action in ("preview", "create"), "writer already bound or action rejected")
+        unit = guard.verify_writer_identity(self.directory.name, phase, "apply" if action == "create" else "preview",
+                                            user=pwd.getpwuid(os.getuid()).pw_name)
+        stamp = guard.timer.read_property(unit, "ExecMainStartTimestampMonotonic")
+        require(isinstance(stamp, str) and re.fullmatch(r"[1-9][0-9]{0,19}", stamp),
+                "writer start clock unavailable")
+        started = int(stamp) / 1_000_000
+        require(started <= time.monotonic(), "writer start clock is in the future")
+        self.deadline = min(self.deadline, started + WRITER_SECONDS - JOURNAL_SECONDS)
+        self._window(1, PULUMI_STOP_ALLOWANCE)
+        self._writer = (phase, action)
+
+    def check_create_budget(self, phase):
+        require(self._writer == (phase, "create"), "create requires the bound writer")
+        self._window(1, MIN_UPDATE_SECONDS + PULUMI_STOP_ALLOWANCE + AFTER_UPDATE)
 
     def _credential(self):
         require(resource.getrlimit(resource.RLIMIT_CORE)[0] == 0, "provider credentials require core dumps disabled")
@@ -235,8 +263,17 @@ class ProviderTransport:
         scoped_env.update(PATH=self.tool_path, LC_ALL="C", PULUMI_DISABLE_TELEMETRY="true")
         return phase, action, stage, scoped_env
 
-    def _pulumi_child(self, project, args, env, seconds):
-        cutoff = self._window(seconds, PULUMI_STOP_ALLOWANCE)
+    def _pulumi_child(self, project, args, env, seconds, dispatch):
+        reserve = PULUMI_STOP_ALLOWANCE
+        if args[0] == "up":
+            reserve += AFTER_UPDATE
+            # All scope, unit and credential reads must finish before the durable dispatch.
+            require(callable(dispatch), "update requires a dispatch journal")
+            self._window(1, MIN_UPDATE_SECONDS + reserve)
+            dispatch()
+        elif args[:2] == ["stack", "output"]:
+            reserve += INVENTORY_SECONDS + HTTP_REAP_SECONDS
+        cutoff = self._window(seconds, reserve)
         try:
             process = subprocess.Popen([str(self.pulumi_binary), *args], cwd=project, env=env,
                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -258,16 +295,19 @@ class ProviderTransport:
                 process.stdout.close()
         return process.returncode, data
 
-    def pulumi(self, project, env, args, *, seconds, output=False, failure_receipt=None, targets=(), needles=()):
+    def pulumi(self, project, env, args, *, seconds, output=False, failure_receipt=None, targets=(),
+               needles=(), dispatch=None):
         require(type(seconds) in (int, float) and 0 < seconds <= 170, "Pulumi command bound rejected")
-        self._window(seconds, PULUMI_STOP_ALLOWANCE + 15)
+        self._window(seconds, PULUMI_STOP_ALLOWANCE + UNIT_QUERY_SECONDS)
+        require(dispatch is None or args[:1] == ["up"], "unexpected dispatch journal")
         phase, action, stage, child_env = self._pulumi_scope(project, env, args, output, failure_receipt, targets, needles)
+        require(self._writer == (phase, action), "Pulumi scope differs from the bound writer")
         apply.require_run_unit(self.directory.name, phase, action)
         token = self._credential()
         if args[0] in ("preview", "up"):
             child_env["HCLOUD_TOKEN"] = token.decode("ascii")
         try:
-            code, data = self._pulumi_child(project, args, child_env, seconds)
+            code, data = self._pulumi_child(project, args, child_env, seconds, dispatch)
         finally:
             child_env.pop("HCLOUD_TOKEN", None)
             apply.check_pulumi_artifacts(stage, (token,))
