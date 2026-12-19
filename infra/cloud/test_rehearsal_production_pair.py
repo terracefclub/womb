@@ -475,6 +475,22 @@ class ProductionPairTest(unittest.TestCase):
                                  + (NO_ARM if step == "preflight" else CLEAN))
                 self.assert_clean(fixture)
 
+    def test_duplicate_role_backups_stop_before_independent_read(self):
+        for field in ("snapshot_id", "repository_config_sha256", "escrow_sha256"):
+            with self.subTest(field=field):
+                fixture = self.fixture()
+                shared = {}
+                def remember(_call, app):
+                    shared[field] = getattr(app, field)
+                    return app
+                fixture.after["backup-app"] = remember
+                fixture.after["backup-relay"] = lambda _, relay: replace(relay, **shared)
+                result = fixture.execute()
+                self.assertEqual(result["failedStep"], "backup-relay", result)
+                self.assertNotIn("check-before-retire", fixture.calls)
+                self.assertNotIn("retire-original", fixture.calls)
+                self.assert_clean(fixture)
+
     def test_swapped_roles_and_changed_dispatch_are_refused(self):
         for fault in ("swap", "stale"):
             with self.subTest(fault=fault):

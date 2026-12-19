@@ -304,6 +304,12 @@ def check_capture(capture, seeded_at, now):
                 "original state or last covered write rejected")
 
 
+def distinct_backups(snapshots):
+    """Each role has its own snapshot, repository and recovery credential."""
+    return all(len({getattr(snapshot, field) for snapshot in snapshots}) == len(snapshots)
+               for field in ("snapshot_id", "repository_config_sha256", "escrow_sha256"))
+
+
 class Workflow:
     def __init__(self, directory, plan, operations, *, now=time.time, monotonic=time.monotonic):
         self.directory = Path(directory)
@@ -411,7 +417,7 @@ class Workflow:
             def check_backup(proof):
                 require(type(proof) is Snapshot and proof.host == host and proof.storage_scope == self.plan.storage_scope
                         and all(map(is_digest, (proof.snapshot_id, proof.repository_config_sha256, proof.escrow_sha256)))
-                        and all(proof.snapshot_id != other.snapshot_id for other in snapshots)
+                        and distinct_backups((*snapshots, proof))
                         and proof.state_sha256 == digest(capture.state[host.role])
                         and type(proof.last_write_at) is int and proof.last_write_at == capture.last_writes[host.role]
                         and type(proof.snapshot_at) is int and capture.held_since <= proof.snapshot_at <= self.now(),
