@@ -300,6 +300,67 @@ class IncidentTest(unittest.TestCase):
         self.call(BASE + 2, "drain", "--state", self.evaluate_state, "--monitor", MONITOR,
                   expected_code=2)
 
+    def test_synthetic_delivery_retries_both_queues_across_checker_recovery(self):
+        self.approve(start=BASE - 1, end=BASE + 100)
+        receiver = {}
+        duplicate_receives = []
+
+        def drain(state, now, source="evaluate", unavailable=False, lose_ack=False):
+            events = self.call(now, "drain", "--source", source, "--state", state, "--monitor", MONITOR)
+            if unavailable:
+                return events
+            for event in events:
+                event_id = event["event_id"]
+                if event_id in receiver:
+                    duplicate_receives.append(event_id)
+                else:
+                    receiver[event_id] = event
+            if lose_ack and events:
+                return events
+            if events:
+                self.call(now + 1, "drain", "--source", source, "--state", state, "--monitor", MONITOR,
+                          *[argument for event in events for argument in ("--ack-event", event["event_id"])])
+            return events
+
+        # A valid hold and passing host check do not page.
+        self.assertEqual(self.evaluate(BASE, 3), [])
+        self.assertEqual(drain(self.evaluate_state, BASE + 1), [])
+
+        # The receiver is down; the route event remains in the durable checker queue.
+        self.probe_results(https="unexpected_status")
+        opened = self.evaluate(BASE + 2, 3)
+        self.assertEqual([(event["subject"], event["phase"]) for event in opened],
+                         [("https/origin/home", "opened")])
+        self.assertEqual(drain(self.evaluate_state, BASE + 3, unavailable=True), opened)
+
+        # Observer sees a stopped checker and its own queue survives a new invocation.
+        observer_open = self.watch(BASE + 63)
+        self.assertEqual([(event["subject"], event["phase"]) for event in observer_open],
+                         [("checker-heartbeat", "opened")])
+        self.assertEqual(drain(self.watch_state, BASE + 64, "watch", lose_ack=True), observer_open)
+        self.assertEqual(drain(self.watch_state, BASE + 65, "watch"), observer_open)
+        self.assertEqual(duplicate_receives, [observer_open[0]["event_id"]])
+
+        # Checker returns; both independent queues report recovery and are acknowledged.
+        self.probe_results()
+        recovered = self.evaluate(BASE + 66, 3)
+        self.assertEqual([event["phase"] for event in recovered], ["recovered"])
+        self.assertEqual(drain(self.evaluate_state, BASE + 67), opened + recovered)
+        observer_recovered = self.watch(BASE + 68)
+        self.assertEqual([event["phase"] for event in observer_recovered], ["recovered"])
+        self.assertEqual(drain(self.watch_state, BASE + 69, "watch"), observer_recovered)
+
+        # A later outage is one new incident; repeated observations do not duplicate it.
+        self.probe_results(https="unexpected_status")
+        reopened = self.evaluate(BASE + 70, 3)
+        self.assertEqual([(event["subject"], event["phase"]) for event in reopened],
+                         [("https/origin/home", "opened")])
+        self.assertNotEqual(opened[0]["incident_id"], reopened[0]["incident_id"])
+        self.assertEqual(self.evaluate(BASE + 71, 3), [])
+        self.assertEqual(drain(self.evaluate_state, BASE + 72), reopened)
+        self.assertEqual(len(receiver), 5)
+        self.assertTrue(all(event["subject"] != "host-health" for event in receiver.values()))
+
     def test_missing_known_check_has_one_incident_and_recovers_when_check_returns(self):
         self.assertEqual(self.evaluate(BASE), [])
         self.probe.write_text("[]")
