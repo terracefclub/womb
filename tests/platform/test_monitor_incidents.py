@@ -1,0 +1,238 @@
+from contextlib import redirect_stderr, redirect_stdout
+import fcntl
+import io
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+import monitor_incidents
+
+BASE = 1_800_000_000
+MONITOR = "fixture-app"
+PRIVATE = "private-fixture-marker"
+
+
+class IncidentTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.scratch = Path(directory.name)
+        self.evaluate_state = self.scratch / "check.state"
+        self.watch_state = self.scratch / "observer.state"
+        self.probe = self.scratch / "probe.json"
+        self.approval = self.scratch / "approval.json"
+        self.sink = self.scratch / "synthetic-sink.jsonl"
+        self.probe_results()
+
+    def probe_results(self, https="ok", tls="ok"):
+        status = {"ok": 200, "unexpected_status": 503}.get(https)
+        self.probe.write_text(json.dumps([{
+            "id": "home", "surface": "origin", "expected_status": 200, "status": status,
+            "https": https, "tls": tls,
+        }]), encoding="utf-8")
+
+    def approve(self, start=BASE - 10, end=BASE + 30):
+        self.approval.write_text(json.dumps({"approved_at": start, "expires_at": end}), encoding="utf-8")
+
+    def call(self, now, *arguments, expected_code=0):
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            patch.object(monitor_incidents.time, "time", return_value=now),
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            status = monitor_incidents.main([str(arg) for arg in arguments])
+        self.assertEqual(status, expected_code, err.getvalue())
+        self.assertNotIn(PRIVATE, out.getvalue() + err.getvalue())
+        if status:
+            self.assertEqual(out.getvalue(), "")
+            return None
+        report = json.loads(out.getvalue())
+        with self.sink.open("a", encoding="utf-8") as sink:
+            for event in report["events"]:
+                sink.write(json.dumps(event) + "\n")
+        return report["events"]
+
+    def evaluate(self, now, status=0, expected_code=0):
+        return self.call(
+            now, "evaluate", "--state", self.evaluate_state, "--monitor", MONITOR,
+            "--probe", self.probe, "--health-exit", status, "--approval", self.approval,
+            expected_code=expected_code,
+        )
+
+    def watch(self, now):
+        return self.call(
+            now, "watch", "--state", self.watch_state, "--monitor", MONITOR,
+            "--heartbeat", self.evaluate_state, "--max-age", 60,
+        )
+
+    def test_independent_outage_recovery_and_reopen_has_no_duplicate_events(self):
+        self.assertEqual(self.evaluate(BASE), [])
+        self.probe_results(https="unexpected_status")
+        opened = self.evaluate(BASE + 1, 1)
+        self.assertEqual(
+            [(event["subject"], event["phase"]) for event in opened],
+            [("host-health", "opened"), ("https/origin/home", "opened")],
+        )
+        self.probe_results(tls="expiring")
+        self.assertEqual(self.evaluate(BASE + 2, 1), [])
+
+        self.probe_results()
+        self.assertEqual([event["subject"] for event in self.evaluate(BASE + 3, 1)], ["https/origin/home"])
+        self.assertEqual([event["subject"] for event in self.evaluate(BASE + 4, 0)], ["host-health"])
+        self.assertEqual(self.evaluate(BASE + 5, 0), [])
+
+        reopened = self.evaluate(BASE + 6, 124)
+        self.assertEqual(reopened[0]["reason"], "host_unavailable")
+        events = [json.loads(line) for line in self.sink.read_text().splitlines()]
+        self.assertEqual(len(events), 5)
+        self.assertEqual(len({event["event_id"] for event in events}), 5)
+        self.assertEqual(events[1]["incident_id"], events[2]["incident_id"])
+        self.assertEqual(events[0]["incident_id"], events[3]["incident_id"])
+        self.assertNotEqual(events[0]["incident_id"], events[4]["incident_id"])
+
+    def test_healthy_hold_expires_at_absolute_deadline_and_recovers(self):
+        self.approve()
+        self.assertEqual(self.evaluate(BASE, 3), [])
+        self.assertEqual(self.evaluate(BASE + 29, 3), [])
+        expired = self.evaluate(BASE + 30, 3)
+        self.assertEqual(expired[0]["reason"], "hold_expired")
+        self.assertEqual(self.evaluate(BASE + 31, 3), [])
+        recovered = self.evaluate(BASE + 32)
+        self.assertEqual((recovered[0]["phase"], recovered[0]["incident_id"]), ("recovered", expired[0]["incident_id"]))
+
+    def test_hold_cannot_hide_host_failure_probe_failure_or_stretch_deadline(self):
+        self.approve()
+        self.assertEqual(self.evaluate(BASE, 3), [])
+        self.probe_results(tls="expiring")
+        opened = self.evaluate(BASE + 1, 1)
+        self.assertEqual([event["reason"] for event in opened], ["host_failed", "tls_expiring"])
+        self.approve(start=BASE, end=BASE + 90)
+        self.assertEqual(self.evaluate(BASE + 2, 1), [])
+        self.assertEqual(self.evaluate(BASE + 3, 3), [])
+        self.approve()
+        self.assertEqual(self.evaluate(BASE + 4, 3), [])
+        self.assertEqual(self.evaluate(BASE + 30, 3), [])
+        self.assertEqual(len(self.evaluate(BASE + 31)), 1)
+        self.probe_results()
+        self.assertEqual(self.evaluate(BASE + 32)[0]["subject"], "https/origin/home")
+
+    def test_replacing_approval_in_active_hold_opens_incident_immediately(self):
+        self.approve()
+        self.evaluate(BASE, 3)
+        self.approve(start=BASE + 1, end=BASE + 90)
+        opened = self.evaluate(BASE + 2, 3)
+        self.assertEqual(opened[0]["reason"], "hold_unapproved")
+        self.approve()
+        self.assertEqual(self.evaluate(BASE + 3, 3), [])
+        self.assertEqual(self.evaluate(BASE + 4)[0]["phase"], "recovered")
+        self.assertEqual(self.evaluate(BASE + 5, 3), [])
+
+    def test_missing_late_overlong_and_future_approvals_fail_closed(self):
+        opened = self.evaluate(BASE, 3)
+        self.assertEqual(opened[0]["reason"], "hold_unapproved")
+        self.approve(start=BASE + 1, end=BASE + 80)
+        self.assertEqual(self.evaluate(BASE + 2, 3), [])
+        self.evaluate(BASE + 3)
+        self.approve(start=BASE, end=BASE + 86_401)
+        self.assertEqual(self.evaluate(BASE + 4, 3)[0]["reason"], "hold_unapproved")
+        self.evaluate(BASE + 5)
+        self.approve(start=BASE + 10, end=BASE + 80)
+        self.assertEqual(self.evaluate(BASE + 6, 3)[0]["reason"], "hold_unapproved")
+
+    def test_heartbeat_observer_detects_checker_absence_and_recovers_separately(self):
+        first = self.watch(BASE)
+        self.assertEqual(first[0]["reason"], "heartbeat_missing_or_invalid")
+        self.assertEqual(self.watch(BASE + 1), [])
+        self.probe_results(https="unreachable", tls="not_checked")
+        self.evaluate(BASE + 2, 1)
+        self.assertEqual(self.watch(BASE + 3)[0]["incident_id"], first[0]["incident_id"])
+        self.assertEqual(self.watch(BASE + 61), [])
+        stale = self.watch(BASE + 62)
+        self.assertEqual(stale[0]["reason"], "heartbeat_stale")
+        self.assertEqual(self.watch(BASE + 63), [])
+        self.evaluate(BASE + 64, 1)
+        self.assertEqual(self.watch(BASE + 65)[0]["incident_id"], stale[0]["incident_id"])
+
+    def test_observer_refuses_future_and_wrong_checker_receipts(self):
+        self.evaluate(BASE + 10)
+        event = self.watch(BASE)[0]
+        self.assertEqual(event["reason"], "heartbeat_future")
+        self.assertEqual(self.watch(BASE + 10)[0]["phase"], "recovered")
+        state = json.loads(self.evaluate_state.read_text())
+        state["monitor"] = "different-checker"
+        self.evaluate_state.write_text(json.dumps(state))
+        self.assertEqual(self.watch(BASE + 11)[0]["reason"], "heartbeat_missing_or_invalid")
+
+    def test_busy_lock_and_backwards_clock_preserve_state(self):
+        self.evaluate(BASE)
+        original = self.evaluate_state.read_bytes()
+        self.evaluate(BASE - 1, 0, expected_code=2)
+        with self.evaluate_state.with_name("check.state.lock").open("r+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.evaluate(BASE + 1, 0, expected_code=2)
+        self.assertEqual(self.evaluate_state.read_bytes(), original)
+        self.assertEqual(self.evaluate(BASE + 2), [])
+
+    def test_missing_known_check_has_one_incident_and_recovers_when_check_returns(self):
+        self.assertEqual(self.evaluate(BASE), [])
+        self.probe.write_text("[]")
+        missing = self.evaluate(BASE + 1)[0]
+        self.assertEqual((missing["subject"], missing["reason"]), ("https/origin/home", "probe_observation_missing"))
+        self.assertEqual(self.evaluate(BASE + 2), [])
+        self.probe_results(https="unexpected_status")
+        self.assertEqual(self.evaluate(BASE + 3), [])
+        self.probe.write_text("[]")
+        self.assertEqual(self.evaluate(BASE + 4), [])
+        self.probe_results()
+        recovered = self.evaluate(BASE + 5)[0]
+        self.assertEqual((recovered["phase"], recovered["incident_id"]), ("recovered", missing["incident_id"]))
+
+    def test_malformed_receipt_preserves_incidents_and_does_not_hide_host_failure(self):
+        self.probe_results(https="unexpected_status")
+        route = self.evaluate(BASE)[0]
+        self.probe_results(https=PRIVATE)
+        new = self.evaluate(BASE + 1, 1)
+        self.assertEqual([event["subject"] for event in new], ["host-health", "probe-input"])
+        self.assertEqual(new[1]["reason"], "probe_receipt_missing_or_invalid")
+        self.probe.unlink()
+        self.assertEqual(self.evaluate(BASE + 2, 1), [])
+        self.probe_results()
+        recovered = self.evaluate(BASE + 3, 1)
+        self.assertEqual([event["phase"] for event in recovered], ["recovered", "recovered"])
+        self.assertEqual(recovered[0]["incident_id"], route["incident_id"])
+
+    def test_added_check_alerts_on_inventory_change_without_disclosing_new_identifier(self):
+        self.assertEqual(self.evaluate(BASE), [])
+        original = json.loads(self.probe.read_text())[0]
+        self.probe.write_text(json.dumps([original, {**original, "id": PRIVATE}]))
+        opened = self.evaluate(BASE + 1)
+        self.assertEqual([(event["subject"], event["reason"]) for event in opened],
+                         [("probe-input", "probe_inventory_changed")])
+        self.assertEqual(self.evaluate(BASE + 2), [])
+        self.probe_results()
+        self.assertEqual(self.evaluate(BASE + 3)[0]["incident_id"], opened[0]["incident_id"])
+
+    def test_command_line_evaluator_accepts_probe_result_and_uses_safe_output(self):
+        run = subprocess.run(
+            [
+                sys.executable, "-B", str(ROOT / "tools" / "monitor_incidents.py"), "evaluate",
+                "--monitor", MONITOR, "--state", str(self.evaluate_state),
+                "--probe", str(self.probe), "--health-exit", "1",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual((run.returncode, run.stderr), (0, ""))
+        self.assertEqual(json.loads(run.stdout)["events"][0]["subject"], "host-health")
+
+
+if __name__ == "__main__":
+    unittest.main()
