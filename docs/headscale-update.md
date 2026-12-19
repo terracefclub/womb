@@ -12,8 +12,8 @@ addresses security findings and changes registration, OIDC and SSH handling.
 mixed-client peer capability versions. Upstream recommends Tailscale 1.104.4
 or newer for the client-side SSH fixes. The locked test-client package is
 1.104.2. Production client versions are managed independently and require
-an inventory and separate update. The opt-in mixed-version rehearsal below selects an updated client for the
-restored automation guest.
+an inventory and separate update. The opt-in mixed-version rehearsal below
+selects an updated client for the restored automation guest.
 
 ## Validation and recovery
 
@@ -59,9 +59,14 @@ the existing allowed and denied access checks before and after replacement.
 Enrollment keys expire before capture. The receipt records
 `relayUpgradeVersions` and requires the successful `relayMixedUpgrade` check.
 
-Builder execution is still needed to validate the mixed-version path. Forced
-DERP transport, Tailscale SSH, human enrollment and live deployment remain
-separate checks.
+On 19 December 2026 the mixed-version VM drill passed on the tree at
+`a598ed0`. The driver took 628.58 seconds. All three peers reconnected
+without enrollment. The sensor read succeeded, and the other peer, SSH
+port, unauthorized paths and writes, backend port and LAN stayed blocked.
+Seven guest process absence checks passed. Synthetic state and escrow were
+purged at 02:33 UTC. The test used synthetic identities and disabled
+Tailscale SSH. Forced DERP transport, Tailscale SSH behavior, human
+enrollment and live deployment remain separate checks.
 
 The upstream database migration files are unchanged between 0.29.6 and
 0.29.8. The new release can still trim stored client metadata at startup.
