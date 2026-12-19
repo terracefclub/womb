@@ -129,32 +129,24 @@ The driver runs after its build, outside the build's temporary store roots, so
 the runner roots its output in the private run directory (`driver-root`, through
 `run-check`'s `CHECK_OUT_LINK`) until the guests are off: a host garbage collection
 during a run (as on 2026-11-19, which deleted a guest closure mid-run) can no longer
-remove the guests' closures. The build queue is bounded at 1200 seconds, warming at 1800 seconds (each Nix
-build at 1200 seconds), and controller cleanup at 70 seconds. VM execution uses
+remove the guests' closures. The driver build waits up to 1200 seconds for the
+lock, runs up to 1800 seconds (1200 per derivation), and allows 70 seconds of
+controller cleanup. VM execution uses
 the independently validated transient system service/cgroup: queue 1200 seconds,
 active 1800 seconds, then 15 seconds of host stop grace. The build phase retains run-check's documented
 boundary; it is not claimed universally cgroup-contained. No cloud apply,
 purchase, real provider, mail, payment, signature or device is used.
 
-On a cold builder the Vaultwarden source build can exhaust the warm-phase
-deadline before the driver starts. After the failed run is purged, build the
-exact server derivation from the same clean Womb checkout under the shared
-builder lock. Supply `BUILD_LOCK` as the absolute path to that lock.
-
-```sh
-flock -w 900 "${BUILD_LOCK:?set the shared builder lock}" \
-  timeout --kill-after=30s 35m nix build --impure --no-link --print-out-paths \
-  --option builders "" --option post-build-hook "" --max-jobs 1 --cores 8 --timeout 1800 \
-  --expr '
-    let
-      platform = builtins.getFlake (toString ./platform);
-      pkgs = import platform.inputs.nixpkgs { system = "x86_64-linux"; };
-    in (import ./platform/vaultwarden/release.nix { inherit pkgs; }).server
-  '
-```
-
-Run the normal rehearsal again after the build succeeds. This keeps the
-rehearsal's warm-phase and guest limits and uses the same package derivation.
+A cold Vaultwarden source build can exceed the driver build's per-derivation
+deadline. For `--all-services`, the runner first builds the exact pinned
+Vaultwarden server through `run-check` under the same shared builder lock.
+That build waits at most 900 seconds for the lock and runs for at most 2100
+seconds, with an 1800-second limit per derivation, one job, eight cores and
+30 seconds of stop grace. The private `vaultwarden-root` protects the built
+server until the driver build finishes. Failures release that root and keep
+`vaultwarden-build.log` and `vaultwarden-build-output.txt` with the run's
+protected evidence. If the controller dies before cleanup, `purge --failed`
+removes any leftover run-scoped GC links after its usual checks.
 
 ## Acceptance and retained state
 
