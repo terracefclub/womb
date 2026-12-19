@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 
+import monitor_capacity as capacity
 from https_probe import ALLOWED_STATUSES, MAX_CHECKS, unique_keys
 
 MAX_BYTES = 16_384
@@ -103,7 +104,7 @@ def probe_signals(probes):
 
 
 def evaluate_probes(state, path):
-    known = set(state["subjects"]) - EVALUATOR_SUBJECTS
+    known = set(state["subjects"]) - EVALUATOR_SUBJECTS - {capacity.SUBJECT}
     try:
         observed = probe_signals(read_json(path))
     except (OSError, ValueError, TypeError, RecursionError):
@@ -112,7 +113,7 @@ def evaluate_probes(state, path):
         if not observed:
             return {"probe-input": "probe_receipt_missing_or_invalid"}
         known = set(observed)
-        state["subjects"] = sorted(EVALUATOR_SUBJECTS | known)
+        state["subjects"] = sorted(set(state["subjects"]) | known)
     signals = {subject: observed.get(subject, "probe_observation_missing") for subject in known}
     signals["probe-input"] = "probe_inventory_changed" if observed.keys() - known else None
     return signals
@@ -164,12 +165,14 @@ def locked_state(path):
 
 def validate_state(state, mode, monitor):
     required = EVALUATOR_SUBJECTS if mode == "evaluate" else WATCHER_SUBJECTS
-    if not isinstance(state, dict) or state.keys() not in ({
-        "version", "mode", "monitor", "observed_at", "subjects", "active", "sequence", "hold"
-    }, {
-        "version", "mode", "monitor", "observed_at", "subjects", "active", "sequence", "hold", "pending_events"
-    }):
+    keys = {"version", "mode", "monitor", "observed_at", "subjects", "active", "sequence", "hold"}
+    if not isinstance(state, dict) or state.keys() - {"pending_events", "capacity"} != keys:
         raise ValueError
+    if "capacity" in state:
+        if mode != "evaluate" or not integer(state["observed_at"], 1):
+            raise ValueError
+        required = required | {capacity.SUBJECT}
+        capacity.validate(state["capacity"], state["observed_at"])
     active, sequence, hold = state["active"], state["sequence"], state["hold"]
     subjects, observed_at = state["subjects"], state["observed_at"]
     if not (
@@ -198,6 +201,7 @@ def validate_state(state, mode, monitor):
         raise ValueError
     prefix = f"{monitor}:{mode}:"
     allowed_reasons = {
+        capacity.SUBJECT: capacity.REASONS,
         "host-health": {"host_failed", "host_unavailable", "hold_unapproved", "hold_expired"},
         "probe-input": {"probe_receipt_missing_or_invalid", "probe_inventory_changed"},
         "checker-heartbeat": {"heartbeat_missing_or_invalid", "heartbeat_future", "heartbeat_stale"},
@@ -300,6 +304,7 @@ def main(argv=None):
     evaluator.add_argument("--probe", type=Path, required=True)
     evaluator.add_argument("--health-exit", type=int, required=True)
     evaluator.add_argument("--approval", type=Path)
+    evaluator.add_argument("--capacity", action="store_true", help="enable local /var/lib sampling for this state")
     watcher = subcommands.add_parser("watch")
     watcher.add_argument("--heartbeat", type=Path, required=True)
     watcher.add_argument("--max-age", type=int, required=True, metavar="SECONDS")
@@ -331,6 +336,7 @@ def main(argv=None):
             now = int(time.time())
             state_mode = args.source if args.mode == "drain" else args.mode
             state = load_state(args.state, state_mode, args.monitor, now)
+            extra = {}
             if args.mode == "drain":
                 events = list(state.get("pending_events", []))
                 if args.ack_event:
@@ -342,6 +348,8 @@ def main(argv=None):
                     save_state(args.state, state)
             elif args.mode == "evaluate":
                 signals = evaluate_probes(state, args.probe)
+                if args.capacity or "capacity" in state:
+                    signals[capacity.SUBJECT], extra["capacity"] = capacity.observe(state, now)
                 signals["host-health"] = host_signal(state, args.health_exit, load_approval(args.approval), now)
             else:
                 signals = {"checker-heartbeat": heartbeat_signal(args.heartbeat, args.monitor, args.max_age, now)}
@@ -359,7 +367,7 @@ def main(argv=None):
         return 2
 
     print(json.dumps({
-        "version": 1, "mode": args.mode, "monitor": args.monitor, "observed_at": now,
+        **extra, "version": 1, "mode": args.mode, "monitor": args.monitor, "observed_at": now,
         "events": state.get("pending_events", []) if args.mode == "drain" else events,
     }))
     return 0

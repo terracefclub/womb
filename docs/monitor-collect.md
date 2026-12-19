@@ -14,6 +14,11 @@ python3 -B tools/monitor_collect.py \
   --scope independent --config /etc/terrace-monitor/https-checks.json
 ```
 
+Add `--capacity` on a local app or relay collector to enable
+[capacity sampling](monitor-incidents.md#local-disk-capacity) for its state.
+It measures the filesystem containing the evaluator's own `/var/lib`. Run
+the independent watcher elsewhere. Its disk does not represent the app.
+
 Keep the configuration and state in protected paths. The state directory
 should be owned by the operator (or root when run as root) and mode `0700`;
 state files and the collector lock are private. The collector holds a

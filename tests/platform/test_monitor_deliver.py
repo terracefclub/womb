@@ -1,6 +1,6 @@
 """Loopback-only HTTPS delivery tests with a durable synthetic receiver."""
 
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 import http.server
 import io
 import json
@@ -52,7 +52,7 @@ class DeliveryTest(unittest.TestCase):
         }]))
         self._evaluate()
         self.ledger = self.root / "receiver.sqlite"
-        with sqlite3.connect(self.ledger) as db:
+        with closing(sqlite3.connect(self.ledger)) as db, db:
             db.execute("create table accepted (event_id text primary key, payload text not null)")
         self.cert = self.root / "server.pem"
         self.key = self.root / "server.key"
@@ -121,7 +121,7 @@ class DeliveryTest(unittest.TestCase):
                 body = self.rfile.read(length)
                 envelope = json.loads(body)
                 events = envelope["events"]
-                with sqlite3.connect(test.ledger) as db:
+                with closing(sqlite3.connect(test.ledger)) as db, db:
                     db.execute("begin immediate")
                     for event in events:
                         db.execute("insert or ignore into accepted values (?, ?)",
@@ -169,6 +169,34 @@ class DeliveryTest(unittest.TestCase):
         ])
         return result["events"]
 
+    def test_capacity_during_approved_hold_reaches_receiver_without_history(self):
+        self.state = self.root / "healthy.state"
+        approval = self.root / "approved.json"
+        approval.write_text(json.dumps({"approved_at": BASE, "expires_at": BASE + 60}))
+        self.probe.write_text(json.dumps([{
+            "id": "home", "surface": "origin", "expected_status": 200,
+            "status": 200, "https": "ok", "tls": "ok",
+        }]))
+        for free in (40, 40, 400):
+            with patch.object(monitor_incidents.capacity, "sample", return_value=[BASE, 7, 1000, free]), \
+                    patch.object(monitor_incidents.time, "time", return_value=BASE), redirect_stdout(io.StringIO()):
+                self.assertEqual(monitor_incidents.main([
+                    "evaluate", "--monitor", "fixture-app", "--state", str(self.state),
+                    "--probe", str(self.probe), "--health-exit", "3",
+                    "--approval", str(approval), "--capacity",
+                ]), 0)
+        cfg = self._config(self._start())
+        result = monitor_deliver.deliver_once(self.state, "fixture-app", "evaluate", cfg)
+        self.assertEqual(result, {"status": "delivered", "delivered": 2})
+        self.assertEqual(self._queue(), [])
+        with closing(sqlite3.connect(self.ledger)) as db, db:
+            received = [json.loads(row[0]) for row in db.execute("select payload from accepted order by rowid")]
+        self.assertEqual([event["reason"] for event in received], ["space_low", "healthy"])
+        self.assertEqual(received[0]["incident_id"], received[1]["incident_id"])
+        for event in received:
+            self.assertEqual(event["subject"], "host-capacity")
+            self.assertEqual(set(event), {"event_id", "incident_id", "subject", "phase", "reason", "observed_at"})
+
     def test_commit_lost_receipt_receiver_restart_retries_idempotently(self):
         port = self._start(drop_first=True)
         config = self._config(port)
@@ -183,7 +211,7 @@ class DeliveryTest(unittest.TestCase):
         result = monitor_deliver.deliver_once(self.state, "fixture-app", "evaluate", config)
         self.assertEqual(result, {"status": "delivered", "delivered": 2})
         self.assertEqual(self._queue(), [])
-        with sqlite3.connect(self.ledger) as db:
+        with closing(sqlite3.connect(self.ledger)) as db, db:
             self.assertEqual(db.execute("select count(*) from accepted").fetchone()[0], 2)
 
     def test_rejection_and_slow_receipt_preserve_queue(self):
@@ -206,7 +234,7 @@ class DeliveryTest(unittest.TestCase):
         with self.assertRaises(monitor_deliver.DeliveryError):
             monitor_deliver.deliver_once(self.state, "fixture-app", "evaluate", config)
         self.assertEqual(len(self._queue()), 2)
-        with sqlite3.connect(self.ledger) as db:
+        with closing(sqlite3.connect(self.ledger)) as db, db:
             self.assertEqual(db.execute("select count(*) from accepted").fetchone()[0], 0)
 
     def test_deadline_restores_process_handler_and_does_not_steal_existing_alarm(self):

@@ -49,7 +49,7 @@ class MonitorCollectorTests(unittest.TestCase):
         return ["--monitor", MONITOR, "--state", str(self.state), "--scope", "independent",
                 "--config", str(self.config)]
 
-    def cycle(self, probe_result, health_result=0, *, now=NOW, approval=None):
+    def cycle(self, probe_result, health_result=0, *, now=NOW, approval=None, capacity=False):
         calls = []
         out, err = io.StringIO(), io.StringIO()
 
@@ -86,6 +86,8 @@ class MonitorCollectorTests(unittest.TestCase):
             self.fail(f"unexpected subprocess: {command!r}")
 
         args = self.args()
+        if capacity:
+            args.append("--capacity")
         if approval is not None:
             args.extend(("--approval", str(approval)))
         with patch.object(monitor_collect.subprocess, "run", side_effect=fake_run), \
@@ -94,6 +96,17 @@ class MonitorCollectorTests(unittest.TestCase):
         self.assertEqual(status, 0, err.getvalue())
         self.assertNotIn(PRIVATE, out.getvalue() + err.getvalue())
         return json.loads(out.getvalue()), calls
+
+    def test_capacity_flag_reaches_evaluator_and_persists_across_cycles(self):
+        healthy = (0, json.dumps(self.rows()))
+        with patch.object(monitor_incidents.capacity, "sample", return_value=[NOW, 7, 1000, 55]):
+            result, calls = self.cycle(healthy, capacity=True)
+        self.assertIn("--capacity", calls[-1][0])
+        self.assertEqual(result["capacity"]["available_bytes"], 55)
+        self.assertEqual(result["events"][0]["subject"], "host-capacity")
+        with patch.object(monitor_incidents.capacity, "sample", return_value=[NOW, 7, 1000, 600]):
+            result, _ = self.cycle(healthy)
+        self.assertEqual(result["events"][0]["phase"], "recovered")
 
     def test_same_cycle_failure_opens_and_only_complete_fresh_success_recovers(self):
         healthy = self.cycle((0, json.dumps(self.rows())))[0]
