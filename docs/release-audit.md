@@ -48,6 +48,20 @@ evidence. Never check them into Git.
   new output directory. A missing summary, interrupted command or any other
   failure also blocks acceptance.
 
+Each scope reports `byPackageClass` with counts for all findings, those with
+a listed fix, High or Critical findings, and High or Critical findings with
+a listed fix. Start with the latter group. For `os`, review the pinned base
+image or distribution package. For `language`, inspect the corresponding
+application lock and the shipped artifact. A finding seen under multiple
+classes counts once as `mixed`. Missing or unrecognized classes are `unknown`.
+Both require checking the private inventory. Empty groups are omitted.
+
+The most severe observation and any listed fix are retained across duplicates
+within a scope. A fix listed for one observation may be unsuitable for another.
+Do not add source and runtime totals together. Check the private report for
+the package, version, advisory and actual target before changing a pin.
+The original promotion gate still applies to all classes.
+
 Each scope produces a Trivy JSON inventory and a CycloneDX SBOM. The summary
 records both output hashes and separates the web and CMS archives from the
 combined source graph. The source report lists each lockfile separately.

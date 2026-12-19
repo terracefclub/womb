@@ -19,7 +19,7 @@ import unittest
 
 SCRIPT = Path(os.environ.get("TERRACE_PRODUCTION_SCRIPT", Path(__file__).resolve().parents[2] / "platform/production/terrace-production.sh"))
 BASH = shutil.which("bash") or "/bin/bash"
-TOOLS_PATH = ":".join(sorted({os.path.dirname(shutil.which(name) or "/bin/" + name) for name in ("bash", "cat", "rm", "install", "chmod", "date", "grep", "tr", "readlink", "jq", "sort", "comm", "tail", "head", "ln", "tee", "wc", "python3", "mv", "awk")}))
+TOOLS_PATH = ":".join(sorted({os.path.dirname(shutil.which(name) or "/bin/" + name) for name in ("bash", "timeout", "sed", "cat", "rm", "install", "chmod", "date", "grep", "tr", "readlink", "jq", "sort", "comm", "tail", "head", "ln", "tee", "wc", "python3", "mv", "awk")}))
 WRITERS = ["postgresql", "nginx", "terrace-cms"]
 APP_TIMERS = ["terrace-cms-sweep", "terrace-backup", "terrace-backup-check", "terrace-backup-freshness", "terrace-identity-health"]
 BACKUP = ["terrace-backup", "terrace-backup-check", "terrace-backup-freshness"]
@@ -36,6 +36,17 @@ start_one() {
 echo "$*" >>"$FAKE_LOG"
 case "$1" in
   show)
+    if [[ $2 == --no-pager ]]; then
+      unit=${@: -1}
+      if [[ -f $FAKE_DIR/hang-$unit ]]; then /bin/sleep 10; fi
+      if [[ -f $FAKE_DIR/probe-$unit ]]; then
+        cat "$FAKE_DIR/probe-$unit"
+        echo 'synthetic-private-diagnostic' >&2
+      else
+        printf 'LoadState=loaded\nActiveState=%s\nResult=success\nExecMainExitTimestampMonotonic=100\n' "$(state "$unit")"
+      fi
+      exit 0
+    fi
     unit=$2; shift 2
     case "$*" in
       "-p ActiveState --value") state "$unit" ;;
@@ -130,14 +141,14 @@ class Harness(unittest.TestCase):
         self.marker = self.dir / "migrated-revision"
         self.deploy_keys = ["terrace-test-deploy-1:" + "A" * 43 + "="]
 
-    def wrapper(self, timers, held, service_held):
+    def wrapper(self, timers, held, service_held, role):
         self.conditions.write_text("".join(f"{t}.timer={self.hold}\n" for t in held) + "".join(f"{t}.timer={self.service_hold}\n" for t in service_held))
-        arrays = {"targets": ["primary"], "writers": WRITERS, "helpers": ["keycloakPostgreSQLInit"], "conditional": ["terrace-cms"],
+        arrays = {"targets": ["primary"], "writers": WRITERS if role == "app" else ["nginx", "headscale"], "helpers": ["keycloakPostgreSQLInit"], "conditional": ["terrace-cms"],
                   "timers": timers, "held": held, "service_held": service_held, "deploy_keys": self.deploy_keys,
                   "busy": ["terrace-switch", "terrace-backup", "terrace-backup-check", "terrace-cms-migrate", "terrace-cms-sweep"], "quiesce": ["terrace-cms", "terrace-web"]}
         settings = {"restored": self.restored, "populated": self.populated, "adopted": self.adopted, "adopting": self.state / "adopting",
                     "replacement": self.dir / "replacement", "state_dir": self.state, "hold": self.hold, "service_hold": self.service_hold,
-                    "hostname": "app", "stability_seconds": "15", "role": "app", "instance": "rehearsal", "cms_marker": self.marker,
+                    "hostname": "app", "stability_seconds": "15", "role": role, "instance": "rehearsal", "cms_marker": self.marker,
                     "store_dir": self.store, "profile": self.profile, "current_system": self.current, "booted_system": self.booted}
         prelude = "".join(f"{k}={shlex.quote(str(v))}\n" for k, v in settings.items()) + "".join(f"{k}=({' '.join(shlex.quote(x) for x in v)})\n" for k, v in arrays.items())
         path = self.dir / "terrace-production"
@@ -145,8 +156,8 @@ class Harness(unittest.TestCase):
         self.timers = timers
         return path
 
-    def run_tool(self, *args, timers=APP_TIMERS, held=BACKUP, service_held=("terrace-cms-sweep",), uid="0"):
-        script = self.wrapper(list(timers), list(held), list(service_held))
+    def run_tool(self, *args, timers=APP_TIMERS, held=BACKUP, service_held=("terrace-cms-sweep",), uid="0", role="app"):
+        script = self.wrapper(list(timers), list(held), list(service_held), role)
         env = {"PATH": f"{self.bin}:{TOOLS_PATH}", "FAKE_UID": uid, "FAKE_DIR": str(self.dir), "BASH_BIN": BASH, "FAKE_UNITS": str(self.units), "FAKE_LOG": str(self.log),
                "FAKE_CONDITIONS": str(self.conditions), "FAKE_WRITERS": " ".join(WRITERS), "FAKE_TIMERS": " ".join(timers)}
         return subprocess.run([BASH, "-euo", "pipefail", str(script), *args], capture_output=True, text=True, timeout=30, env=env)
@@ -1066,6 +1077,122 @@ class DeployPath(Harness):
             result = self.run_tool(*args)
             self.assertEqual(result.returncode, 2, args)
             self.assertIn("usage: terrace-production activate STORE_PATH", result.stderr)
+
+
+class ProductionHealth(Harness):
+    def ready(self, role="app"):
+        self.adopted.write_text("2026-12-18T00:00:00Z\n")
+        for unit in ["terrace-production.target", *(name + ".service" for name in WRITERS + ["headscale"]),
+                     *(name + ".timer" for name in APP_TIMERS)]:
+            (self.units / unit).write_text("active\n")
+        self.backup = self.current / "sw/bin/terrace-backup"
+        self.backup.parent.mkdir(parents=True)
+        self.backup_result(0)
+        return {} if role == "app" else {"role": role, "timers": BACKUP, "service_held": ()}
+
+    def backup_result(self, rc):
+        self.backup.write_text(f"#!{BASH}\n[[ $# == 1 && $1 == age ]] || exit 99\n"
+                               f"echo age >>\"$FAKE_DIR/backup-log\"\n"
+                               f"echo synthetic-private-backup; echo synthetic-private-error >&2; exit {rc}\n")
+        self.backup.chmod(0o700)
+
+    def health(self, expected, **kwargs):
+        result = self.run_tool("health", **kwargs)
+        self.assertEqual(result.returncode, expected, result.stdout)
+        self.assertEqual(result.stderr, "")
+        self.assertNotIn("synthetic-private", result.stdout)
+        return result.stdout
+
+    def test_healthy_app_uses_read_only_probes(self):
+        out = self.health(0, **self.ready())
+        self.assertIn("PASS last local identity readiness check", out)
+        self.assertIn("PASS backup freshness for all configured targets", out)
+        self.assertTrue(all(line.startswith("show ") for line in self.log.read_text().splitlines()))
+        self.assertEqual((self.dir / "backup-log").read_text(), "age\n")
+
+    def test_healthy_relay_checks_headscale_and_omits_app_probes(self):
+        out = self.health(0, **self.ready("relay"))
+        self.assertIn("PASS headscale.service active", out)
+        self.assertNotIn("identity", self.log.read_text())
+        self.assertNotIn("terrace-cms", self.log.read_text())
+
+    def test_restore_holds_are_distinct_and_never_probe_backups_while_held(self):
+        self.ready()
+        self.hold.touch()
+        self.service_hold.touch()
+        for timer in BACKUP + ["terrace-cms-sweep"]:
+            (self.units / (timer + ".timer")).unlink()
+        out = self.health(3)
+        self.assertIn("HELD backup freshness assessment after restore", out)
+        self.assertIn("HELD terrace-cms-sweep.timer", out)
+        self.assertFalse((self.dir / "backup-log").exists())
+        self.hold.unlink()
+        for timer in BACKUP:
+            (self.units / (timer + ".timer")).write_text("active\n")
+        self.assertIn("PASS backup freshness", self.health(3))
+        (self.units / "terrace-cms-sweep.timer").write_text("active\n")
+        self.assertIn("FAIL terrace-cms-sweep.timer", self.health(1))
+
+    def test_missing_writer_and_unarmed_timer_fail(self):
+        self.ready()
+        (self.dir / "probe-nginx.service").write_text("LoadState=not-found\nActiveState=active\nsynthetic-private-diagnostic\n")
+        (self.units / "terrace-backup.timer").unlink()
+        out = self.health(1)
+        self.assertIn("FAIL nginx.service", out)
+        self.assertIn("FAIL terrace-backup.timer", out)
+
+    def test_unresponsive_systemd_probe_times_out(self):
+        self.ready()
+        (self.dir / "hang-nginx.service").touch()
+        self.assertIn("FAIL nginx.service unavailable", self.health(1))
+
+    def test_identity_needs_a_completed_success(self):
+        self.ready()
+        for result, timestamp in [("success", "0"), ("exit-code", "100"), ("success", "")]:
+            with self.subTest(result=result, timestamp=timestamp):
+                (self.dir / "probe-terrace-identity-health.service").write_text(
+                    f"LoadState=loaded\nActiveState=inactive\nResult={result}\nExecMainExitTimestampMonotonic={timestamp}\n")
+                self.assertIn("FAIL local identity readiness", self.health(1))
+
+    def test_failed_or_missing_backup_command_and_incomplete_adoption_fail(self):
+        self.ready()
+        self.backup_result(1)
+        self.assertIn("FAIL backup freshness", self.health(1))
+        self.backup.unlink()
+        self.adopted.unlink()
+        out = self.health(1)
+        self.assertIn("FAIL adoption incomplete", out)
+        self.assertIn("FAIL backup freshness", out)
+
+    def test_extra_arguments_refused_without_a_probe(self):
+        result = self.run_tool("health", "extra")
+        self.assertEqual(result.returncode, 2)
+        self.assertFalse(self.log.exists())
+
+
+class LocalBackupAge(Harness):
+    def test_all_targets_need_a_fresh_valid_local_timestamp(self):
+        status = self.dir / "status"
+        status.mkdir()
+        clock = self.bin / "date"
+        clock.write_text(f"#!{BASH}\nprintf '100000\\n'\n")
+        clock.chmod(0o700)
+        backup_source = Path(__file__).resolve().parents[2] / "platform/backup"
+        backup = self.dir / "local-backup"
+        backup.write_text(f"STATE={shlex.quote(str(self.dir))}\nTARGETS=(primary secondary)\nMAX_AGE=100\n"
+                          + (backup_source / "common.sh").read_text() + (backup_source / "backup.sh").read_text())
+        (status / "primary.env").write_text("backup_last_success=99900\n")
+        for timestamp, expected, message in [(None, 1, "no successful backup"), ("99901", 0, "ok"),
+                                              ("99899", 1, "STALE"), ("100001", 1, "invalid"),
+                                              ("synthetic-private-value", 1, "invalid")]:
+            with self.subTest(timestamp=timestamp):
+                if timestamp is not None:
+                    (status / "secondary.env").write_text(f"backup_last_success={timestamp}\n")
+                result = subprocess.run([BASH, "-euo", "pipefail", str(backup), "age"], capture_output=True,
+                                        text=True, timeout=5, env={"FAKE_UID": "0", "PATH": f"{self.bin}:{TOOLS_PATH}"})
+                self.assertEqual(result.returncode, expected, result)
+                self.assertIn(f"target secondary: {message}", result.stdout)
+                self.assertNotIn("synthetic-private", result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

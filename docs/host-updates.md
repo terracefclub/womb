@@ -5,17 +5,12 @@ G-37 (step 9.7, updates): how an operator puts a new Womb revision or a new
 website pin on a running production host, in what order relative to secrets, TLS,
 identity and backups, and what can and cannot be undone when it goes wrong.
 
-**Status of this document.** It was written by reading the modules, the tools and
-the VM checks at trunk. Nobody has run it as a written procedure, on any host. No
-production host exists, and no production-profile host has ever run on a provider:
-the only provider runs were synthetic rehearsals of the rehearsal profile on
-temporary Hetzner hosts (lease 5, [cloud rehearsal](cloud-rehearsal.md#lease-5-result-2026-11-20)),
-and none of them updated a running host. No test anywhere switches a running
-production-profile host to a new system closure, migrates data written by an
-older release, or rolls a generation back. Every step below says what evidence
-exists for it; most of it is "not exercised anywhere". Do not read "the VM check
-for the new pin passed" as "this update is safe": the VM checks prove the new
-revision on a fresh host, not the move to it.
+**Evidence as of 2026-12-18.** The dated entries below describe what had
+been tested at the time of each entry. [Lease 8](cloud-rehearsal.md#lease-8-result-2026-12-18) exercised the signed deployment
+path on a temporary Hetzner app host in rehearsal mode. Its private TLS,
+synthetic state and test keys limit the result to the steps listed there.
+The full operator procedure, real data, live DNS, independent off-site
+recovery and production traffic remain separate acceptance work.
 
 **Update of 2026-11-24: a deploy path exists, opt-in.** Option 1 of owner decision
 U0 (signed closures, section 1.2) is now built: an option that makes a host trust a
@@ -27,8 +22,7 @@ module sets the option. (When this was written the owner had not chosen it; on
 it replaces a hand-typed command. Its proof is a VM rehearsal of the production app
 role, `platform/production/deploy-test.nix` (synthetic data), which updates a
 populated host from one website release to the next, including a real CMS
-migration, and rolls back; it has not run on any real host. Where the document
-below still says "not exercised anywhere", that is true outside that proof.
+migration, and rolls back.
 
 **Update of 2026-11-25: follow-ups to the deploy path, and the website gate.** The
 website now has the CMS's migration gate (H7, closed by an engineering change; on
@@ -195,7 +189,7 @@ profile):
 Options 1 and 2 are themselves private-module changes, so they must be in the
 module a host is **installed** with, or the first update has no path. Option 1 exists
 in the repository as a setting (section 1.5) and is the owner's choice (2026-11-26);
-it has run only in VMs. On the same day he decided to keep an offline spare deploy
+the app role also ran on Hetzner in rehearsal mode. The design includes a spare deploy
 key, trusted by every host from its first install: two public keys in
 `deploy.trustedKeys` ([secrets](secrets.md#deploy-signing-key)).
 
@@ -233,7 +227,7 @@ Each is a stop point: nothing after it runs until the owner says go.
 Built 2026-11-24 as one way to settle U0; **the owner chose it on 2026-11-26** as the
 way builds reach the hosts. It stays a setting: nothing in it is active unless the
 private host module sets `terrace.production.deploy.trustedKeys`, so a host must be
-installed with it. It has run only in VMs (synthetic data), never on a real host.
+installed with it. See [Lease 8](cloud-rehearsal.md#lease-8-result-2026-12-18) for the provider test.
 Evidence labels in this section: **RAN IN VM** (the deploy VM rehearsal,
 `platform/production/deploy-test.nix`, run with `platform/production-deploy-check`,
 synthetic data, the production app role at instance `rehearsal`); **unit test**
@@ -241,7 +235,7 @@ synthetic data, the production app role at instance `rehearsal`); **unit test**
 `tests/platform/test_terrace_deploy.py`, stub tools, run by CI;
 `tests/platform/deploy_mutants.py` removes each guard in turn and shows the tests
 fail); **RAN (eval)** (`infra/nixos/production-eval-check.nix` or a derivation
-comparison); **READ**; **NOT EXERCISED**. Nothing here ran on a real host.
+comparison); **READ**; **NOT EXERCISED**. The labels predate the provider test.
 
 **The pieces.**
 
@@ -580,9 +574,9 @@ against the switch; one the switch ran again counts. And the automatic revert of
 boot default (owner decision of 2026-11-26).
 
 **What it changed in this document.** Step 6 to step 13: an activation or rollback
-starts again the timers step 6 stopped (section 2, step 7). Step 10: a failed
-migration writes nothing to the journal (website gap, fixed in the website at
-tfc-website dev `57b4649`, not on hosts until the pin moves); what the command allows after each kind
+starts again the timers step 6 stopped (section 2, step 7). Step 10: the `dd1aef7`
+migration failure was silent in the application journal, later fixed in website
+`57b4649`; what the command allows after each kind
 of failure; the orphaned database session after a timeout. Section 3: the relay's
 update is now run in a VM. Section 1.5: the stopped-switch report, the revert, units
 failed before a switch.
@@ -598,6 +592,31 @@ runs on the way, and their causes: the client reporting success for a stopped sw
 drill's own bug, not a hang); the user manager race (once); the namespace journal read
 for A1 (two runs: the line never exists, the website gap); the deploy proof's second
 run in the first final chain (defect 3). The pull request lists each run.
+
+On 2026-12-15, Womb `8a9e18e` passed the production update drill with the kept
+`680ad56` and `772f72f` archives (174 assertions in 1158.01 seconds). The A1
+conflicting-object case verified exit status 1 and exactly one redacted line
+from the failed invocation in the `terrace-apps` journal. It identified the
+roster-journal migration, `DatabaseError 42710` and the conflicting enum type.
+The old revision marker, migration ledger and fixture data matched their
+pre-migration state. This run used synthetic data on the Linux builder.
+
+### Rerun the production update drill
+
+On the x86-64 Linux builder, use the kept pair for the current website pin, the
+matching TFC checkout and the kept `680ad56` pair recorded in
+`platform/production/deploy-previous-release.json`. The drill adopts the
+eleven-migration fixture first so it can exercise the roster-journal migration,
+including failure and recovery with populated synthetic data.
+
+```sh
+direnv exec . env BUILD_LOCK=$HOME/.falcon-heavy.lock ./platform/production-update-drill-check \
+  /protected/releases/terrace-web-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz \
+  /protected/releases/terrace-cms-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz \
+  /source/tfc-at-d3a7ba3a98a07517ad8efd3c7800e4f52777a878 \
+  /protected/releases/terrace-web-680ad567f553449280664cafad2d200011b6abac-linux-x64-gnu.tar.gz \
+  /protected/releases/terrace-cms-680ad567f553449280664cafad2d200011b6abac-linux-x64-gnu.tar.gz
+```
 
 ## 2. The app host procedure
 
@@ -705,9 +724,10 @@ scheduled backup has completed**. The `list-timers` line carries the weight here
 `terrace-backup age` prints the seconds since the last success against a limit
 (`cmd_age` in `platform/backup/backup.sh`; 26 hours by default), so yesterday's
 success passes it too. The timer is `03:15`
-with up to 15 minutes' random delay (`RandomizedDelaySec = "15m"`,
-`platform/backup.nix`), so "after 03:15" is not enough: check. Do not start while
-the weekly `terrace-backup-check` (Sundays 05:30, up to 30 minutes' delay,
+with up to 10 minutes' random delay plus the 1 minute accuracy window
+(`platform/maintenance.json`), so "after 03:15" is not enough: check. Do not
+start while the weekly `terrace-backup-check` (Sundays 05:30, up to 30 minutes'
+delay plus 1 minute accuracy,
 [backups](backups.md#what-runs-and-its-resource-bounds)) is due or running: its
 `restic check` and step 6's backup and prune use the same repository. Keep all
 this output: it is what step 13 and a rollback compare against.
@@ -1164,20 +1184,15 @@ has the recovery, then run step 10 again.
 **Failed inside `bin/migrate`, or killed by the time limit.** How you see it: `systemctl
 start terrace-cms-migrate.service` fails; `systemctl show terrace-cms-migrate.service -p
 Result -p ExecMainStatus` says `Result=exit-code` and `ExecMainStatus=1` for a failure,
-`Result=timeout` for the time limit. **Do not expect a message in the unit's journal**:
-when a migration itself fails, the pinned release writes nothing there (RAN IN VM,
-update drill A1, 2026-11-27: no line in `journalctl --namespace=terrace-apps -u
-terrace-cms-migrate.service` for the failed run, only systemd's own lines in the
-system journal). The reason, read in the pinned CMS bundle: Payload's migration
-runner logs the error through the Payload logger and calls `process.exit(1)` itself
-(`node_modules/@payloadcms/drizzle/dist/migrate.js`), and `release-migrate.ts` (website
-`dd1aef7`) silences that logger, so its own `CMS release migration failed; ...` line
-is never reached. That line appears only for failures outside a migration (for
-example at start-up). A gap in the website release, fixed there at tfc-website dev
-`57b4649` (one redacted line naming the migration and the error class); it reaches a
-host only when Womb's pin moves past it. Recorded in the
-[backlog](backlog.md#host-update-follow-ups-g-37--97-recorded-2026-11-24); the cause
-of a failed migration is therefore not visible on the host. Then:
+`Result=timeout` for the time limit. For a failed migration on the pinned release,
+read `journalctl --namespace=terrace-apps -u terrace-cms-migrate.service -o cat --no-pager`.
+The packaged migrator writes one redacted line of the form
+`CMS release migration <name> failed (<ErrorClass> <SQLSTATE>): <reason>.` The
+SQLSTATE is included when available. The migrator suppresses the underlying reason
+unless it is an allow-listed PostgreSQL schema error. For a failure outside a migration
+(for example at startup) it writes `CMS release migration failed; inspect the protected
+runtime configuration and database state.` The earlier `dd1aef7` bundle recorded a
+failed migration only via systemd's result and exit status. Then:
 
 - The marker still holds the **old** revision. On the new generation the gate stays
   closed (old marker, new pin), so the CMS, the website, the sweep and the tools
@@ -1672,15 +1687,15 @@ Hazards, each also in the [backlog](backlog.md#host-update-follow-ups-g-37--97-r
   the owner's).
 - **H10. An activation re-arms the timers step 6 stopped** (step 7): RAN IN VM for the
   sweep timer; stop them again after each activation or rollback.
-- **H11. A failed migration is silent** in the pinned release (step 10): only the
-  unit's result and exit status show it. Fixed in the website at tfc-website dev `57b4649`; not on
-  hosts until Womb's pin moves.
+- **H11. A failed migration is silent in `dd1aef7`.** The unit's result and exit status show
+  it. The pinned bundle writes one redacted diagnostic to the application journal (step 10).
 
 ## 6. Traceability: evidence per step
 
 "Production VM check" is `platform/production/test.nix` (production profile, instance
-`rehearsal`, synthetic `.invalid` names, guests on a private test network). Nothing
-below ran on a provider: lease 5 ran the rehearsal profile and no update.
+`rehearsal`, synthetic `.invalid` names, guests on a private test network). The table
+records VM evidence. See [Lease 8](cloud-rehearsal.md#lease-8-result-2026-12-18)
+for the app update, signed boot, SSH and rollback checks on a provider.
 
 | Step | Code that does the equivalent | What it asserts | Evidence, and how it differs from an update |
 | --- | --- | --- | --- |
@@ -1743,8 +1758,8 @@ asserting each step's "worked" output. Beyond what the existing checks assert, i
 needs:
 
 1. **Two revisions.** Build the app and relay roles at the pinned revision and at a
-   second one (a real later pin, or the previous kept pin `eab4189` to the current
-   `dd1aef7`), adopt the first, write data with the first release (members, roster
+   second one (for example, the kept `772f72f` archives and the current
+   `d3a7ba3` pin), adopt the first, write data with the first release (members, roster
    journal, media, outbox), then update to the second by steps 3 to 13.
 2. **The transfer mechanism chosen at U0**, including the refusal of an unsigned or
    untrusted copy.

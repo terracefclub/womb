@@ -150,7 +150,7 @@ across every inventory kind.
 |---|---|---|---|---|---|
 | Pair | no shape key | app and relay | both roles | yes | leases 1 to 5 |
 | Console probe | `"probeOnly": true` (original only) | relay | refused | refused | relay probes |
-| Single host | `"roles": ["app"]` (original only) | app | app only | refused | none yet |
+| Single host | `"roles": ["app"]` (original only) | app | app only | refused | [Lease 8](#lease-8-result-2026-12-18) |
 
 The single-host shape is for proving one installable app host on provider
 hardware, for example the production profile, without the relay. Its preview
@@ -163,10 +163,19 @@ boot), the binding and the disk pin, inspect and install in
 `replacement` phase are refused, so the lease ends with `cleanup`. For every
 shape, `retire-original` now also reads the original's reviewed input, review
 and dispatch files, and fails closed before deleting anything if one is missing
-or altered. The service proof in `infra/nixos/rehearsal_services.py` needs the
+or altered. For a pair, retirement and replacement both require the original
+service receipt for this run, the exact two server IDs, stopped writers,
+an idempotent bootstrap, distinct gateway and relay snapshot IDs, role
+signatures, repository and escrow input digests, and the protocol, PVC and
+deployment records consumed during recovery. A changed live server
+or IP ID blocks retirement. Final cleanup remains available for an interrupted
+create with no service receipt. These local evidence checks do not establish
+that storage is still readable. The replacement repeats the full repository
+read and compares the recorded identities before copying data.
+
+The service proof in `infra/nixos/rehearsal_services.py` needs the
 pair and refuses a single-host cohort. `relayType` stays in the input, as `appType` does for
-the probe, and is unused. This shape is tested offline only (unit and Pulumi
-mock tests); it has not been used at a provider.
+the probe, and is unused. [Lease 8](#lease-8-result-2026-12-18) used this shape on Hetzner.
 
 ## Lease 5 result (2026-11-20)
 
@@ -218,6 +227,62 @@ day, on one choice of server types. Not proven by this lease: anything in produc
 profile mode (`terrace.production`), ACME, the Keycloak administration tool, real
 data migration, cutover, alerting.
 
+## Lease 8 result (2026-12-18)
+
+Womb `2a2b448` ran the production app role on one disposable Hetzner
+CPX42 with `instance = "rehearsal"`. The previous release was
+`680ad56`. The signed release update installed the [website and CMS
+pin](https://github.com/terracefclub/womb/pull/101) at `d3a7ba3`.
+The run used synthetic state, a private CA, a restricted SSH path and
+a temporary SFTP repository on the Linux builder.
+
+| Test | Observed |
+| --- | --- |
+| Install and first boot | Installed from the RAM environment, booted from disk with the pinned operator key, checked rejected login paths and verified that writers stayed down until adoption. |
+| Adoption and backup | Delivered encrypted inputs, removed staging, adopted the host and migrated the CMS. The first backup took 34.4 seconds. A full off-host read passed. Verified the events page, CMS API and OIDC discovery over HTTPS. |
+| Reboot and update | Reached running in 35.5 seconds. A signed change activated in 9.6 seconds and rolled back in 4.2 seconds. |
+| Website release | Refused the change with the site up. Took a second backup in 35 seconds after stopping writes. The migration advanced from 11 to 12 ledger entries in 3.9 seconds. Repeating it applied nothing. The three HTTPS checks passed again. |
+| Spare signer and SSH | Refused the initrd change without boot activation. Booted the spare-signed generation, then restarted SSH on a separate change. Both sessions and the backup tunnel survived. The original key reconnected. |
+| Failure handling | A failing unit left its generation running. Explicit rollback recovered it. A failed bootloader update automatically restored the previous default and the reboot returned to the expected system in 35.6 seconds. |
+| Final state | All 13 host steps passed. No failed units remained. A full off-host restic read verified both snapshots. The last boot recorded one pre-authentication SSH reset, consistent with the banner probe closing early. Its source is unconfirmed. |
+
+The [driver exited 0](https://github.com/terracefclub/womb/issues/11#issuecomment-7847072376) at 16:45:22 UTC. Three absence reads confirmed removal
+of the temporary server, IP, firewall and SSH key. The independent inventory
+matched the baseline. The expiry timer was disarmed and the temporary
+repository and run credentials were removed. A further read at 16:45:25 UTC
+matched all 12 resource categories. Neither the public site nor the original
+server was changed. The builder had zero rehearsal guests, units, processes
+or open leases. All 62 driver and 31 host evidence hashes verified.
+
+This run did not replace a host, restore the latest release in the cloud,
+exercise an independent storage provider or test the relay and optional
+services. The [December 17 builder proof](https://github.com/terracefclub/womb/issues/11#issuecomment-7804293745)
+covers all-services recovery on VMs. [Lease 5](#lease-5-result-2026-11-20)
+covered cloud replacement on the older rehearsal profile. The next
+replacement drill needs a fresh plan and approval, the originals offline,
+and application checks against recovered data before enabling side effects.
+No production DNS or traffic changed.
+
+### Next replacement test
+
+1. Extend the **pair** driver in an isolated fixture and test interruption
+   at every boundary. The single-host approval cannot authorize this shape.
+   Keep a separate expiry guard, baseline inventory and cleanup allowance.
+2. Boot the app and relay with synthetic inputs. Record a persisted CMS
+   edit and media hash, a member's access and denial cases, OIDC signing
+   identity and a connected peer. Capture both role backups. Record the
+   timestamp of the last write covered by each.
+3. Fence the originals and verify they cannot accept writes. Only then
+   restore onto blank disks. Follow [restore promotion](restore-promotion.md)
+   with writer timers held. Verify the same data and identities, including
+   a peer reconnect and a denied action. Record elapsed outage and lost
+   writes. Verify optional services in the all-services suite separately
+   until their placement and backup ownership are part of this pair.
+4. Restore independently of the builder before claiming off-site recovery.
+   Test retention and explicit purge with disposable fixtures in separate
+   scopes. Repeat inventory and local cleanup checks on every exit,
+   including an interruption. Keep public DNS, payments and mail disabled.
+
 ## Production lease host (prepared for lease 6)
 
 The owner approved one more lease (lease 6) on 2026-11-26, to install the
@@ -225,9 +290,9 @@ The owner approved one more lease (lease 6) on 2026-11-26, to install the
 adoption, a reboot and the signed deploy path. **Lease 6 stopped at step 0.8a and lease 7 at step 1.2a** (see the [driver status](#production-lease-driver-lease-6)). What
 follows is the committed install side only. It has been evaluated and built on
 the Linux builder, and the [VM rehearsal](#vm-rehearsal-of-the-host-steps) installed
-and booted them and ran every host step against them; nothing of it has run at a
-provider. The provider side is the single-host cohort shape above
-(`"roles": ["app"]`, tested offline only) and the backup repository is the
+and booted them and ran every host step against them. The first provider
+installation is recorded in [Lease 8](#lease-8-result-2026-12-18). The provider
+side is the single-host cohort above (`"roles": ["app"]`) and the backup repository is the
 [throwaway SFTP repository](#throwaway-sftp-repository-for-the-production-lease-host)
 below (`infra/cloud/rehearsal_sftp.py prepare|start|status|stop|forward`; defaults
 7200 s runtime, 2048 MiB, 200000 entries); the host steps driver and its VM rehearsal
@@ -261,7 +326,7 @@ are the run's, passed at build time and never committed:
 | `runCa` | the run CA certificate, as a path |
 | `backupPort`, `backupHostKey` (`backupAddress`, default `127.0.0.1`) | the throwaway SFTP endpoint (`rehearsal_sftp.py`, below) as the host reaches it: the near end of the reverse SSH forward `rehearsal_sftp.py forward` prints, pinned to the endpoint's ed25519 host key (the `knownHosts` key in the receipt `start` prints). The repository is `sftp:terrace@<address>:app`, as that receipt names it; the known_hosts line is `[<address>]:<port> <key>`; the SFTP client key is the store's `backup/primary/sftp-key` (its public half from `terrace-secrets public app backup/primary/sftp-key`) |
 | `previousWebArchive`, `previousCmsArchive` | the kept `680ad56` release the host is installed at |
-| `webArchive`, `cmsArchive`, `tfcSource` | the pinned `dd1aef7` release it is updated to, and the TFC source at that pin for the identity contract |
+| `webArchive`, `cmsArchive`, `tfcSource` | the pinned release from `platform/website-release.json` and its TFC source for the identity contract |
 | `wombRevision` | optional, recorded in each manifest |
 
 Outputs: `install`, a JSON file naming the role, the disk device, and V0's
@@ -275,7 +340,7 @@ differs from the running system by its change alone:
 | --- | --- | --- | --- |
 | V0 | install | the production app at `680ad56` | installed by `rescue_install.py` |
 | V1 | plain switch, then rollback | an `/etc` marker | switch |
-| release | release change with migration | `680ad56` to `dd1aef7`, its migration list | switch; down until the CMS migration |
+| release | release change with migration | `680ad56` to the pinned release and its migration list | switch; down until the CMS migration |
 | V2 | boot into a new generation | one more initrd driver (`virtio_input`) | refuse without `--boot`, then `--boot` and a reboot |
 | V3 | a switch that restarts sshd | `services.openssh.settings.LogLevel = "VERBOSE"` (sshd's restart trigger is its config file) | switch, restarting sshd |
 | V4 | a failed switch | a unit wanted at boot that fails and restarts, as in the update drill | register the generation, switch, fail (exit 4): the new system runs, nothing is set back |
@@ -344,14 +409,14 @@ and a stand-in disk receipt at a documentation address: the plan passed
 and the pin carried it. The comparison of derivations with trunk showed every
 flake check, VM proof and rehearsal driver unchanged. Since then (2026-11-27) the
 install, the boot, DHCP on the production closure, every variant's activation and a
-backup to the SFTP endpoint ran in the VM rehearsal below; not run at a provider, and
+backup to the SFTP endpoint ran in the VM rehearsal below. At the provider,
 lease 6 stopped at step 0.8a and lease 7 at step 1.2a (see the lease driver status).
 
 ## Host steps driver
 
 `infra/nixos/lease_host_steps.py` carries out the lease 6 run sheet's host steps 2.1 to
 6 against one installed production app host over pinned SSH. The same program serves
-the VM rehearsal below and the lease: the lease wrapper (later work) adds only the
+the VM rehearsal below and the lease. The lease wrapper adds only the
 provider's create and teardown around it. Lease 6 was approved once on 2026-11-26 and
 stopped at step 0.8a; lease 7 stopped at step 1.2a.
 
@@ -634,8 +699,7 @@ One passing run, or a few, is not a failure rate.
 The production backup module accepts only an `sftp:` restic repository with a pinned known-hosts entry, so a lease
 that runs the production profile needs an SFTP repository the leased host can reach. `infra/cloud/rehearsal_sftp.py`
 provides one on the build machine for the length of the lease; `infra/cloud/rehearsal_sftp_probe.sh` proves its
-confinement. Lease 6 was approved once on 2026-11-26 and stopped at step 0.8a; lease 7 stopped at step 1.2a. Nothing here
-has touched a provider beyond their read-only listings.
+confinement. Lease 6 was approved once on 2026-11-26 and stopped at step 0.8a; lease 7 stopped at step 1.2a. The [Lease 8](#lease-8-result-2026-12-18) app host wrote to this endpoint.
 
 **Design.** The client key will sit on a rented machine on the public internet, so the endpoint must confine a
 holder of that key by construction, without root. A user-level `sshd` with `ForceCommand internal-sftp` cannot: there
@@ -721,8 +785,8 @@ Evidence is kept on the build machine, not in the repository.
 and evaluated on the build machine for the lease host of the unmerged lease-host change (the V0 system, repository
 `sftp:terrace@127.0.0.1:app`, port 22433, no failed assertion out of 1624): sshd sets no `AllowTcpForwarding`,
 `PermitListen` or `Match`, and `GatewayPorts` is `no`, so the OpenSSH defaults apply (forwarding on, remote forwards
-bound to the host's loopback). That evaluation is not the full production evaluation check. Nothing was exercised on
-a booted host.
+bound to the host's loopback). That evaluation is not the full production evaluation check. The later [Lease 8](#lease-8-result-2026-12-18) test
+verified a working reverse forward and both snapshots on the builder.
 
 ## Production lease driver (lease 6)
 
@@ -752,7 +816,7 @@ and nothing was created at the provider. The lease was consumed. Teardown step 7
 `steps.log` held no line for step 7.5. Both are corrected (below); the tests now parse every command the driver
 builds with the real argument parser of the tool it runs and check the combinations the tools' code requires (a
 `--source-sha` on every preview and create, `--review-sha` on a create, `--role` on a binding, the exact bounded unit
-name). No step from 1.2a on has run at the provider.
+name). At that point no step beyond 1.2a had run at the provider.
 
 **Step order 1.7 to 2.1 (changed after lease 7).** The wait after the installed boot used to test only that TCP 22
 answered. Step 1.7a returns when the provider accepts the reboot, not when the guest is down, so the RAM installer's
@@ -763,7 +827,7 @@ steps' own option list (`lease_host_steps.pinned_ssh_options`: the operator key,
 the one pinned installed host key, no other known-hosts file). The RAM installer has another host key, so it cannot
 satisfy it. Attempts start at least 7 s apart (OpenSSH's per-source penalties dropped a fifth quick probe in an
 earlier development run), the step's bound is 360 s, and ssh's output is discarded. Nothing is trusted before the
-pin. Not run at the provider.
+pin. [Lease 8](#lease-8-result-2026-12-18) passed this check on Hetzner.
 
 **Fixed choices.** CPX42 in nbg1, `debian-13` then kexec, one IPv4, no IPv6; the single-host cohort
 (`"roles": ["app"]`); the provider firewall allows TCP 22 from the build machine's /32 only; the lease expires at
@@ -1010,9 +1074,7 @@ unit read and every closing write; check the deletion cases, the G7 window at it
 re-check at arming with the timer's tail, G5 and G6 refusals, the open-lease refusals, root refusal, that the plan
 digest binds steps, teardown, tools and host steps, that no step is retried, that planted token and key values appear
 in no argument, environment, log or receipt, and that files outside the run directory (and behind links inside it)
-survive deletion; and check the bounded units against what `rehearsal_apply.require_run_unit` requires. Not
-verified: anything at a provider or a host, the real tools under the driver, `sudo` and `systemd-run` on the build
-machine, and the timings.
+survive deletion; and check the bounded units against what `rehearsal_apply.require_run_unit` requires. Provider behavior and timings require separate [live evidence](#lease-8-result-2026-12-18).
 
 **A possible false escalation that cannot be tested offline.** The driver calls a child "gone" only when its whole
 process group is verified gone, by signalling the group. A bounded writer step runs `sudo`, which may keep running

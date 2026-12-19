@@ -294,9 +294,10 @@ def content():
     print(f"Imported-content checks passed: {count} bounded assertions; news list, imported post, public body image and old-URL redirect.")
 
 
-def action_result(body):
+def action_result(status, body):
     # SvelteKit's enhanced form protocol: {"type": ..., "status": ..., "data": <serialized>}.
     result = json.loads(body)
+    check(status == result.get("status"))
     return result.get("type"), result.get("status"), str(result.get("data", ""))
 
 
@@ -309,8 +310,8 @@ HTML_OUTCOMES = [("limited", b"Too many applications from here"), ("received", b
 def apply(attempts, base=WEB, html=False):
     """Open the form for every attempt, wait out the minimum fill time, then submit each in order.
 
-    By default each post is what a browser with script sends (use:enhance): HTTP 200 carrying the action
-    result. With html=True it is a plain no-script form post: the action's own HTTP status and page.
+    SvelteKit 3 sends the action status with both the enhanced JSON response
+    and the plain HTML page. Check the status on each path.
     """
     global stage
     stage = ("application form through the gateway" if base == WEB else "application form on the private loopback port") + (" (no script)" if html else "")
@@ -338,8 +339,7 @@ def apply(attempts, base=WEB, html=False):
             # Fixed application wording only (never submitted values).
             results.append((status, next((label for label, text in HTML_OUTCOMES if text in body), "other")))
         else:
-            check(status == 200)
-            kind, code, _ = action_result(body)
+            kind, code, _ = action_result(status, body)
             results.append((kind, code))
     stage += f": results {results}"
     return results
@@ -429,8 +429,8 @@ def redeem(username=APPLICANT):
     for expected in [("success", 200, "accepted"), ("failure", 404, "invalid")]:
         status, headers, body = anonymous.request(WEB + "/join/", "POST", urllib.parse.urlencode({"token": link[1]}).encode(),
                                                   {"Content-Type": "application/x-www-form-urlencoded", "Origin": WEB, **ENHANCED})
-        kind, code, data = action_result(body)
-        check(status == 200 and (kind, code) == expected[:2] and expected[2] in data)
+        kind, code, data = action_result(status, body)
+        check((kind, code) == expected[:2] and expected[2] in data)
         private(headers)
     # The repeat as a no-script post: HTTP 404 and the refusal page.
     status, headers, body = anonymous.request(WEB + "/join/", "POST", urllib.parse.urlencode({"token": link[1]}).encode(),

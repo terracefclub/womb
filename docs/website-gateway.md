@@ -51,7 +51,7 @@ of their native modules.
 
 ## Disposable actual-bundle proof
 
-The check consumes the pinned `dd1aef7` web/CMS archives and **only three
+The check consumes the pinned `d3a7ba3` web/CMS archives and **only three
 hash-pinned, secret-free source files** from that TFC revision: the realm
 generator, shared client/role contract and pure production-input validator.
 Their hashes are checked before Nix-store copying; the source checkout and its
@@ -62,9 +62,9 @@ On the x86-64 Linux builder, under the shared heavy-job queue:
 
 ```sh
 BUILD_LOCK=/path/to/shared-heavy.lock platform/website-gateway-check \
-  /protected/releases/terrace-web-dd1aef7a06ddfa2a31a7cd215afe0f6f10b23191-linux-x64-gnu.tar.gz \
-  /protected/releases/terrace-cms-dd1aef7a06ddfa2a31a7cd215afe0f6f10b23191-linux-x64-gnu.tar.gz \
-  /source/tfc-at-dd1aef7a06ddfa2a31a7cd215afe0f6f10b23191
+  /protected/releases/terrace-web-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz \
+  /protected/releases/terrace-cms-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz \
+  /source/tfc-at-d3a7ba3a98a07517ad8efd3c7800e4f52777a878
 ```
 
 Two guests contain the actual immutable app pair and native PostgreSQL/Keycloak.
@@ -105,7 +105,7 @@ a body image on the public CMS origin is kept and a foreign one dropped, and the
 old URL answers 301 to the new path. Six `/apply/` submissions from the gateway
 guest, posted as a browser with script does (SvelteKit's enhanced form protocol),
 each forging a different `X-Forwarded-For` and `X-Real-IP`, give five accepts and
-a 429 action result (five applications stored). The same exhausted bucket gives the
+an HTTP 429 with a matching action status (five applications stored). The same exhausted bucket gives the
 same 429 on the private loopback port, and a no-script post into it gets HTTP 429
 and the limit page both through the gateway and on the loopback port, so the
 gateway passes the application's status through. From the second guest, six
@@ -113,7 +113,8 @@ no-script posts (the first forging the gateway guest's exhausted address) give
 HTTP 200 and the received page five times, then 429: a separate address has its
 own bucket and a forged header cannot move a client into another one. An editor approval writes the
 invitation mirror (`0600`, CMS account) with a `https://web.terrace.invalid/join/#…`
-link; redemption works once (a repeat is refused, as a no-script post with HTTP 404); the applicant's first sign-in links the application
+link. Redemption works once. Both enhanced and no-script retries return HTTP 404.
+The applicant's first sign-in links the application
 by verified email; an administrator offboards and erases the member, which
 withdraws and scrubs the application and closes member access. The mirror still
 names the applicant until the real sweep timer fires (a backdated persistent

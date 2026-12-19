@@ -130,9 +130,9 @@ change to the evaluation rules: `dhcpcd` was already on the allowlist of units
 wanted at boot, and the default `useDHCP` of every Hetzner variant in the check
 already started it. The evaluation check now also evaluates the production app
 on this module (no violation; DHCP, the virtio drivers, systemd-boot without
-firmware variables and the disk asserted). **The production profile has not
-booted on a provider or in a VM with this module**; see
-[cloud rehearsal](cloud-rehearsal.md#production-lease-host-prepared-for-lease-6).
+firmware variables and the disk asserted). The VM test and
+[Lease 8](cloud-rehearsal.md#lease-8-result-2026-12-18) booted the app role
+with this module in rehearsal mode.
 
 ## Invariants enforced at evaluation
 
@@ -268,10 +268,10 @@ host once, explicitly:
   (`the backup timers are still held ...; run terrace-production arm-timers first
   ...; nothing armed`) while the backup hold exists, so the order is enforced; on the
   relay, which has no sweep, it says so and does not fail. `terrace-production
-  status` prints one line per held group. **Nothing else reports a held timer**:
-  the markers never expire and the freshness timer that would report a missing
-  backup is held too, so a restored host on which `arm-timers` is never run takes
-  no scheduled backup and nothing alerts ([restore promotion](restore-promotion.md),
+  status` prints one line per held group. The [host health check](#host-health-check)
+  reports each held timer. The markers never expire and the freshness timer that
+  would report a missing backup is held too, so a restored host on which
+  `arm-timers` is never run takes no scheduled backup and nothing alerts ([restore promotion](restore-promotion.md),
   step 21). The other writer timers (`writerTimers`: the identity health check in
   `app.nix`, the TLS expiry check and, in ACME mode, renewal added by `tls.nix`, the
   temporary-administrator check added by `identity-admin.nix`) are armed by the
@@ -290,6 +290,30 @@ running, the command names it and stops; fix the cause and **run the same adopt
 command again**: while `adopting` says `new`, `adopt --new` resumes instead of
 refusing the database its first attempt created. `terrace-production status`
 shows an unfinished adoption.
+
+## Host health check
+
+On a host running this production profile, run `sudo terrace-production health`
+from its operator shell. Use it before and after host changes. Each systemd
+query has a 3-second timeout and the backup age query has a 5-second timeout,
+with a further second for forced termination of each. Output is limited to the
+profile role, configured unit names, and fixed verdicts.
+
+- Exit `0` means adoption is complete, the production target, role's writers
+  and configured timers are active, and every enabled backup target has a fresh
+  local success record. On the app role this also requires a successful
+  completed run of the local Keycloak readiness timer's service.
+- Exit `1` means a required check failed or its evidence was unavailable. A CMS
+  migration gate that leaves the CMS or website down causes this exit too. If
+  the identity check is pending, rerun after the timer service completes.
+- Exit `3` means the remaining checks passed and one or more restore-held timers
+  are inactive as intended. While the backup hold is set, backup age is deferred
+  to the [restore promotion procedure](restore-promotion.md).
+
+The command reads systemd state and local backup success records. Public
+routing, signed-in access and remote restore are separate checks. Rerun the
+mocked tests from a clean repository checkout with
+`direnv exec . python3 -B tests/platform/test_terrace_production.py -v`.
 
 ## Cold start of a new deployment
 
@@ -435,7 +459,7 @@ path, the private module also sets `terrace.production.deploy.trustedKeys`, and
 the built toplevel reaches an installed host by
 `platform/production/terrace-deploy.sh` ([host updates](host-updates.md#15-the-deploy-path-option-1-of-u0-opt-in)).
 
-For the one provider lease the owner approved on 2026-11-26, the committed
+For single-host app rehearsals, the committed
 builder `infra/nixos/lease-host.nix` composes this same file with the Hetzner
 hardware module and a lease host module (`instance = "rehearsal"`, `.invalid`
 names, a run CA, two deploy keys) from run inputs, and builds the install
@@ -494,9 +518,9 @@ changed. The relay role was then booted only in that VM proof (secrets, an
 unreachable-repository refusal and the named override, adoption, Headscale,
 HTTPS, redirect, backup); since then the restore promotion drill (2026-11-25)
 also replaced and rebooted it in a VM, and the update drill updated and rolled
-it back in a VM. It has never run on a provider. Not proven: a real provider
-host, real DNS and certificates, real secret values or an escrow retrieval with
-the owner. Since `bb0d526` (a test-only fix, PR 55) the production VM proof has
+it back in a VM. [Lease 8](cloud-rehearsal.md#lease-8-result-2026-12-18) ran only the app role on a provider. The production
+relay on a provider, real DNS and certificates, production secrets and escrow
+retrieval with the owner remain unverified. Since `bb0d526` (a test-only fix, PR 55) the production VM proof has
 200 assertions; the figure above is the dated run at `cbf129f`. The VM proofs
 give the expiry check an explicit trust anchor file, so the default system
 trust store path of `terrace-tls check` is not exercised by any VM proof

@@ -18,6 +18,7 @@ import tempfile
 import time
 
 import rehearsal_lease as lease
+from rehearsal_lease import parse_json
 import rehearsal_timer as timer
 
 
@@ -56,19 +57,6 @@ def phase_targets(phase, run, *, probe_only=False, single_app=False):
     return {urn_prefix + RESOURCE_TYPES[name][1] + "::" + name:
             (RESOURCE_TYPES[name][0], f"{prefix}-{name}" if phase == "foundation" else f"{prefix}-{phase}-{name}")
             for name in names}
-
-
-def parse_json(data):
-    def unique(pairs):
-        result = dict(pairs)
-        if len(result) != len(pairs):
-            raise lease.Rejected("duplicate JSON key")
-        return result
-
-    def invalid(_value):
-        raise lease.Rejected("invalid JSON constant")
-
-    return json.loads(data, object_pairs_hook=unique, parse_constant=invalid)
 
 
 def validate_preview(digest, phase, run, provider_version, *, probe_only=False, single_app=False):
@@ -280,7 +268,7 @@ def expected_before(api, manifest, directory, phase, config):
         if not receipts:
             raise lease.Rejected("original absence missing")
         receipt = read_json(receipts[-1])
-        original = read_json(directory / "original-created.json")
+        original = lease.require_retirement_scope(directory, manifest)
         if (receipt["run"] != manifest["run"] or receipt["phase"] != "original"
                 or receipt["baselinePreserved"] is not True or receipt["absenceReads"] != 3
                 or receipt["unresolvedDispatches"] != []
