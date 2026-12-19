@@ -70,8 +70,8 @@ class RunnerTests(unittest.TestCase):
                         "def record(pids):\n records=[{'pid':p,'start':Path(f'/proc/{p}/stat').read_text().split(') ',1)[1].split()[19]} for p in pids]\n open(os.environ['RECORD'],'w').write(json.dumps(records))\n" + body)
         path.chmod(0o700)
 
-    def start(self, **changes):
-        child = subprocess.Popen([str(RUNNER), "synthetic-check"], env={**self.env, **changes},
+    def start(self, *arguments, **changes):
+        child = subprocess.Popen([str(RUNNER), *(arguments or ("synthetic-check",))], env={**self.env, **changes},
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.children.append(child)
         return child
@@ -100,7 +100,23 @@ class RunnerTests(unittest.TestCase):
         args = json.loads(self.record.read_text())
         self.assertEqual(args[0:2], ["build", "synthetic-check"])
         self.assertEqual(args[args.index("--timeout") + 1], "2")
+        self.assertEqual(args[args.index("--cores") + 1], "2")
         self.assertIn("--no-link", args)
+        self.unlocked()
+
+    def test_cold_mode_uses_fixed_resources_for_only_the_pinned_server(self):
+        self.fake("open(os.environ['RECORD'],'w').write(json.dumps(sys.argv[1:]))\n")
+        code, _, _ = self.result(self.start("--warm-vaultwarden", CHECK_BUILD_TIMEOUT="1", CHECK_CORES="99"))
+        self.assertEqual(code, 0)
+        args = json.loads(self.record.read_text())
+        self.assertEqual(args[:3], ["build", "--impure", "--expr"])
+        self.assertIn("(import ./vaultwarden/release.nix { inherit pkgs; }).server", args[3])
+        for flag, expected in [("--cores", "8"), ("--max-jobs", "1"), ("--timeout", "1800")]:
+            self.assertEqual(args[args.index(flag) + 1], expected)
+        self.record.unlink()
+        code, _, _ = self.result(self.start("--warm-vaultwarden", "arbitrary-target"))
+        self.assertEqual(code, 2)
+        self.assertFalse(self.record.exists())
         self.unlocked()
 
     def test_optional_out_link_roots_the_result_in_a_private_directory(self):

@@ -38,6 +38,8 @@ jobs:
           python3 -B tests/platform/test_terrace_deploy.py -v
           python3 -B tests/platform/test_promotion_drill.py -v
           python3 -B tests/platform/test_release_audit.py -v
+          python3 -B platform/test-run-check.py -v
+          python3 -B platform/rehearsal/test-full.py -v
           python3 -B tests/platform/test_source_inventory.py -v
           python3 -B tests/platform/test_headscale_package.py -v
           python3 -B tests/platform/test_upstream_drift.py -v
@@ -47,5 +49,7 @@ jobs:
           python3 -B tests/platform/test_website_load_check.py -v
           python3 -B tests/platform/test_https_probe.py -v
           python3 -B tests/platform/test_monitor_incidents.py -v
+          python3 -B tests/platform/test_monitor_collect.py -v
+          python3 -B tools/monitor_collect.py --help
       - name: Run the pinned contract environment
         run: python3 tools/github-ci.py "${{ matrix.job }}"

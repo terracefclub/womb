@@ -9,6 +9,14 @@ import sys
 import time
 
 
+VAULTWARDEN_SERVER = '''
+let
+  platform = builtins.getFlake (toString ./.);
+  pkgs = import platform.inputs.nixpkgs { system = "x86_64-linux"; };
+in (import ./vaultwarden/release.nix { inherit pkgs; }).server
+'''
+
+
 def bounded(name, default, maximum):
     value = os.environ.get(name, str(default))
     if not value.isascii() or not value.isdigit() or not 1 <= int(value) <= maximum:
@@ -64,12 +72,21 @@ def stop_group(child, grace):
 
 
 def main():
-    if sys.platform != "linux" or not sys.argv[1:]:
+    arguments = sys.argv[1:]
+    if sys.platform != "linux" or not arguments:
         raise ValueError()
-    seconds = bounded("CHECK_TIMEOUT", 1800, 14400)
-    build_seconds = bounded("CHECK_BUILD_TIMEOUT", min(900, seconds), seconds)
-    grace = bounded("CHECK_STOP_GRACE", 30, 60)
-    lock_seconds = bounded("BUILD_LOCK_TIMEOUT", 3600, 28800)
+    if arguments[0] == "--warm-vaultwarden":
+        if len(arguments) != 1:
+            raise ValueError()
+        # Only the exact pinned server gets the cold-build resources.
+        arguments = ["--impure", "--expr", VAULTWARDEN_SERVER]
+        lock_seconds, seconds, build_seconds, grace, cores = 900, 2100, 1800, 30, 8
+    else:
+        seconds = bounded("CHECK_TIMEOUT", 1800, 14400)
+        build_seconds = bounded("CHECK_BUILD_TIMEOUT", min(900, seconds), seconds)
+        grace = bounded("CHECK_STOP_GRACE", 30, 60)
+        lock_seconds = bounded("BUILD_LOCK_TIMEOUT", 3600, 28800)
+        cores = 2
     lock_path = os.environ.get("BUILD_LOCK", "")
     if not os.path.isabs(lock_path):
         raise ValueError()
@@ -108,8 +125,8 @@ def main():
                 time.sleep(0.1)
         if cancelled:
             return 128 + cancelled
-        command = ["nix", "build", *sys.argv[1:], "--timeout", str(build_seconds),
-                   "--max-jobs", "1", "--cores", "2", "--option", "builders", "",
+        command = ["nix", "build", *arguments, "--timeout", str(build_seconds),
+                   "--max-jobs", "1", "--cores", str(cores), "--option", "builders", "",
                    "--option", "post-build-hook", "", "-L", "--print-out-paths",
                    *(["--out-link", out_link] if out_link else ["--no-link"])]
         child = subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True, close_fds=True)

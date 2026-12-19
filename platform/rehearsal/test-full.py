@@ -211,6 +211,93 @@ class DriverRoot(unittest.TestCase):
             with self.subTest(root=link_to), popen, self.assertRaises(RuntimeError):
                 full.warm(run, run_id, self.args, '/synthetic/lock')
 
+    def cold_build(self, run, *, fail=None, timed_out=False):
+        vaultwarden = self.store / 'vaultwarden-output'
+        (vaultwarden / 'bin').mkdir(parents=True, exist_ok=True)
+        (vaultwarden / 'bin/vaultwarden').write_text('synthetic')
+        calls, stopped = [], []
+        test = self
+
+        class Child:
+            def __init__(self, command, env, stdout, **_kwargs):
+                self.phase = Path(env['CHECK_OUT_LINK']).name
+                self.returncode = None
+                calls.append((self.phase, command, env))
+                if self.phase == 'driver-root':
+                    test.assertEqual((run / 'vaultwarden-root').resolve(strict=True), vaultwarden)
+                output = vaultwarden if self.phase == 'vaultwarden-root' else test.output
+                stdout.write(str(output).encode())
+                os.symlink(output, env['CHECK_OUT_LINK'])
+
+            def wait(self, timeout=None):
+                if self.phase == fail and timed_out and self.returncode is None:
+                    raise subprocess.TimeoutExpired(self.phase, timeout)
+                if self.returncode is None:
+                    self.returncode = int(self.phase == fail)
+                test.assertEqual(timeout, 65 if self.phase in stopped else 3070)
+                return self.returncode
+
+            def poll(self):
+                return self.returncode
+
+            def terminate(self):
+                stopped.append(self.phase)
+                self.returncode = -signal.SIGTERM
+
+        return patch.object(full.subprocess, 'Popen', Child), calls, stopped
+
+    def test_all_services_warms_exact_server_and_holds_its_root_through_driver_build(self):
+        self.args.all_services = True
+        build, calls, stopped = self.cold_build(self.run)
+        with build:
+            self.assertEqual(full.warm(self.run, self.run_id, self.args, '/synthetic/lock'), str(self.driver))
+        self.assertEqual([phase for phase, *_ in calls], ['vaultwarden-root', 'driver-root'])
+        _, warm_command, warm_env = calls[0]
+        self.assertEqual(warm_command[1:], ['--warm-vaultwarden'])
+        self.assertEqual(warm_env['BUILD_LOCK'], '/synthetic/lock')
+        self.assertEqual(calls[1][1][-4:], ['--arg', 'withApplications', 'true', 'driver'])
+        self.assertNotIn('withRelayUpgrade', calls[1][1])
+        limits = ('BUILD_LOCK', 'BUILD_LOCK_TIMEOUT', 'CHECK_TIMEOUT', 'CHECK_BUILD_TIMEOUT')
+        self.assertEqual(tuple(calls[1][2][key] for key in limits), ('/synthetic/lock', '1200', '1800', '1200'))
+        self.assertEqual(stopped, [])
+        self.assertFalse(os.path.lexists(self.run / 'vaultwarden-root'))
+        self.assertEqual((self.run / 'driver-root').resolve(strict=True), self.output)
+        self.assertTrue((self.run / 'vaultwarden-build.log').is_file())
+
+    def test_combined_relay_upgrade_passes_its_flags_only_to_driver_build(self):
+        self.args.all_services = True
+        self.args.relay_peers = True
+        self.args.relay_upgrade = True
+        build, calls, _ = self.cold_build(self.run)
+        with build:
+            full.warm(self.run, self.run_id, self.args, '/synthetic/lock')
+        (_, prewarm, _), (_, driver, _) = calls
+        self.assertEqual(prewarm[1:], ['--warm-vaultwarden'])
+        for option in ('withApplications', 'withRelayPeers', 'withRelayUpgrade'):
+            index = driver.index(option)
+            self.assertEqual(driver[index - 1:index + 2], ['--arg', option, 'true'])
+
+    def test_cold_build_failure_never_starts_driver_and_releases_server_root(self):
+        self.args.all_services = True
+        for timed_out in (False, True):
+            run, run_id = create_run(self.base)
+            build, calls, stopped = self.cold_build(run, fail='vaultwarden-root', timed_out=timed_out)
+            error = subprocess.TimeoutExpired if timed_out else RuntimeError
+            with self.subTest(timed_out=timed_out), build, self.assertRaises(error):
+                full.warm(run, run_id, self.args, '/synthetic/lock')
+            self.assertEqual([phase for phase, *_ in calls], ['vaultwarden-root'])
+            self.assertEqual(stopped, ['vaultwarden-root'] if timed_out else [])
+            self.assertFalse(os.path.lexists(run / 'vaultwarden-root'))
+            self.assertFalse((run / 'build.log').exists())
+
+    def test_driver_failure_releases_the_successfully_warmed_server_root(self):
+        self.args.all_services = True
+        build, calls, _ = self.cold_build(self.run, fail='driver-root')
+        with build, self.assertRaises(RuntimeError):
+            full.warm(self.run, self.run_id, self.args, '/synthetic/lock')
+        self.assertEqual([phase for phase, *_ in calls], ['vaultwarden-root', 'driver-root'])
+        self.assertFalse(os.path.lexists(self.run / 'vaultwarden-root'))
+
     def execute(self, warm_roots=True, containment=None):
         """Run execute with a fake build and containment; return the run directory."""
         def warm(run, run_id, _args, _lock):
@@ -473,6 +560,23 @@ class FailedRunPurge(unittest.TestCase):
         receipt = json.loads((self.run / 'receipt.json').read_text())
         self.assertEqual((receipt['complete'], receipt['syntheticStatePurged'], receipt['purgedIncomplete']), (False, True, True))
         self.assertEqual(self.sentinel.read_text(), 'retained')
+
+    def test_failed_run_purge_removes_only_the_two_warmup_symlinks(self):
+        for name in ('vaultwarden-root', 'driver-root'):
+            (self.run / name).symlink_to(self.sentinel)
+        full.purge(self.run, True, failed=True)
+        for name in ('vaultwarden-root', 'driver-root'):
+            self.assertFalse(os.path.lexists(self.run / name))
+        self.assertEqual(self.sentinel.read_text(), 'retained')
+
+    def test_non_symlink_vaultwarden_root_refuses_before_any_deletion(self):
+        (self.run / 'driver-root').symlink_to(self.sentinel)
+        (self.run / 'vaultwarden-root').write_text('retain')
+        with self.assertRaises(ValueError):
+            full.purge(self.run, True, failed=True)
+        self.assertTrue((self.run / 'driver-root').is_symlink())
+        self.assertEqual((self.run / 'vaultwarden-root').read_text(), 'retain')
+        self.assert_preserved()
 
     def test_run_that_failed_before_its_guardian_started(self):
         # No runtime record: nothing in /tmp is touched, not even a directory that looks like the run's.
