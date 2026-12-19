@@ -42,5 +42,13 @@ direnv exec . python3 -B infra/cloud/test_rehearsal_pair_hold.py -v
 
 The test uses local systemd command substitutes and a synthetic provider and
 SSH runner. It also calls the real locked retirement gate with that fixture
-to check that a stale or invalid hold produces no provider delete. Live SSH
-and Linux systemd replies have yet to be exercised.
+to check that a stale or invalid hold produces no provider delete.
+
+The [production promotion drill](restore-promotion.md#5-the-promotion-drill)
+separately runs the exact shell probe against real Linux systemd on the
+original app after the final backup and on the restored relay after its reboot.
+It rejects an active target, waits for maintenance jobs to finish after
+stopping their timers, then requires two matching observations. The original
+relay is deliberately lost. The drill invokes the probe inside the guests.
+A locked remote check of both original hosts over SSH during cloud retirement
+remains untested.

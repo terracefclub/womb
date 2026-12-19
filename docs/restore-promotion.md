@@ -34,8 +34,9 @@ Terms, each defined once:
   PostgreSQL cluster. Nothing in it is live.
 - **Reconciliation**: the restore tool's comparison of the restored database row
   counts, file hashes and SQLite checks against the manifests written at backup
-  time. It proves the restore equals what the backup captured; it cannot prove
-  the backup was complete or recent.
+  time. This verifies the captured content. Section 5 separately checks the
+  file set against a manifest fetched directly from each synthetic host.
+  Neither check establishes the freshness of a scheduled backup.
 - **Writer**: any service or timer that changes stored state (PostgreSQL,
   Keycloak, nginx, the CMS, the website, Headscale, backup timers, the sweep
   timer). **Adoption** (`terrace-production adopt`): the one command that starts
@@ -71,7 +72,9 @@ Two cases differ at the start only:
   03:15; the proposed 24 hour target is unmeasured) and that snapshot was taken
   without quiescing writers. Its database and media files can disagree
   ([backups](backups.md#what-runs-and-its-resource-bounds), "Consistency"; runbook 7.9 is
-  "NOT YET BUILT"). No rehearsal has restored from such a snapshot.
+  "NOT YET BUILT"). The drill in section 5 restores a relay snapshot taken
+  with Headscale running. Recovery of an app snapshot taken during concurrent
+  database and media writes remains untested.
 
 ### 1.2 What must exist before starting
 
@@ -421,7 +424,9 @@ after a *successful* restore and before adoption has finished: adoption needs it
 Relay: the same command on the replacement relay.
 
 **D3.** The owner reads `reconciliation.txt` (it holds no row data) and says go or
-no-go. Reconciliation is only as good as the backup's own manifests.
+no-go. Check for missing inputs separately. Reconciliation alone relies on
+the backup's own manifests. The file comparison in section 5 is an additional
+check exercised with synthetic data.
 
 ### Part D. Load into live paths while nothing writes
 
@@ -1085,11 +1090,12 @@ the decision points, and `PROMOTION-CHECKS` with every assertion's label.
 
 **Status.** The drill runs by hand on the build machine; it is **not in CI**
 (CI runs only `tests/platform/test_promotion_drill.py`). The paired-loss run on 2026-12-19 with website
-`d3a7ba3` passed 238 assertions in 709.78 seconds. While both original disks
-were unavailable, the operator checked and restored the app repository in
-2.16 seconds and the relay repository in 1.48 seconds. Those times use small
-synthetic fixtures and local storage on the operator VM. They exclude host
-installation, service recovery and WAN transfer. All guests shut down.
+`d3a7ba3` passed 248 assertions in 679.65 seconds. While both original disks
+were unavailable, the operator verified all 16 app files in 3.34 seconds and
+all seven relay files in 3.32 seconds. Those two measurements include
+export, repository checks, restore and comparison on the operator VM with
+small synthetic fixtures. They exclude host installation, service recovery
+and WAN transfer. All guests shut down.
 
 The earlier sequential drill passed five times out of five (2026-11-25, Womb `f5fd61c`, separate builds of one
 derivation, 230 assertions each, about 11 minutes each); five passes are not a
@@ -1153,10 +1159,15 @@ are set up first. The drill quiesces the app and takes a final backup, then
 powers it off and sets its disk aside. It crashes the relay after a backup with
 Headscale running and deletes its disk. Before either replacement boots, the
 operator uses escrow to locate each exact snapshot by host, tag and full ID.
-It reads both repositories in full and verifies restores in a clean directory
-without a cache. It checks the CMS and Keycloak dumps and Headscale database
-are present, compares media, outbox and Headscale key hashes with the originals,
-then removes the restored copies and verifies the repositories are unchanged.
+For each role it exports a copy of the encrypted repository, runs a cacheless
+full-data check and verifies a restore to a clean directory. The
+[snapshot reader](../infra/cloud/rehearsal-pair-reader.md) compares every
+restored file and its digest against the manifest fetched from the writer
+over host-key-pinned SSH before disk loss. This checks the captured set,
+including the application dumps and relay data. The operator removes the
+temporary copies and checks the original repositories stayed unchanged.
+The operator and storage share a guest on the same builder. This does not
+demonstrate geographic separation or recovery after loss of the builder.
 
 Each role follows the procedure in order. The app completes a planned replacement
 through D5. The relay follows the lost-original path through D5, including a
