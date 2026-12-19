@@ -43,6 +43,44 @@ host (unit tests: `python3 -B infra/nixos/test_lease_host_steps.py -v`), and
 [host steps driver](../../docs/cloud-rehearsal.md#host-steps-driver) and
 [VM rehearsal](../../docs/cloud-rehearsal.md#vm-rehearsal-of-the-host-steps).
 
+### Production relay lease manifest
+
+Run the relay-only evaluation on the Linux builder from a clean checkout.
+It forces the install derivation and checks the production role, UEFI disk,
+SSH, adoption, restored timer holds, manual TLS and SFTP pin without a build.
+
+```sh
+direnv exec . nix eval --impure --raw --file infra/nixos/lease-relay-eval-check.nix
+```
+
+`lease-relay-host.nix` composes the same production relay and Hetzner hardware
+used by `production-config.nix`. It uses `relay.terrace.invalid` and
+`nodes.terrace.invalid`. The DERP advertisement uses a documentation IPv4.
+The lease needs a private HTTPS path for synthetic clients and an SSH-only
+provider ingress policy. This profile supplies neither an external DERP proof
+nor a provider action.
+
+Supply a private Nix attrset with `disk` from the verified whole-disk scope,
+`operatorKeys`, public `escrowRecipient`, two public `deployKeys`, and the
+public `runCa` as a Nix path. Set `backupRepository` to the approved disposable
+`sftp:USER@HOST:RUN/relay` repository, `backupPort` to its exact port and
+`backupHostKey` to its independently pinned ed25519 public key. Use a relative
+path ending in `relay`. The installed leaf certificate, its key, the repository
+password and the SFTP private key are delivered through the production secrets
+store. `wombRevision` is optional manifest metadata.
+
+To prebuild only the relay install manifest on the Linux builder, use the
+shared build lock and a private output path.
+
+```sh
+direnv exec . flock "$BUILD_LOCK" nix build --impure --out-link "$RUN/relay-lease" \
+  --expr '(import ./infra/nixos/lease-relay-host.nix (import /absolute/private/relay-inputs.nix)).install'
+```
+
+That manifest has role `relay` and gives the existing `lease_install_plan.py`
+the system, Disko script and installer for that role. A live pair adapter and a
+separately approved lease are still required to provision or install it.
+
 ## Independent recovery relay
 
 Use the `cloud-disk` export when composing the disk layout with a separately
