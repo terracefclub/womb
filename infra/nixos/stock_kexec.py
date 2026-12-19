@@ -341,32 +341,46 @@ def bounded_run(argv, seconds):
     """Run argv with at most RAM_OUTPUT_LIMIT bytes per stream.
 
     Returns ("done", code, stdout, stderr), ("timeout", elapsed) or ("overflow",)."""
-    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
-                                   start_new_session=True)
-        start = time.monotonic()
-        try:
-            while process.poll() is None:
-                if time.monotonic() - start >= seconds:
-                    return "timeout", time.monotonic() - start
-                if max(os.fstat(stdout.fileno()).st_size,
-                       os.fstat(stderr.fileno()).st_size) > RAM_OUTPUT_LIMIT:
-                    return ("overflow",)
-                time.sleep(0.05)
-        finally:
-            if process.poll() is None:
-                try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                process.wait(timeout=5)
-        streams = []
-        for stream in (stdout, stderr):
-            stream.seek(0)
-            streams.append(stream.read(RAM_OUTPUT_LIMIT + 1))
-        if max(map(len, streams)) > RAM_OUTPUT_LIMIT:
-            return ("overflow",)
-        return "done", process.returncode, *streams
+    stopping = False
+
+    def stop(_signum, _frame):
+        nonlocal stopping
+        stopping = True
+
+    # The lease supervisor signals this wrapper's group. SSH is in its own
+    # session, so reap it here before returning to the supervisor.
+    old_term = signal.signal(signal.SIGTERM, stop)
+    try:
+        with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+            process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
+                                       start_new_session=True)
+            start = time.monotonic()
+            try:
+                while process.poll() is None:
+                    install.require(not stopping, "RAM probe interrupted")
+                    if time.monotonic() - start >= seconds:
+                        return "timeout", time.monotonic() - start
+                    if max(os.fstat(stdout.fileno()).st_size,
+                           os.fstat(stderr.fileno()).st_size) > RAM_OUTPUT_LIMIT:
+                        return ("overflow",)
+                    time.sleep(0.05)
+            finally:
+                if process.poll() is None:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait(timeout=5)
+            install.require(not stopping, "RAM probe interrupted")
+            streams = []
+            for stream in (stdout, stderr):
+                stream.seek(0)
+                streams.append(stream.read(RAM_OUTPUT_LIMIT + 1))
+            if max(map(len, streams)) > RAM_OUTPUT_LIMIT:
+                return ("overflow",)
+            return "done", process.returncode, *streams
+    finally:
+        signal.signal(signal.SIGTERM, old_term)
 
 
 def ram_attempt(ssh, seconds):
