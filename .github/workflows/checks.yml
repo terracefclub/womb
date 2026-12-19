@@ -34,6 +34,7 @@ jobs:
           python3 -B infra/cloud/test_rehearsal_production_transition.py -v
           python3 -B infra/cloud/test_rehearsal_production_provider.py -v
           python3 -B infra/cloud/test_rehearsal_pair_guard.py -v
+          python3 -B infra/cloud/test_rehearsal_pair_install.py -v
           python3 -B infra/cloud/test_rehearsal_pair_restic.py -v
           python3 -B infra/nixos/test_lease_install_plan.py -v
           python3 -B infra/nixos/test_lease_host_steps.py -v
