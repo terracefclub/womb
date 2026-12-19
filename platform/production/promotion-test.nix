@@ -509,6 +509,54 @@ in {
         original_disk.rename(retired)
         ok(retired.exists() and not original_disk.exists(), "step 3: original powered off and its disk out of the way")
 
+    # ---------------- Relay: the original is lost (Part A without step 2) ----------------
+
+    with subtest("relay, steps 1 and 3: the original is lost; its newest snapshot was taken while it ran"):
+        # Item 11, relay only: a scheduled-style backup with Headscale and nginx running.
+        ok(state(relay, "headscale.service", "ActiveState") == "active", "item 11: Headscale running during the backup")
+        relay.succeed("systemctl start terrace-backup.service", timeout=300)
+        keep["relay snapshot"] = max(terrace_group(raw_snapshots(relay), "relay"), key=lambda s: s["time"])["id"]
+        decisions["D1 relay"] = "drill: original lost, no final backup (synthetic; not the owner's decision)"
+        # Lost: the VM is cut off without a shutdown and its disk deleted, the nearest a VM has to a host that is gone.
+        relay.crash()
+        relay_disk = disk(relay)
+        relay_disk.unlink()
+        ok(not relay_disk.exists(), "step 3: the relay original is gone (crashed, disk deleted)")
+
+    with subtest("operator: recover both snapshots while both original disks are unavailable"):
+        ok(not original_disk.exists() and not relay_disk.exists(), "neither host has a boot disk")
+        for role, repository, snapshot in [
+            ("app", "repository", keep["final snapshot"]),
+            ("relay", "relay-repository", keep["relay snapshot"]),
+        ]:
+            with timed(role + " independent recovery"):
+                listed = terrace_group(operator_snapshots(repository, role), role)
+                ok(re.fullmatch("[0-9a-f]{64}", snapshot) is not None and
+                   [s["id"] for s in listed if s["id"] == snapshot] == [snapshot],
+                   role + ": exact terrace snapshot found from escrow")
+                fingerprint_before = repository_fingerprint(repository)
+                password = "/dev/shm/drill-recovery-password"
+                target = "/root/drill-recovery"
+                reader = f"RESTIC_PASSWORD_FILE={password} restic --no-cache --no-lock -r /home/restic/{repository}"
+                operator.succeed(f"test ! -e {password} && mkdir -m 0700 {target}")
+                try:
+                    repository_password(role, password)
+                    operator.succeed(f"{reader} check --read-data >/dev/null 2>&1", timeout=600)
+                    operator.succeed(f"{reader} restore --verify {snapshot} --target {target} >/dev/null 2>&1", timeout=600)
+                    if role == "app":
+                        operator.succeed(f"test -s {target}{dumps}/postgresql/terrace_cms.dump && test -s {target}{dumps}/postgresql/keycloak.dump")
+                        for name, root in [("media", MEDIA), ("outbox", OUTBOX)]:
+                            expected = [line for line in before[name].splitlines() if re.match("^[0-9a-f]{64}  ", line)]
+                            actual = operator.succeed(f"cd {target}{root} && find . -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum").splitlines()
+                            ok(bool(expected) and actual == expected, "operator restored original " + name + " bytes")
+                    else:
+                        operator.succeed(f"test -s {target}{dumps}/sqlite/headscale.sqlite")
+                        keys = operator.succeed(f"cd {target}/var/lib/headscale && sha256sum noise_private.key derp_server_private.key").strip()
+                        ok(keys == keep["relay keys"], "operator restored both original Headscale keys")
+                finally:
+                    operator.succeed(f"rm -f {password} && rm -rf {target}")
+                ok(repository_fingerprint(repository) == fingerprint_before, role + ": operator left repository bytes unchanged")
+
     with subtest("app, step 4: new host key and re-key of the store from escrow; same values"):
         plain = op(f"sops decrypt --output-type json {STORE}/hosts/app/secrets.sops.json | jq -S -c . | sha256sum").strip()
         step4 = lines("step04-rekey", "app")
@@ -731,20 +779,6 @@ in {
             row = [line for line in timers.splitlines() if unit in line]
             ok(len(row) == 1 and re.match(r"[A-Z][a-z]{2} [0-9]{4}-[0-9]{2}-[0-9]{2} ", row[0]) is not None, f"D5 worked: list-timers shows a next run for {unit}")
         ok(app.succeed(d5[0]).strip().splitlines() == ["Already armed: nothing to arm.", EVERY], "D5: arm-timers --in-service repeated")
-
-    # ---------------- Relay: the original is lost (Part A without step 2) ----------------
-
-    with subtest("relay, steps 1 and 3: the original is lost; its newest snapshot was taken while it ran"):
-        # Item 11, relay only: a scheduled-style backup with Headscale and nginx running.
-        ok(state(relay, "headscale.service", "ActiveState") == "active", "item 11: Headscale running during the backup")
-        relay.succeed("systemctl start terrace-backup.service", timeout=300)
-        keep["relay snapshot"] = max(raw_snapshots(relay), key=lambda s: s["time"])["id"]
-        decisions["D1 relay"] = "drill: original lost, no final backup (synthetic; not the owner's decision)"
-        # Lost: the VM is cut off without a shutdown and its disk deleted, the nearest a VM has to a host that is gone.
-        relay.crash()
-        relay_disk = disk(relay)
-        relay_disk.unlink()
-        ok(not relay_disk.exists(), "step 3: the relay original is gone (crashed, disk deleted)")
 
     with subtest("relay, steps 4 to 6: re-key, first boot, push, verify, marker"):
         plain = op(f"sops decrypt --output-type json {STORE}/hosts/relay/secrets.sops.json | jq -S -c . | sha256sum").strip()
