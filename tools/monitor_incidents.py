@@ -196,7 +196,11 @@ def validate_state(state, mode, monitor):
     if hold is not None:
         if mode != "evaluate" or (hold != [] and not (valid_hold(hold) and hold[0] <= observed_at)):
             raise ValueError
-    pending = state.get("pending_events", [])
+    validate_events(state.get("pending_events", []), mode, monitor, subjects, sequence, observed_at)
+
+
+def validate_events(pending, mode, monitor, subjects, sequence=2**53 - 1, observed_at=2**53 - 1):
+    """Validate the same ordered events in a local queue or a delivered batch."""
     if not isinstance(pending, list) or len(pending) > 4096:
         raise ValueError
     prefix = f"{monitor}:{mode}:"
