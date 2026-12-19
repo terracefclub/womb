@@ -227,6 +227,7 @@ in {
             shm=/proc/$$/fd/3
             test -f "$shm"/{CAMERA}_frame0
             systemctl stop frigate.service
+            test -d "$shm"
             test "$(systemctl show frigate.service -p Result --value)" = success
             for path in "$shm"/{CAMERA}_frame* "$shm"/{CAMERA} "$shm"/out-{CAMERA}; do
                 test ! -e "$path"
