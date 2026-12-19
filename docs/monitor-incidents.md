@@ -62,9 +62,27 @@ migration. Keep state files and per-check results in the appropriate trust
 domain. Transition stdout goes to the calling tool. The tests use a temporary
 JSON Lines sink and remove it at exit.
 
-The evaluator commits state before writing stdout. A crash or sink failure
-between these steps can lose delivery. Reliable external delivery needs its
-own durable queue and deduplication by event identifier. Production
-scheduling, authenticated receipt transport, retention, alert destinations and
-individual capacity or backup diagnosis remain in
+The atomic state file also holds a bounded `pending_events` queue. State
+transitions and their events are committed by the same atomic replacement, so
+a crash cannot commit one without the other. The queue is limited to 4 MiB and
+4,096 events. Exceeding either limit makes evaluation exit `2` without changing
+state. Existing callers still receive only new transition events on stdout.
+Use the independent `drain` command to read the queue without running new
+checks, then pass delivered event IDs as repeated `--ack-event ID` arguments
+to remove them atomically. Acknowledgements for IDs not in the queue fail.
+If delivery succeeds but acknowledgement is lost, drain may return the event
+again. Consumers must deduplicate by `event_id`. Keep the state file protected
+and back it up to an independent failure domain before relying on it for
+recovery. Drain each watcher separately with `--source watch` and its own
+state path. The queue stays local until a consumer delivers it. The
+synthetic tests use a temporary JSON Lines sink and remove it at exit.
+
+```sh
+direnv exec . python3 -B tools/monitor_incidents.py drain \
+  --monitor app-checks --state /var/lib/terrace-monitor/check.state
+```
+
+Production scheduling, authenticated receipt transport, independent journal
+replication, retention/rotation, alert destinations and individual capacity
+or backup diagnosis remain in
 [Womb #106](https://github.com/terracefclub/womb/issues/106).

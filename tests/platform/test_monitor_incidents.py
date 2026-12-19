@@ -214,6 +214,92 @@ class IncidentTest(unittest.TestCase):
         self.assertEqual(self.evaluate_state.read_bytes(), original)
         self.assertEqual(self.evaluate(BASE + 2), [])
 
+    def test_atomic_state_commit_and_replay_survive_changed_input_after_report_loss(self):
+        save = monitor_incidents.save_state
+        self.probe_results(https="unexpected_status")
+        def committed_then_lost(path, state):
+            save(path, state)
+            raise OSError("synthetic crash after atomic replace")
+        with patch.object(monitor_incidents, "save_state", side_effect=committed_then_lost):
+            self.evaluate(BASE, 1, expected_code=2)
+        committed = json.loads(self.evaluate_state.read_text())
+        opened = committed["pending_events"]
+        self.assertEqual([(event["phase"], event["event_id"]) for event in opened],
+                         [("opened", f"{MONITOR}:evaluate:1"), ("opened", f"{MONITOR}:evaluate:2")])
+        self.probe_results()
+        recovered = self.evaluate(BASE + 1, 0)
+        self.assertEqual([event["phase"] for event in recovered], ["recovered", "recovered"])
+        self.assertEqual([event["event_id"] for event in json.loads(self.evaluate_state.read_text())["pending_events"]],
+                         [f"{MONITOR}:evaluate:1", f"{MONITOR}:evaluate:2", f"{MONITOR}:evaluate:3", f"{MONITOR}:evaluate:4"])
+        replay = self.call(BASE + 2, "drain", "--state", self.evaluate_state, "--monitor", MONITOR)
+        self.assertEqual(replay, opened + recovered)
+        self.call(BASE + 3, "drain", "--state", self.evaluate_state, "--monitor", MONITOR,
+                  "--ack-event", opened[0]["event_id"])
+        replay_after_ack = self.call(BASE + 4, "drain", "--state", self.evaluate_state, "--monitor", MONITOR)
+        self.assertEqual([event["event_id"] for event in replay_after_ack],
+                         [event["event_id"] for event in opened[1:] + recovered])
+
+    def test_atomic_replace_failure_keeps_old_state_and_changed_input_is_safe(self):
+        self.probe_results(https="unexpected_status")
+        with patch.object(monitor_incidents.os, "replace", side_effect=OSError("synthetic replace failure")):
+            self.evaluate(BASE, 1, expected_code=2)
+        self.assertFalse(self.evaluate_state.exists())
+        self.probe_results()
+        self.assertEqual(self.evaluate(BASE + 1, 0), [])
+        state = json.loads(self.evaluate_state.read_text())
+        self.assertEqual(state["sequence"], 0)
+        self.assertEqual(state["pending_events"], [])
+
+    def test_pending_queue_limit_fails_closed_and_state_must_be_private(self):
+        oversized = [{"event_id": "synthetic", "payload": "x" * (4 * 1024 * 1024)}]
+        with patch.object(monitor_incidents, "transitions", return_value=oversized):
+            self.evaluate(BASE, 0, expected_code=2)
+        self.assertFalse(self.evaluate_state.exists())
+        self.evaluate(BASE)
+        self.evaluate_state.chmod(0o644)
+        self.evaluate(BASE + 1, expected_code=2)
+
+    def test_watch_queue_drains_without_changing_heartbeat(self):
+        opened = self.watch(BASE)
+        self.assertEqual(len(opened), 1)
+        args = ("drain", "--monitor", MONITOR, "--state", self.watch_state)
+        self.call(BASE + 1, *args, expected_code=2)
+        self.assertEqual(self.call(BASE + 1, *args, "--source", "watch"), opened)
+        self.assertEqual(self.call(BASE + 2, *args, "--source", "watch",
+                                   "--ack-event", opened[0]["event_id"]), [])
+        self.assertEqual(self.watch(BASE + 3), [])
+        self.assertFalse(self.evaluate_state.exists())
+
+    def test_pending_event_count_limit_fails_before_state_commit(self):
+        too_many = [{"event_id": f"{MONITOR}:evaluate:{index + 1}"} for index in range(4097)]
+        with patch.object(monitor_incidents, "transitions", return_value=too_many):
+            self.evaluate(BASE, expected_code=2)
+        self.assertFalse(self.evaluate_state.exists())
+
+    def test_large_pending_queue_survives_restart_beyond_receipt_limit(self):
+        now = BASE
+        self.evaluate(now)
+        for index in range(45):
+            now += 1
+            self.probe_results(https="unexpected_status")
+            self.evaluate(now, 1)
+            now += 1
+            self.probe_results()
+            self.evaluate(now, 0)
+        self.assertGreater(self.evaluate_state.stat().st_size, 16_384)
+        drained = self.call(now + 1, "drain", "--state", self.evaluate_state, "--monitor", MONITOR)
+        self.assertEqual(len(drained), 180)
+
+    def test_drain_rejects_future_ack_and_malformed_events(self):
+        self.evaluate(BASE, 1)
+        self.call(BASE + 1, "drain", "--state", self.evaluate_state, "--monitor", MONITOR,
+                  "--ack-event", f"{MONITOR}:evaluate:999", expected_code=2)
+        state = json.loads(self.evaluate_state.read_text())
+        state["pending_events"][0]["untrusted"] = "extra"
+        self.evaluate_state.write_text(json.dumps(state))
+        self.call(BASE + 2, "drain", "--state", self.evaluate_state, "--monitor", MONITOR,
+                  expected_code=2)
+
     def test_missing_known_check_has_one_incident_and_recovers_when_check_returns(self):
         self.assertEqual(self.evaluate(BASE), [])
         self.probe.write_text("[]")
