@@ -40,6 +40,22 @@ On timeout or any mismatch, queued events remain available for retry. A receiver
 may have committed before its response was lost; it must treat duplicate event
 IDs idempotently and return the same durable receipt on retry.
 
+`tools/monitor_receive.py` provides the bounded one-shot acceptance and SQLite
+ledger used by the loopback contract test. It is not an HTTP server and starts
+no listener. A separately supervised endpoint can invoke
+`accept_once(body, authorization, token=..., monitor=..., source=...,
+database=...)` after authenticating its TLS connection, then send the returned
+receipt only after the SQLite transaction commits and the database directory is
+synced. The token, monitor and source are fixed for that endpoint; requests with
+another scope are refused. Repeated IDs with identical content return the same
+receipt without another row. A repeated ID with changed content rejects the
+whole batch without committing new rows.
+
+The database is a private mode-0600 SQLite file in an owner-only directory. The
+receiver operator owns its backup and retention policy; the primitive retains
+accepted events and has no automatic pruning. Keep the ledger for the configured
+audit window and back up or export receipts before removing it.
+
 One supervised invocation sends up to 128 queued events, with a 10-second
 overall HTTPS deadline, shorter per-socket timeout, and bounded request and
 response bodies. Larger queues drain over later invocations. It exits after one
@@ -57,13 +73,15 @@ direnv exec . python3 -B tools/monitor_deliver.py \
   --source watch --config /etc/terrace-monitor/delivery.json
 ```
 
-The loopback integration test uses a temporary TLS certificate and SQLite ledger;
-it tests successful acknowledgement, a receiver restart after commit with a lost
-receipt, authentication rejection, wrong receipts and request timeout. It sends
-no traffic outside loopback:
+The loopback integration test uses a temporary TLS certificate and this actual
+one-shot SQLite acceptance function. It checks committed event payloads after a
+receiver restart following lost acknowledgement, idempotent retry, rejection,
+wrong receipts and request timeout. It sends no traffic outside loopback. The
+strict receiver API has a separate schema and dedup test:
 
 ```sh
 direnv exec . python3 -B tests/platform/test_monitor_deliver.py -v
+direnv exec . python3 -B tests/platform/test_monitor_receive.py -v
 ```
 
 This is a transport primitive and local contract test, not a deployed receiver or

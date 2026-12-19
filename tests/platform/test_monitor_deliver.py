@@ -23,6 +23,7 @@ import sys
 sys.path.insert(0, str(ROOT / "tools"))
 import monitor_deliver
 import monitor_incidents
+import monitor_receive
 
 BASE = int(time.time()) - 10
 TOKEN = "synthetic-loopback-bearer-credential"
@@ -52,8 +53,6 @@ class DeliveryTest(unittest.TestCase):
         }]))
         self._evaluate()
         self.ledger = self.root / "receiver.sqlite"
-        with closing(sqlite3.connect(self.ledger)) as db, db:
-            db.execute("create table accepted (event_id text primary key, payload text not null)")
         self.cert = self.root / "server.pem"
         self.key = self.root / "server.key"
         subprocess.run([
@@ -119,14 +118,17 @@ class DeliveryTest(unittest.TestCase):
                     self.send_error(413)
                     return
                 body = self.rfile.read(length)
-                envelope = json.loads(body)
-                events = envelope["events"]
-                with closing(sqlite3.connect(test.ledger)) as db, db:
-                    db.execute("begin immediate")
-                    for event in events:
-                        db.execute("insert or ignore into accepted values (?, ?)",
-                                   (event["event_id"], json.dumps(event, sort_keys=True)))
-                    db.commit()
+                try:
+                    receipt = monitor_receive.accept_once(
+                        body, self.headers.get("Authorization"), token=TOKEN.encode(),
+                        monitor="fixture-app", source="evaluate", database=test.ledger,
+                    )
+                except monitor_receive.ReceiveError:
+                    self.send_response(400)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                events = json.loads(body)["events"]
                 if drop_first and not getattr(test, "dropped", False):
                     test.dropped = True
                     self.connection.shutdown(socket.SHUT_RDWR)
@@ -134,7 +136,7 @@ class DeliveryTest(unittest.TestCase):
                     return
                 if delay:
                     time.sleep(delay)
-                ack_ids = [event["event_id"] for event in events]
+                ack_ids = receipt["acceptedEventIds"]
                 if wrong_receipt and ack_ids:
                     ack_ids[0] = "not-the-event"
                 result = json.dumps({"schema": 1, "durable": True, "acceptedEventIds": ack_ids}).encode()
@@ -190,7 +192,7 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(result, {"status": "delivered", "delivered": 2})
         self.assertEqual(self._queue(), [])
         with closing(sqlite3.connect(self.ledger)) as db, db:
-            received = [json.loads(row[0]) for row in db.execute("select payload from accepted order by rowid")]
+            received = [json.loads(row[0]) for row in db.execute("select payload from accepted_events order by event_id")]
         self.assertEqual([event["reason"] for event in received], ["space_low", "healthy"])
         self.assertEqual(received[0]["incident_id"], received[1]["incident_id"])
         for event in received:
@@ -212,7 +214,12 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(result, {"status": "delivered", "delivered": 2})
         self.assertEqual(self._queue(), [])
         with closing(sqlite3.connect(self.ledger)) as db, db:
-            self.assertEqual(db.execute("select count(*) from accepted").fetchone()[0], 2)
+            ids = [row[0] for row in db.execute(
+                "select event_id from accepted_events where monitor=? and source=? order by event_id",
+                ("fixture-app", "evaluate"),
+            )]
+            self.assertEqual(ids, [event["event_id"] for event in self.events])
+            self.assertEqual(len(ids), 2)
 
     def test_rejection_and_slow_receipt_preserve_queue(self):
         port = self._start(reject=True)
@@ -235,7 +242,9 @@ class DeliveryTest(unittest.TestCase):
             monitor_deliver.deliver_once(self.state, "fixture-app", "evaluate", config)
         self.assertEqual(len(self._queue()), 2)
         with closing(sqlite3.connect(self.ledger)) as db, db:
-            self.assertEqual(db.execute("select count(*) from accepted").fetchone()[0], 0)
+            self.assertEqual(db.execute(
+                "select count(*) from sqlite_master where type='table' and name='accepted_events'"
+            ).fetchone()[0], 0)
 
     def test_deadline_restores_process_handler_and_does_not_steal_existing_alarm(self):
         previous = signal.getsignal(signal.SIGALRM)
