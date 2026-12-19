@@ -138,14 +138,21 @@ direnv exec . python3 -B tools/release-audit.py --cache "$private/cache" \
   --output "$private/windmill-source-reports"
 ```
 
-The scanner reads only copied source files and performs an offline scan. The
-report checks Cargo and npm lock coverage of the locked external packages.
-The private summary records expected and covered unique name/version pairs
-and lists omitted pairs for each ecosystem. Scanner omissions, including
-platform-specific build dependencies, remain coverage gaps. The JSON and
-CycloneDX files are retained for review when coverage is incomplete, and the
-summary marks the result blocked. Exit 2 indicates incomplete evidence,
-including missing coverage. Exit 1 indicates high or critical findings for
-review. Discard partial results after other errors. A source version label and verified source
-revision do not establish that an OCI image was built from that revision.
-Source matches do not establish runtime exposure. Keep reports private.
+The scanner first reads all four copied files offline. Trivy 0.77.0 can drop
+Cargo build dependencies when it reconstructs the graph from `Cargo.toml`,
+including the Windows-only `winresource` entry in Windmill 1.861.0. If Cargo
+coverage is incomplete, the scanner reads the same verified `Cargo.lock`
+without an adjacent manifest, using the same fresh advisory snapshot. Both
+scans retain their JSON and CycloneDX reports. The summary binds the supplemental
+reports to the lock digest and advisory snapshot, then combines the package
+inventories and findings, keeping the highest severity for duplicate findings.
+
+The summary lists expected, covered and omitted name/version pairs for Cargo
+and npm. Trivy's Cargo inventory has no source field. Coverage uses the source
+in the verified lock and rejects any name/version shared by several lock
+entries. An advisory match does not establish applicability to a particular
+Git commit or demonstrate runtime exposure. Any remaining omission keeps the
+result blocked. Exit 2 indicates incomplete evidence and exit 1 indicates high
+or critical findings. Discard partial results after other errors. A verified
+source revision does not establish that an OCI image was built from that
+revision. Keep reports private.

@@ -29,6 +29,7 @@ IMAGES = {"documenso": ("documenso/image.json", "sha256"),
 LEVELS = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")
 WINDMILL_FILES = ("backend/Cargo.lock", "backend/Cargo.toml",
                   "frontend/package-lock.json", "frontend/package.json")
+WINDMILL_FILE_LIMIT = 64 * 1024 * 1024
 
 
 def bounded_file(path, limit):
@@ -56,7 +57,7 @@ def windmill_sources(source, manifest, manifest_hash, version, revision, candida
         record = entry["files"][name]
         path = source / name
         require(not any(p.is_symlink() for p in (source, path.parent, path)), "linked source")
-        data = bounded_file(path, 64 * 1024 * 1024)
+        data = bounded_file(path, WINDMILL_FILE_LIMIT)
         sha = hashlib.sha256(data).hexdigest()
         blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
         require(type(record["bytes"]) is int and record["bytes"] == len(data)
@@ -73,9 +74,12 @@ def windmill_coverage(target, report):
     cargo = tomllib.loads((target / "backend/Cargo.lock").read_text())["package"]
     require(isinstance(cargo, list) and cargo, "invalid Cargo lock")
     require(all(isinstance(p, dict) and isinstance(p.get("name"), str) and p["name"]
-                and isinstance(p.get("version"), str) and p["version"] for p in cargo),
+                and isinstance(p.get("version"), str) and p["version"]
+                and ("source" not in p or isinstance(p["source"], str) and p["source"]) for p in cargo),
             "invalid Cargo package")
     cargo_pairs = {(p["name"], p["version"]) for p in cargo}
+    # Trivy reports Cargo identities by name and version without the source.
+    require(len(cargo_pairs) == len(cargo), "ambiguous Cargo package source")
     cargo_names = {name for name, _ in cargo_pairs}
     for package in cargo:
         deps = package.get("dependencies", [])
@@ -259,9 +263,13 @@ def verify_image(part, report, tag):
     return True
 
 
-def summarize(part, report):
+def check_report_version(report):
     require(report["SchemaVersion"] == 2 and report["Trivy"]["Version"] == "0.77.0",
             "unsupported scanner or report version")
+
+
+def summarize(part, report):
+    check_report_version(report)
     found, packages = {}, set()
     classes = {"os-pkgs": "os", "lang-pkgs": "language"}
     missing = set(EXPECTED.get(part, {}))
@@ -306,8 +314,8 @@ def summarize(part, report):
             "blocked": bool(counts["HIGH"] + counts["CRITICAL"])}
 
 
-def scan(scanner, work, cache, part, output, image=None):
-    mode = ["fs", "--include-dev-deps"] if part in ("source", "windmill-source") else ["rootfs"]
+def scan_report(scanner, work, cache, part, output, image=None):
+    mode = ["fs", "--include-dev-deps"] if part in ("source", "windmill-source", "windmill-cargo-lock") else ["rootfs"]
     target = [part]
     if image:
         mode = ["image", "--parallel", "2", "--timeout", "12m"]
@@ -317,28 +325,87 @@ def scan(scanner, work, cache, part, output, image=None):
            "--scanners", "vuln", "--list-all-pkgs", "--format", "json", "--output", output, *target]
     subprocess.run(cmd, cwd=work, timeout=735 if image else 180, check=True, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, env={"HOME": str(work), "PATH": os.defpath})
-    report = json.loads(output.read_bytes())
-    summary = summarize(part, report)
-    if image:
-        if not verify_image(part, report, image["tag"]):
-            summary["coverageGap"] = "missing Windmill server Rust dependency metadata"
-            summary["blocked"] = True
-        summary["imageID"] = report["Metadata"]["ImageID"]
-    elif part == "windmill-source":
-        coverage = windmill_coverage(work / part, report)
-        summary["coverage"] = coverage
-        if any(item["omitted"] for item in coverage.values()):
-            summary["coverageGap"] = "incomplete Windmill source lock coverage"
-            summary["blocked"] = True
-    else:
-        verify_coverage(part, work / part, report)
+    return json.loads(output.read_bytes())
+
+
+def scan_inventory(scanner, work, output):
     sbom = output.with_suffix(".cdx.json")
     subprocess.run([scanner, "convert", "--format", "cyclonedx", "--output", sbom, output],
                    cwd=work, timeout=90, check=True, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, env={"HOME": str(work), "PATH": os.defpath})
     inventory = json.loads(sbom.read_bytes())
     require(inventory["bomFormat"] == "CycloneDX" and inventory["components"], "empty SBOM")
-    summary.update(reportSha256=digest(output), sbomSha256=digest(sbom))
+    return {"reportSha256": digest(output), "sbomSha256": digest(sbom)}
+
+
+def scan(scanner, work, cache, part, output, image=None):
+    report = scan_report(scanner, work, cache, part, output, image)
+    summary = summarize(part, report)
+    if image:
+        if not verify_image(part, report, image["tag"]):
+            summary["coverageGap"] = "missing Windmill server Rust dependency metadata"
+            summary["blocked"] = True
+        summary["imageID"] = report["Metadata"]["ImageID"]
+    else:
+        verify_coverage(part, work / part, report)
+    summary.update(scan_inventory(scanner, work, output))
+    return summary
+
+
+def bound_cargo_lock(target, binding):
+    cargo_lock = bounded_file(target / "backend/Cargo.lock", WINDMILL_FILE_LIMIT)
+    for name in WINDMILL_FILES:
+        data = cargo_lock if name == "backend/Cargo.lock" else bounded_file(target / name, WINDMILL_FILE_LIMIT)
+        require(hashlib.sha256(data).hexdigest() == binding["files"][name], "verified Windmill source changed")
+    return cargo_lock
+
+
+def merge_windmill_cargo(report, supplemental, cargo_lock):
+    check_report_version(supplemental)
+    row, = supplemental["Results"]
+    require(row["Type"] == "cargo" and row["Target"] in ("Cargo.lock", "windmill-cargo-lock/Cargo.lock"),
+            "unexpected supplemental Cargo scope")
+    locked = {(p["name"], p["version"]) for p in tomllib.loads(cargo_lock.decode())["package"]}
+    rows = row.get("Packages", [])
+    packages = {(p["Name"], p["Version"]) for p in rows}
+    require(len(packages) == len(rows) and packages <= locked,
+            "unexpected supplemental Cargo package")
+    require(all((v["PkgName"], v["InstalledVersion"]) in packages for v in row.get("Vulnerabilities", [])),
+            "supplemental finding does not match inventory")
+    return {**report, "Results": [*report["Results"], {**row, "Target": "backend/Cargo.lock"}]}
+
+
+def scan_windmill(scanner, work, cache, output, binding, database_snapshot):
+    source = work / "windmill-source"
+    cargo_lock = bound_cargo_lock(source, binding)
+    report = scan_report(scanner, work, cache, "windmill-source", output)
+    summary = summarize("windmill-source", report)
+    coverage = windmill_coverage(source, report)
+    evidence = scan_inventory(scanner, work, output)
+    if coverage["cargo"]["omitted"]:
+        # Trivy 0.77.0 prunes Cargo's build dependencies when Cargo.toml is
+        # adjacent. Rescan the already verified lock bytes without that step.
+        require(database_snapshot == database(cache, datetime.now(timezone.utc)),
+                "database changed before supplemental scan")
+        lock = work / "windmill-cargo-lock" / "Cargo.lock"
+        lock.parent.mkdir()
+        lock.write_bytes(cargo_lock)
+        extra = output.with_name("windmill-cargo-lock.json")
+        supplemental = scan_report(scanner, work, cache, "windmill-cargo-lock", extra)
+        evidence["supplementalCargo"] = {
+            "lockSha256": binding["files"]["backend/Cargo.lock"],
+            "database": database_snapshot,
+            **scan_inventory(scanner, work, extra),
+        }
+        require(bounded_file(lock, WINDMILL_FILE_LIMIT) == cargo_lock, "supplemental Cargo lock changed")
+        combined = merge_windmill_cargo(report, supplemental, cargo_lock)
+        summary = summarize("windmill-source", combined)
+        coverage = windmill_coverage(source, combined)
+    bound_cargo_lock(source, binding)
+    summary.update(evidence, coverage=coverage)
+    if any(item["omitted"] for item in coverage.values()):
+        summary["coverageGap"] = "incomplete Windmill source lock coverage"
+        summary["blocked"] = True
     return summary
 
 
@@ -367,8 +434,8 @@ def audit(args):
                 args.windmill_source, args.windmill_manifest, args.windmill_manifest_sha256,
                 args.windmill_source_version, args.windmill_revision, args.windmill_candidate,
                 work / "windmill-source")
-            summary["results"]["windmill-source"] = scan(
-                scanner, work, local, "windmill-source", out / "windmill-source.json")
+            summary["results"]["windmill-source"] = scan_windmill(
+                scanner, work, local, out / "windmill-source.json", summary["windmillSource"], meta)
         elif args.documenso:
             summary["images"] = {}
             for part in IMAGES:
