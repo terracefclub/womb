@@ -345,6 +345,57 @@ The fixture uses local files and proves orchestration, receipt checks and teardo
 ordering. It provides no provider, application protocol or independent storage
 acceptance evidence.
 
+### Encrypted synthetic pair recovery
+
+Run this from the Womb shell on a trusted machine. It needs restic on PATH.
+The integration test creates two disposable encrypted repositories, runs the
+pair workflow with a simulated provider, and restores from a copy after deleting
+the source. It rejects a wrong password, swapped IDs, changed state, altered
+configuration and damaged packs. Each restic invocation times out after 40
+seconds. CI runs the input guards and skips the integration when restic is
+unavailable. Check that both tests actually ran before recording a drill.
+
+```sh
+direnv exec . restic version
+direnv exec . python3 -B infra/cloud/test_rehearsal_pair_restic.py -v
+```
+
+For the two-machine drill, use fresh, private, canonical 0700 directories
+outside any checkout. Use the same reviewed source and restic on both machines.
+The producer creates only a new destination under the operator's existing
+private directory. Use synthetic data only. The escrow is disposable and
+contains test passwords. Keep it separate from storage when transferring the
+fixture. Never use this tool with real credentials, a live repository or an
+untrusted bundle.
+
+```sh
+# Producer. Keep the digest on a separate authenticated channel.
+umask 077
+direnv exec . python3 -B infra/cloud/test_rehearsal_pair_restic.py produce \
+  "$private/source" > "$private/manifest.sha"
+```
+
+Copy `source/bundle/storage` and `source/bundle/snapshots.json` over an
+authenticated connection to an empty 0700 `$reader/bundle`. Transfer
+`source/bundle/escrow` separately using the same private permissions. Deliver
+`manifest.sha` to `$reader/manifest.sha` independently of the repository.
+Verify removal of the producer's disposable source before reading the copy.
+
+```sh
+# Reader. Supply the producer's digest, never a digest recomputed from the copy.
+direnv exec . python3 -B infra/cloud/test_rehearsal_pair_restic.py recover \
+  "$reader/bundle" "$(cat "$reader/manifest.sha")"
+```
+
+Readback checks the approved manifest, both repository configurations, escrow
+hashes and exact snapshot IDs. It runs `check --read-data` without cache or
+locks, restores into fresh temporary directories with `--verify`, and matches
+all six synthetic file hashes. Remove only the dedicated synthetic exports
+and digest files from both machines on every exit and verify their absence.
+The test cannot establish geographic separation, application behavior, or
+recovery from a third-party storage failure. The simulated provider retains
+the workflow fixture's synthetic clock and identities.
+
 ## Production lease host (prepared for lease 6)
 
 The owner approved one more lease (lease 6) on 2026-11-26, to install the
