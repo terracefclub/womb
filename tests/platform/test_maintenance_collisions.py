@@ -44,6 +44,10 @@ class MaintenanceCollisionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check.weekly_starts("hourly")
 
+    def test_duration_of_a_week_or_more_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "less than one week"):
+            check.weekly_segments("*-*-* 03:15:00", check.WEEK)
+
     def test_missing_or_unexpected_key_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "schedules.json"

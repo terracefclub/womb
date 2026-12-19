@@ -59,7 +59,7 @@ def weekly_starts(calendar: str) -> list[int]:
 
 def weekly_segments(calendar: str, duration: int) -> list[tuple[int, int]]:
     if duration < 0 or duration >= WEEK:
-        raise ValueError("timer start window duration must be between 0 and one week")
+        raise ValueError("timer start window duration must be nonnegative and less than one week")
     segments = []
     for start in weekly_starts(calendar):
         end = start + duration
@@ -94,7 +94,7 @@ def main() -> int:
         for name, entry in schedules.items():
             duration = duration_seconds(entry["jitter"]) + duration_seconds(entry["accuracy"])
             # Parse now, even if no pair would otherwise require this schedule.
-            weekly_starts(entry["calendar"])
+            weekly_segments(entry["calendar"], duration)
             timers.append((name, entry["calendar"], duration))
     except ValueError as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
