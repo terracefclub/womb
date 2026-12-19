@@ -33,6 +33,7 @@ jobs:
           python3 -B infra/cloud/test_rehearsal_production_pair.py -v
           python3 -B infra/cloud/test_rehearsal_production_transition.py -v
           python3 -B infra/cloud/test_rehearsal_production_provider.py -v
+          python3 -B infra/cloud/test_rehearsal_provider_transport.py -v
           python3 -B infra/cloud/test_rehearsal_pair_guard.py -v
           python3 -B infra/cloud/test_rehearsal_pair_install.py -v
           python3 -B infra/cloud/test_rehearsal_pair_restic.py -v
