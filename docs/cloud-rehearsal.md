@@ -283,6 +283,68 @@ No production DNS or traffic changed.
    scopes. Repeat inventory and local cleanup checks on every exit,
    including an interruption. Keep public DNS, payments and mail disabled.
 
+#### Offline production pair workflow
+
+Run the fixture from a clean Womb checkout with the development shell enabled.
+
+```sh
+direnv exec . python3 -B infra/cloud/test_rehearsal_production_pair.py -v
+```
+
+`infra/cloud/rehearsal_production_pair.py` exposes `Workflow.run(approved_sha256)`
+for a fresh private run directory and a typed `Operations` adapter. Its plan
+digest binds a new pair run ID, the staged creator and production inputs, the
+adapter, the complete baseline inventory digest, builder/storage/reader
+scopes, the expiry, and each operation's time budget. The workflow uses the
+same protected windows and teardown reserve as the app-only driver. It checks
+the private lease, reviewed create-only dispatches, exact app and relay server
+and IPv4 bindings, firewall, and attachments through the existing lease
+validators. Both replacements need new server, IP, disk and installed SSH key
+identities. The checked-in fixture exercises the provider receipt and deletion
+logic in memory, and backs up, reconciles and restores synthetic files across
+separate local fixture directories.
+
+The original pair seeds one synthetic CMS edit and media file, OIDC and member
+identities, and a relay control identity and peer. Write holds and the last
+covered writes are observed before backup. The retirement step receives matching
+snapshots for both roles, a complete read and reconciliation from the approved
+independent reader, and a fresh confirmation that the originals stayed held.
+The workflow records those facts in a private recovery proof before dispatch,
+bound to the exact original review chain and created IDs. Exact original
+absence gates the replacement. A second independent full read
+must pass before either restore. The replacement must match both sets of data
+and identities and demonstrate peer reconnect, allowed reads and denied private
+access and mutations with the side-effect holds intact. The receipt records the
+last covered write per role and elapsed time from the original hold to successful
+verification. It measures this fixture only.
+
+Every admitted run attempts teardown, including interrupted preflight and a lost
+arm acknowledgement. The adapter stops and verifies its exact writer processes
+before provider cleanup. Cleanup checks three absence reads with resolved
+dispatches, then independent inventory and local checks run even if cleanup
+failed. The expiry guard is disarmed only after all these checks pass and then
+read back. A failed check reports `teardown-unverified` and leaves the expiry
+undisturbed where possible. A failed evidence write cannot skip cleanup. A missing
+final receipt downgrades a pass to `evidence-incomplete`. The
+first execution leaves an exclusive start receipt, including when it is
+interrupted or the result receipt cannot be written. Storage is retained in its
+approved disposable namespace, with any storage charges accounted for separately
+from the compute and IP cleanup.
+
+The fixture command is the executable entry point for this change. There is no
+live pair adapter or CLI. Each future adapter method needs to enforce the bound
+and cancellation at the process boundary (the workflow supplies `Call.run_child`
+for the existing lease supervisor). Live retirement and replacement creation
+must also independently consume the production recovery proof under the lease
+lock. The existing old-profile retirement gate requires PVC and deployment state,
+which does not apply to the production pair. The live adapter still needs the
+production-profile host operations, isolated real checks of restored application
+and peer access, pinned off-site storage credentials and independent reader,
+reviewed expiry and cleanup commands, measured window, and fresh owner approval.
+The fixture uses local files and proves orchestration, receipt checks and teardown
+ordering. It provides no provider, application protocol or independent storage
+acceptance evidence.
+
 ## Production lease host (prepared for lease 6)
 
 The owner approved one more lease (lease 6) on 2026-11-26, to install the
