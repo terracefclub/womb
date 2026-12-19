@@ -186,7 +186,7 @@ class PairHoldVerifier:
             pair.require(type(snapshots) is tuple and len(snapshots) == len(lease.ROLES)
                          and all(type(snapshot) is pair.Snapshot for snapshot in snapshots)
                          and tuple(snapshot.host for snapshot in snapshots) == originals
-                         and len({snapshot.snapshot_id for snapshot in snapshots}) == len(lease.ROLES)
+                         and pair.distinct_backups(snapshots)
                          and not os.path.lexists(call.directory / RECEIPT), "original post-backup scope rejected")
             for snapshot in snapshots:
                 role = snapshot.host.role

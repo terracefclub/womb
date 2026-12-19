@@ -20,6 +20,11 @@ end-to-end acceptance are still required.
   captured state, and compares the immutable server and IPv4 IDs with fresh
   inventory and the current original writer hold. It writes an exclusive
   authorization receipt before returning only the authorized original IDs.
+  Each role must have a different snapshot ID, repository configuration digest
+  and escrow file digest. Check those identities after backup, before observing
+  the host holds and again under lock. This detects reuse of the same recovery
+  files. Separate digests do not establish geographic separation or prove
+  the passwords differ after decoding.
 - `authorize_replacement` requires the recorded retirement authorization, the same
   proof, a subsequent three-read absence receipt for exactly those original IDs, no
   unresolved dispatch, and fresh inventory containing only the approved baseline

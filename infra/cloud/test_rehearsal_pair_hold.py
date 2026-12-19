@@ -41,7 +41,7 @@ class Fixture:
                                      for role, names in pair.ROLE_DATA.items()},
                                     dict.fromkeys(pair.lease.ROLES, START + 10), START + 20, True)
         self.snapshots = tuple(pair.Snapshot(host, self.plan.storage_scope, pair.digest(host.role),
-                                             pair.digest("repo"), pair.digest("escrow"),
+                                             pair.digest(["repo", host.role]), pair.digest(["escrow", host.role]),
                                              pair.digest(self.capture.state[host.role]), START + 10, START + 30)
                                for host in self.hosts)
         self.calls = []
@@ -169,6 +169,17 @@ class PairHoldTest(unittest.TestCase):
                 self.assertEqual(f.model.api.deleted, [])
                 self.assertFalse((f.directory / transition.RETIREMENT).exists())
 
+    def test_shared_backup_is_rejected_before_ssh(self):
+        for field in ("snapshot_id", "repository_config_sha256", "escrow_sha256"):
+            with self.subTest(field=field):
+                f = self.fixture()
+                app, relay = f.snapshots
+                f.snapshots = (app, replace(relay, **{field: getattr(app, field)}))
+                with self.assertRaises(pair.Refused):
+                    f.initial()
+                self.assertEqual(f.calls, [])
+                self.assertFalse((f.directory / hold.RECEIPT).exists())
+
     def test_snapshot_or_recovery_drift_blocks_before_observation(self):
         f = self.fixture()
         wrong = replace(f.snapshots[0], last_write_at=START + 9)
@@ -250,7 +261,7 @@ class PairHoldTest(unittest.TestCase):
                 env = {"PATH": os.environ["PATH"], "FAULT": fault}
                 if fault == "boot":
                     env["FIXTURE_BOOT"] = "different"
-                result = subprocess.run(args, timeout=5, capture_output=True, env=env, check=False)
+                result = subprocess.run(args, timeout=hold.REMOTE_SECONDS, capture_output=True, env=env, check=False)
                 self.assertEqual(result.returncode == 0, not fault)
                 if not fault:
                     self.assertTrue(pair.is_digest(hold.hold_fingerprint(result.stdout, "fixture-boot", units)))

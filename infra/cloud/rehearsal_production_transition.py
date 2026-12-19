@@ -261,18 +261,19 @@ class _Transition:
                 and witness["reader_scope"] == self.plan.reader_scope and witness["full_read_and_reconciled"] is True
                 and type(witness["snapshots"]) is list and len(witness["snapshots"]) == len(hosts),
                 "independent two-role recovery read rejected")
-        snapshot_ids = set()
+        snapshots = []
         for record, host in zip(witness["snapshots"], hosts, strict=True):
             snapshot = pair.Snapshot(**{**record, "host": pair.Host(**record["host"])})
             require(type(snapshot.host.server_id) is int and type(snapshot.host.ip_id) is int and snapshot.host == host
                     and snapshot.storage_scope == self.plan.storage_scope
                     and all(map(pair.is_digest, (snapshot.snapshot_id, snapshot.repository_config_sha256,
-                                                snapshot.escrow_sha256))) and snapshot.snapshot_id not in snapshot_ids
+                                                snapshot.escrow_sha256)))
                     and snapshot.state_sha256 == pair.digest(capture.state[host.role])
                     and type(snapshot.last_write_at) is int and snapshot.last_write_at == capture.last_writes[host.role]
                     and type(snapshot.snapshot_at) is int and capture.held_since <= snapshot.snapshot_at <= now,
                     "production snapshot scope or last covered write rejected")
-            snapshot_ids.add(snapshot.snapshot_id)
+            snapshots.append(snapshot)
+        require(pair.distinct_backups(snapshots), "recovery proof reuses a snapshot, repository or credential")
         return hosts, capture, expected, proof_sha
 
     def _retirement_record(self, proof_sha):

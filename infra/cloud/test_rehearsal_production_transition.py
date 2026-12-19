@@ -47,9 +47,13 @@ class Adapter(LocalPair):
         if self.fault == "original-role-swap":
             servers = self.api.data["servers"]
             servers[-2]["name"], servers[-1]["name"] = servers[-1]["name"], servers[-2]["name"]
-        if self.fault in ("wrong-snapshot", "wrong-reader", "wrong-approval", "stale-hold"):
+        repeated = ("snapshot_id", "repository_config_sha256", "escrow_sha256")
+        if self.fault in ("wrong-snapshot", "wrong-reader", "wrong-approval", "stale-hold", *repeated):
             path = self.directory / gate.pair.RECOVERY_PROOF
             proof = gate.pair.private_json(self.directory, path.name)
+            if self.fault in repeated:
+                app, relay = proof["independentReadback"]["snapshots"]
+                relay[self.fault] = app[self.fault]
             if self.fault == "wrong-snapshot":
                 proof["independentReadback"]["snapshots"][1]["host"]["server_id"] += 10
             if self.fault == "wrong-reader":
@@ -184,7 +188,8 @@ class ProductionTransitionTest(unittest.TestCase):
 
     def test_retirement_fails_closed_for_stale_or_mismatched_evidence(self):
         for fault in ("credential", "adapter", "expiry", "deadline", "wrong-snapshot", "wrong-reader", "wrong-approval",
-                      "stale-hold", "original-role-swap", "writers-active"):
+                      "stale-hold", "original-role-swap", "writers-active", "snapshot_id", "repository_config_sha256",
+                      "escrow_sha256"):
             with self.subTest(fault=fault):
                 fixture = self.fixture(fault)
                 result = fixture.execute()
