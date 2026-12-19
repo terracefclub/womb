@@ -11,10 +11,9 @@ the run receipts. It supplies its reviewed identity, the approved provider
 credential digest, and callbacks for the current production input digest, expiry
 readiness and provider inventory. The gate checks those observations against the
 approved plan and private lease. An adapter must keep the lock from validation
-through dispatch and persist the resulting provider receipts. The live adapter
-needs an in-process dispatch path that uses the held lock because the existing
-CLI entry points acquire it themselves. The adapter and its configuration still
-need implementation and review.
+through dispatch and persist the resulting provider receipts. The [provider adapter](production-pair-provider.md)
+uses in-process dispatch under that lock. Live transport configuration and
+end-to-end acceptance are still required.
 
 - `authorize_retirement` independently reopens the production proof and original
   review chain, checks both role snapshots and the independent read against the
