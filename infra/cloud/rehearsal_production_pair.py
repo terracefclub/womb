@@ -265,7 +265,7 @@ def checked_hosts(call, phase, cohort, baseline, originals=()):
     expected.update(firewalls=[config["firewallId"]], ssh_keys=[config["sshKeyId"]])
     require(not collisions and apply.ids_by_kind(owned) == {kind: sorted(ids) for kind, ids in expected.items()}
             and apply.without_owned(inventory, owned) == baseline, "live cohort or baseline drifted")
-    apply.verify_foundation(owned, private_json(call.directory, "foundation-input.json"))
+    apply.verify_foundation(owned, private_json(call.directory, "foundation-input.json"), attached=True)
     apply.verify_cohort(owned, inventory, config, created)
     servers = {row["name"]: row for row in owned["servers"]}
     for host in hosts:

@@ -208,13 +208,24 @@ def without_owned(inventory, owned):
     return baseline
 
 
-def verify_foundation(owned, config):
+def verify_foundation(owned, config, *, attached=False):
     firewall, = owned["firewalls"]
     rule, = firewall["rules"]
     if (rule["direction"] != "in" or rule["protocol"] != "tcp" or rule["port"] != "22"
-            or sorted(rule["source_ips"]) != sorted(config["sshCidrs"]) or rule["destination_ips"] != []
-            or firewall["applied_to"] != []):
+            or sorted(rule["source_ips"]) != sorted(config["sshCidrs"]) or rule["destination_ips"] != []):
         raise lease.Rejected("foundation SSH firewall rejected")
+    applied = firewall["applied_to"]
+    if applied != []:
+        if not attached or type(applied) is not list or any(
+            type(row) is not dict or row.get("type") != "server" or type(row.get("server")) is not dict
+            or row.get("label_selector") is not None or row.get("applied_to_resources") not in (None, [])
+            for row in applied
+        ):
+            raise lease.Rejected("foundation firewall has an unexpected attachment")
+        if sorted(lease.positive_id(row["server"]["id"]) for row in applied) != sorted(
+            lease.positive_id(row["id"]) for row in owned["servers"]
+        ):
+            raise lease.Rejected("foundation firewall is attached outside the exact cohort")
     key, = owned["ssh_keys"]
     if key["public_key"].split()[:2] != config["sshPublicKey"].split()[:2]:
         raise lease.Rejected("foundation operator key rejected")
@@ -414,8 +425,8 @@ def _operate_locked(action, directory, manifest, phase, approval, approved_sourc
     """Shared Pulumi preview and apply engine. The caller holds the existing lease lock."""
     if production is None:
         lease.refuse_production_pair(directory)
-    elif phase != "replacement":
-        raise lease.Rejected("production transition is for replacement only")
+    elif action not in ("preview", "create") or phase not in PHASES:
+        raise lease.Rejected("production transition phase or action rejected")
 
     def check_cancelled():
         if cancelled is not None and cancelled():
@@ -423,8 +434,10 @@ def _operate_locked(action, directory, manifest, phase, approval, approved_sourc
 
     check_cancelled()
     config_path = directory / f"{phase}-input.json"
-    config_data = lease.read_private(config_path, 65536)
+    config_data = lease.read_private(config_path, 4096 if production is not None else 65536)
     config = parse_json(config_data)
+    if production is not None and phase != "replacement":
+        production.check_initial_input(phase, config)
     if config["run"] != manifest["run"] or config["phase"] != phase:
         raise lease.Rejected("phase input rejected")
     probe_only = "probeOnly" in config
@@ -448,7 +461,10 @@ def _operate_locked(action, directory, manifest, phase, approval, approved_sourc
     if production is None:
         before = expected_before(api, manifest, directory, phase, config)
     elif action == "preview":
-        production.check_replacement_preview(config)
+        if phase == "replacement":
+            production.check_replacement_preview(config)
+        else:
+            production.check_initial_preview(phase, config, version)
     stage = directory / phase
     backend = stage / "backend"
     password = stage / "passphrase.json"
@@ -514,7 +530,8 @@ def _operate_locked(action, directory, manifest, phase, approval, approved_sourc
         check_pulumi_artifacts(stage, needles)
     check_cancelled()
     if production is not None:
-        before = production.authorize_replacement(approval, version)
+        before = (production.authorize_replacement(approval, version) if phase == "replacement"
+                  else production.authorize_initial(phase, approval, version))
     check_cancelled()
     lease.write_private(directory / f"{phase}-dispatched.json", {"run": manifest["run"], "reviewSha256": approval,
                                                                 "dispatchedAt": int(now())})
