@@ -900,7 +900,7 @@ if RELAY_PEERS_ENABLED:
         tailnet_identities = timed('bootstrapTailnetPeers', bootstrap_tailnet_peers)
         tailnet_nodes = headscale_peer_identities()
         assert timed('secondBootstrapTailnetPeers', bootstrap_tailnet_peers) == tailnet_identities
-        assert headscale_peer_identities(restored_headscale) == tailnet_nodes
+        assert headscale_peer_identities() == tailnet_nodes
         relay_identity = json.loads(relay.succeed('headscale users list -o json'))
         transfer(automation, '/var/lib/rehearsal-demo-token/token', gateway, TAILNET_INPUTS + '/ha-token')
         # Bytes are read inside the guest and written only to a private file.

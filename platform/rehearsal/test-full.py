@@ -121,6 +121,21 @@ class CliComposition(unittest.TestCase):
         self.assertTrue(args.all_services and args.documenso and args.documenso_signing and args.relay_peers)
         self.assertFalse(args.relay_upgrade)
 
+class RelayUpgradeScenario(unittest.TestCase):
+    def test_original_inventory_uses_the_original_cli_and_restore_uses_its_selected_cli(self):
+        path = Path(__file__).resolve().parents[1] / 'full' / 'scenario.py'
+        tree = ast.parse(path.read_text())
+        calls = sorted(
+            (node for node in ast.walk(tree) if isinstance(node, ast.Call)
+             and isinstance(node.func, ast.Name) and node.func.id == 'headscale_peer_identities'),
+            key=lambda node: node.lineno,
+        )
+        original, repeated, restored = calls
+        self.assertEqual(original.args, [])
+        self.assertEqual(repeated.args, [])
+        self.assertEqual([arg.id for arg in restored.args], ['restored_headscale'])
+
+
 class DriverRoot(unittest.TestCase):
     """The driver's GC root: created before guests start, released on every exit."""
 
