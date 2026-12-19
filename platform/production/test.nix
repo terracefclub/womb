@@ -151,6 +151,30 @@ in {
           assert condition, label
           checks.append(label)
 
+      def check_health(machine, expected, label, held=()):
+          if machine is app and expected != 1:
+              machine.wait_until_succeeds("systemctl start terrace-identity-health.service", timeout=90)
+          deadline = time.monotonic() + 90
+          while True:
+              remaining = max(1, int(deadline - time.monotonic()))
+              status, output = machine.execute("terrace-production health 2>&1", timeout=remaining)
+              lines = set(output.splitlines())
+              # An identity probe already in flight is not a completed readiness result.
+              failures = {line for line in lines if line.startswith("FAIL ")}
+              if (machine is app and expected != 1 and status == 1
+                      and failures == {"FAIL local identity readiness check failed, pending or unavailable"}
+                      and time.monotonic() + 1 < deadline):
+                  time.sleep(1)
+                  continue
+              break
+          reported = {line for line in lines if line.startswith("HELD ")}
+          wanted = {f"HELD {unit} after restore" for unit in held}
+          if "terrace-backup.timer" in held:
+              wanted.add("HELD backup freshness assessment after restore")
+          adoption = "FAIL adoption incomplete" if expected == 1 else "PASS adoption complete"
+          ok(status == expected and adoption in lines and reported == wanted,
+             f"{label}: exit {status}, expected {expected}, adoption matched={adoption in lines}, holds matched={reported == wanted}")
+
       STORE = "/root/store"
       ESCROW = "/root/escrow/escrow.age"
       # Exported, so every command of a pipeline sees the operator environment.
@@ -464,6 +488,7 @@ in {
           app.succeed("systemctl reset-failed terrace-backup.service && terrace-backup init primary >/dev/null 2>&1")
           app.succeed("systemctl start terrace-backup.service", timeout=300)
           ok(unit_state("terrace-backup.service", "Result") == "success", "first backup after init")
+          check_health(app, 0, "app health passes after the first backup")
 
       with subtest("only SSH and HTTPS are reachable from outside; everything else on loopback"):
           for port in [22, 443]:
@@ -690,6 +715,7 @@ in {
           ok(any(line.endswith(":3478") for line in relay_listeners if line.startswith("udp ")), "relay STUN listener")
           relay.succeed("terrace-backup init primary >/dev/null 2>&1 && systemctl start terrace-backup.service", timeout=300)
           ok(relay.succeed("systemctl show terrace-backup.service -p Result --value").strip() == "success", "relay backup")
+          check_health(relay, 0, "relay health passes after the first backup")
           # The relay has no sweep: the in-service stage says so and does not fail.
           ok(relay.succeed("terrace-production arm-timers --in-service").strip().splitlines() == ["Already armed: nothing to arm.", "This role holds no timer until service (it has no sweep).", "Every writer timer is active now and at every boot."],
              "relay: arm-timers --in-service has nothing to hold and says so")
@@ -770,6 +796,7 @@ in {
           refused = app.fail("terrace-production adopt --restored 2>&1")
           ok("not adopted yet" in refused and "nginx.service" in refused and ".timer" not in refused, "a failed restored adoption names nginx, not the held timers")
           timers_held("failed restored adoption")
+          check_health(app, 1, "failed restored adoption takes precedence over restore holds", backup_held + service_held)
           status = app.succeed("terrace-production status")
           ok("timers held after a restored adoption: terrace-backup.timer terrace-backup-check.timer terrace-backup-freshness.timer" in status
              and "timers held until the replacement is declared in service: terrace-cms-sweep.timer" in status, "status reports both held groups")
@@ -793,6 +820,7 @@ in {
           ok(sql("select count(*) from user_entity where username='gateway-fixture-bootstrap'", "keycloak") == "0", "no bootstrap administrator on the replacement")
           app.succeed("systemctl start terrace-cms-migrate.service && systemctl start terrace-cms.service terrace-web.service", timeout=300)
           timers_held("restored services verified")
+          check_health(app, 3, "health reports both restore hold groups before the first backup", backup_held + service_held)
           after = signature()
           for key in before:
               ok(after[key] == before[key], "restored " + key)
@@ -825,6 +853,7 @@ in {
           app.wait_for_unit("terrace-web.service", timeout=240)
           ok(app.succeed("systemctl is-active " + " ".join(backup_held)).split() == ["active"] * 3, "after a reboot: backup timers armed")
           timers_held("after a reboot", service_held)
+          check_health(app, 3, "health still reports the sweep hold after backup timers are armed and the host reboots", service_held)
           ok("timers held until the replacement is declared in service: terrace-cms-sweep.timer" in app.succeed("terrace-production status"), "after a reboot: status reports the held sweep")
           # Declared in service (after any erasure replay): the second stage arms the sweep.
           out = app.succeed("terrace-production arm-timers --in-service").strip().splitlines()
@@ -832,6 +861,7 @@ in {
           ok(app.succeed("systemctl is-active " + " ".join(backup_held + service_held)).split() == ["active"] * 4, "every held timer active")
           app.fail("test -e /var/lib/terrace-production/service-timers-held")
           ok("timers held" not in app.succeed("terrace-production status"), "status reports nothing held")
+          check_health(app, 0, "replacement health passes after both hold groups are released")
           ok(app.succeed("terrace-production arm-timers --in-service").strip().splitlines() == ["Already armed: nothing to arm.", "Every writer timer is active now and at every boot."], "arm-timers --in-service is idempotent")
           lifecycle_steps("replacement", LIFECYCLE_REPLACEMENT_STEPS)
           verify(app)
