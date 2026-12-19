@@ -951,7 +951,7 @@ list every run).
 | 5. Install and first boot | `first_boot_without_secrets` in `test.nix`; on Hetzner `infra/nixos/rescue_install.py` | Host runs the staged key, no secrets, writers inactive, boot gate closed | First boot gated: VM rehearsal (synthetic data). Installing the production profile on a provider: not exercised anywhere (lease 5 installed the rehearsal profile). **VM drill of this procedure**: both roles: staged key, no secrets, `status` not adopted and `inactive` |
 | 6. `push`, `verify`, replacement guards | "replacement: new key, push, guards, restore" subtest, `test.nix` | `verify` PASS; `adopt --new` refused by the marker and, with the marker removed, by existing snapshots; the refused attempts initialise nothing | VM rehearsal (synthetic data), app role only. Relay replacement: not exercised anywhere. **VM drill of this procedure**: both roles: `push`, `unstage`, `verify` PASS line, marker present, `adopt --new` refused |
 | 7. Snapshot list | `check_snapshots` in `rehearsal_services.py`; the snapshot choice in `test.nix` | Exactly one snapshot per host, distinct valid IDs | VM rehearsal (synthetic data); also on temporary Hetzner hosts once (synthetic data; builder-directory repository, not a Storage Box or B2 account). A real Storage Box: not exercised anywhere. **VM drill of this procedure**: both roles: newest entry is the final backup (app) or the snapshot taken while it ran (relay) |
-| 8. Full repository read | `offhost_verifier` in `rehearsal_services.py`; `fullEncryptedCheck` in `scenario.py` | `restic check --read-data` passes; the repository `config` is not parseable (encrypted); after restore the snapshot list and config hash equal those recorded before. Run by the operator side, not on the replacement host; the VM sets the check to 100 percent where production defaults to 5 percent | VM rehearsal (synthetic data); also on temporary Hetzner hosts once (synthetic data). **VM drill of this procedure**: both roles, run on the replacement host itself |
+| 8. Full repository read | `offhost_verifier` in `rehearsal_services.py`; `fullEncryptedCheck` in `scenario.py` | `restic check --read-data` passes; the repository `config` is not parseable (encrypted); after restore the snapshot list and config hash equal those recorded before. Run by the operator side, not on the replacement host; the VM sets the check to 100 percent where production defaults to 5 percent | VM rehearsal (synthetic data); also on temporary Hetzner hosts once (synthetic data). **VM drill of this procedure**: both roles on the operator VM with both original disks unavailable, then on each replacement |
 | 9. Restore and reconcile | `RESTORE` in `rehearsal_services.py`; `fresh_restore` in `scenario.py`; subtest in `test.nix` | `RECONCILIATION OK` in `reconciliation.txt`; database counts, file hashes, SQLite integrity; the failure path (damaged dump, tampered file) is in `platform/backup-test.nix`, not in a promotion | VM rehearsal (synthetic data); also on temporary Hetzner hosts once (synthetic data). Differences: the rehearsal profile restores into `/var/lib/rehearsal-recovery`; the production check uses `/var/lib/terrace-restore`; the data is small (the backup VM test's dataset is a few hundred kilobytes, [backups](backups.md#what-the-vm-test-proves-and-what-it-does-not); the repository does not state the all-services rehearsal's data volume); time and size on real data unmeasured. **VM drill of this procedure**: both roles into `/var/lib/terrace-restore`; app also a damaged snapshot that fails, a refused retry and the documented clean-up |
 | 10. Writers off | `inactive` in `rehearsal_services.py`; `assert_blank_writers` in `scenario.py`; `writers_inactive` in `test.nix` | Units inactive with no main or control PID; ports closed; target inactive | VM rehearsal (synthetic data); also on temporary Hetzner hosts once (synthetic data; rehearsal profile). **VM drill of this procedure**: both roles, `status` as written |
 | 11. Copy file sets | `COPY_RESTORED` in `rehearsal_services.py`; `fresh_restore` in `scenario.py`; copy loop in `test.nix` | Target empty and not a link (K3s server directory: exactly the one manifest skeleton); outbox bytes, owner and modes equal the original's; media hashes equal | VM rehearsal (synthetic data); also on temporary Hetzner hosts once (synthetic data; rehearsal profile copies more paths than production). Equality is checked against a signature taken from the original after its writers were stopped and while it was still alive (`original()` in `rehearsal_services.py`, `test.nix`), which a lost original cannot give. **VM drill of this procedure**: app, the block as written for media and outbox, owner and mode check |
@@ -1084,8 +1084,14 @@ records (reconciliation lines, the restore directory's listing, free space) and
 the decision points, and `PROMOTION-CHECKS` with every assertion's label.
 
 **Status.** The drill runs by hand on the build machine; it is **not in CI**
-(CI runs only `tests/platform/test_promotion_drill.py`). In its present form it
-passed five times out of five (2026-11-25, Womb `f5fd61c`, separate builds of one
+(CI runs only `tests/platform/test_promotion_drill.py`). The paired-loss run on 2026-12-19 with website
+`d3a7ba3` passed 238 assertions in 709.78 seconds. While both original disks
+were unavailable, the operator checked and restored the app repository in
+2.16 seconds and the relay repository in 1.48 seconds. Those times use small
+synthetic fixtures and local storage on the operator VM. They exclude host
+installation, service recovery and WAN transfer. All guests shut down.
+
+The earlier sequential drill passed five times out of five (2026-11-25, Womb `f5fd61c`, separate builds of one
 derivation, 230 assertions each, about 11 minutes each); five passes are not a
 failure rate. An earlier form of the same assertions failed once in three runs on
 a message read too early; that run, the fix and the other failed runs are listed
@@ -1143,11 +1149,19 @@ exactly what an operator types:
 repositories (the Storage Box's stand-in). An original app (adopted as new, a
 first backup, synthetic content, two media files, three outbox files, a separately
 tagged damaged snapshot) and an original relay (two Headscale users, a backup)
-are set up first. Then, in the document's order: the app as a **planned
-replacement** (steps 1 to 21 and D5, with step 2), and the relay as a **lost
-original** (steps 1, 3 to 10, 13, 15, 19 to 21 and D5; step 2 skipped, its
-snapshot taken while Headscale ran; its first adoption is made to fail and the same
-command run again). Last, the retired original app is booted again twice, before
+are set up first. The drill quiesces the app and takes a final backup, then
+powers it off and sets its disk aside. It crashes the relay after a backup with
+Headscale running and deletes its disk. Before either replacement boots, the
+operator uses escrow to locate each exact snapshot by host, tag and full ID.
+It reads both repositories in full and verifies restores in a clean directory
+without a cache. It checks the CMS and Keycloak dumps and Headscale database
+are present, compares media, outbox and Headscale key hashes with the originals,
+then removes the restored copies and verifies the repositories are unchanged.
+
+Each role follows the procedure in order. The app completes a planned replacement
+through D5. The relay follows the lost-original path through D5, including a
+deliberately failed first adoption and a retry of the same command.
+Last, the retired original app is booted again twice, before
 and after the credential rotations (item 6).
 
 **What it does differently from a real promotion.** No provider: fencing is a VM
