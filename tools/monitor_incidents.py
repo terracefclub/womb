@@ -16,6 +16,8 @@ import time
 from https_probe import ALLOWED_STATUSES, MAX_CHECKS, unique_keys
 
 MAX_BYTES = 16_384
+MAX_PENDING_EVENT_BYTES = 4 * 1024 * 1024
+MAX_STATE_BYTES = MAX_PENDING_EVENT_BYTES + 32_768
 MAX_HOLD_SECONDS = 86_400
 LABEL = r"[a-z][a-z0-9-]{0,31}"
 PROBE_SIGNAL = rf"https/(origin|public|private)/{LABEL}"
@@ -27,13 +29,13 @@ EVALUATOR_SUBJECTS = {"host-health", "probe-input"}
 WATCHER_SUBJECTS = {"checker-heartbeat"}
 
 
-def read_json(path):
+def read_json(path, max_bytes=MAX_BYTES):
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     with os.fdopen(fd, "rb") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
             raise ValueError
-        data = stream.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
+        data = stream.read(max_bytes + 1)
+    if len(data) > max_bytes:
         raise ValueError
     return json.loads(data, object_pairs_hook=unique_keys)
 
@@ -137,7 +139,7 @@ def host_signal(state, health_exit, approval, now):
 
 def heartbeat_signal(path, monitor, max_age, now):
     try:
-        snapshot = read_json(path)
+        snapshot = read_json(path, MAX_STATE_BYTES)
         validate_state(snapshot, "evaluate", monitor)
     except (OSError, ValueError, RecursionError):
         return "heartbeat_missing_or_invalid"
@@ -162,9 +164,11 @@ def locked_state(path):
 
 def validate_state(state, mode, monitor):
     required = EVALUATOR_SUBJECTS if mode == "evaluate" else WATCHER_SUBJECTS
-    if not isinstance(state, dict) or state.keys() != {
+    if not isinstance(state, dict) or state.keys() not in ({
         "version", "mode", "monitor", "observed_at", "subjects", "active", "sequence", "hold"
-    }:
+    }, {
+        "version", "mode", "monitor", "observed_at", "subjects", "active", "sequence", "hold", "pending_events"
+    }):
         raise ValueError
     active, sequence, hold = state["active"], state["sequence"], state["hold"]
     subjects, observed_at = state["subjects"], state["observed_at"]
@@ -189,11 +193,50 @@ def validate_state(state, mode, monitor):
     if hold is not None:
         if mode != "evaluate" or (hold != [] and not (valid_hold(hold) and hold[0] <= observed_at)):
             raise ValueError
+    pending = state.get("pending_events", [])
+    if not isinstance(pending, list) or len(pending) > 4096:
+        raise ValueError
+    prefix = f"{monitor}:{mode}:"
+    allowed_reasons = {
+        "host-health": {"host_failed", "host_unavailable", "hold_unapproved", "hold_expired"},
+        "probe-input": {"probe_receipt_missing_or_invalid", "probe_inventory_changed"},
+        "checker-heartbeat": {"heartbeat_missing_or_invalid", "heartbeat_future", "heartbeat_stale"},
+    }
+    allowed_reasons.update({subject: {"https_failed", "probe_observation_missing"} |
+                            {"tls_" + result for result in TLS_RESULTS - {"ok", "not_checked"}} for subject in subjects
+                            if matches(PROBE_SIGNAL, subject)})
+    previous_sequence = previous_time = 0
+    for event in pending:
+        if not isinstance(event, dict) or event.keys() != {
+            "event_id", "incident_id", "subject", "phase", "reason", "observed_at"
+        }:
+            raise ValueError
+        event_id, incident_id, subject = event["event_id"], event["incident_id"], event["subject"]
+        event_match = re.fullmatch(re.escape(prefix) + r"([1-9][0-9]*)", event_id) if isinstance(event_id, str) else None
+        incident_match = re.fullmatch(re.escape(prefix) + r"([1-9][0-9]*)", incident_id) if isinstance(incident_id, str) else None
+        if not event_match or not incident_match:
+            raise ValueError
+        event_sequence, incident_sequence = int(event_match[1]), int(incident_match[1])
+        phase, reason = event["phase"], event["reason"]
+        if (not isinstance(subject, str) or not isinstance(phase, str) or not isinstance(reason, str) or
+            event_sequence <= previous_sequence or event_sequence > sequence or
+            subject not in subjects or phase not in {"opened", "recovered"} or
+            not integer(event["observed_at"], max(1, previous_time), observed_at) or
+            reason not in ({"healthy"} if phase == "recovered" else allowed_reasons.get(subject, set())) or
+            (phase == "opened" and incident_sequence != event_sequence) or
+            (phase == "recovered" and incident_sequence >= event_sequence)):
+            raise ValueError
+        previous_sequence, previous_time = event_sequence, event["observed_at"]
+    if len(json.dumps(pending, separators=(",", ":")).encode()) > MAX_PENDING_EVENT_BYTES:
+        raise ValueError
 
 
 def load_state(path, mode, monitor, now):
     try:
-        state = read_json(path)
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+            raise ValueError
+        state = read_json(path, MAX_STATE_BYTES)
     except FileNotFoundError:
         required = EVALUATOR_SUBJECTS if mode == "evaluate" else WATCHER_SUBJECTS
         return {
@@ -237,10 +280,15 @@ def save_state(path, state):
     fd, temporary = tempfile.mkstemp(dir=path.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(state, stream)
+            json.dump(state, stream, separators=(",", ":"))
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
+        directory_fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
     finally:
         Path(temporary).unlink(missing_ok=True)
 
@@ -255,7 +303,10 @@ def main(argv=None):
     watcher = subcommands.add_parser("watch")
     watcher.add_argument("--heartbeat", type=Path, required=True)
     watcher.add_argument("--max-age", type=int, required=True, metavar="SECONDS")
-    for command in (evaluator, watcher):
+    drain = subcommands.add_parser("drain")
+    drain.add_argument("--source", choices=("evaluate", "watch"), default="evaluate")
+    drain.add_argument("--ack-event", action="append", default=[])
+    for command in (evaluator, watcher, drain):
         command.add_argument("--monitor", required=True)
         command.add_argument("--state", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -267,31 +318,49 @@ def main(argv=None):
             if not integer(args.health_exit, 0, 255):
                 raise ValueError
             inputs = [args.probe, args.approval]
-        else:
+        elif args.mode == "watch":
             if not integer(args.max_age, 1, MAX_HOLD_SECONDS):
                 raise ValueError
             inputs = [args.heartbeat]
+        if args.mode == "drain":
+            inputs = []
         if args.state.resolve() in {path.resolve() for path in inputs if path is not None}:
             raise ValueError
 
         with locked_state(args.state):
             now = int(time.time())
-            state = load_state(args.state, args.mode, args.monitor, now)
-            if args.mode == "evaluate":
+            state_mode = args.source if args.mode == "drain" else args.mode
+            state = load_state(args.state, state_mode, args.monitor, now)
+            if args.mode == "drain":
+                events = list(state.get("pending_events", []))
+                if args.ack_event:
+                    pending_ids = {event["event_id"] for event in events}
+                    if not set(args.ack_event) <= pending_ids:
+                        raise ValueError
+                    acknowledged = set(args.ack_event)
+                    state["pending_events"] = [event for event in events if event["event_id"] not in acknowledged]
+                    save_state(args.state, state)
+            elif args.mode == "evaluate":
                 signals = evaluate_probes(state, args.probe)
                 signals["host-health"] = host_signal(state, args.health_exit, load_approval(args.approval), now)
             else:
                 signals = {"checker-heartbeat": heartbeat_signal(args.heartbeat, args.monitor, args.max_age, now)}
-            events = transitions(state, signals, now)
-            state["observed_at"] = now
-            save_state(args.state, state)
+            if args.mode != "drain":
+                events = transitions(state, signals, now)
+                state["observed_at"] = now
+                pending = state.setdefault("pending_events", [])
+                pending.extend(events)
+                if (len(pending) > 4096 or
+                    len(json.dumps(pending, separators=(",", ":")).encode()) > MAX_PENDING_EVENT_BYTES):
+                    raise ValueError
+                save_state(args.state, state)
     except (ValueError, TypeError, OSError, RuntimeError):
         print("Invalid or unavailable monitoring input or state.", file=sys.stderr)
         return 2
 
     print(json.dumps({
         "version": 1, "mode": args.mode, "monitor": args.monitor, "observed_at": now,
-        "events": events,
+        "events": state.get("pending_events", []) if args.mode == "drain" else events,
     }))
     return 0
 
