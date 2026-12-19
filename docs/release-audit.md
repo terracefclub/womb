@@ -48,6 +48,20 @@ evidence. Never check them into Git.
   new output directory. A missing summary, interrupted command or any other
   failure also blocks acceptance.
 
+Each scope reports `byPackageClass` with counts for all findings, those with
+a listed fix, High or Critical findings, and High or Critical findings with
+a listed fix. Start with the latter group. For `os`, review the pinned base
+image or distribution package. For `language`, inspect the corresponding
+application lock and the shipped artifact. A finding seen under multiple
+classes counts once as `mixed`. Missing or unrecognized classes are `unknown`.
+Both require checking the private inventory. Empty groups are omitted.
+
+The most severe observation and any listed fix are retained across duplicates
+within a scope. A fix listed for one observation may be unsuitable for another.
+Do not add source and runtime totals together. Check the private report for
+the package, version, advisory and actual target before changing a pin.
+The original promotion gate still applies to all classes.
+
 Each scope produces a Trivy JSON inventory and a CycloneDX SBOM. The summary
 records both output hashes and separates the web and CMS archives from the
 combined source graph. The source report lists each lockfile separately.
@@ -96,3 +110,49 @@ preserves the available reports, records a coverage gap, and exits 2 even if
 other packages have no findings. A source lock and build provenance check are
 still needed for the service binary. Treat every nonzero result as a stop
 for production promotion.
+
+## Windmill source locks
+
+The image scan can miss dependencies compiled into Windmill. Separately audit
+the four exported public source files at a reviewed revision. Use the existing
+scanner and fresh private advisory cache setup above. Export regular files
+under the original relative paths `backend/Cargo.lock`, `backend/Cargo.toml`,
+`frontend/package-lock.json` and `frontend/package.json`. The independently
+reviewed manifest is JSON keyed by version tag, with `commit` and `files`.
+Each file entry has `gitBlob`, `sha256` and `bytes`. A manifest may contain
+additional entries. Obtain its SHA-256 and the full commit ID through the
+operator's independent verification of the upstream Git revision and blobs.
+The tool checks the supplied bytes against that manifest. A digest computed
+from an unreviewed manifest does not establish provenance.
+
+Set the variables below to private operator-controlled locations and verified
+values. `version` must match the pinned Windmill version with a leading `v`.
+For a separately reviewed version, add `--windmill-candidate` and retain the
+candidate label in the evidence.
+
+```sh
+direnv exec . python3 -B tools/release-audit.py --cache "$private/cache" \
+  --windmill-source "$export" --windmill-manifest "$manifest" \
+  --windmill-manifest-sha256 "$manifest_sha256" \
+  --windmill-source-version "$version" --windmill-revision "$revision" \
+  --output "$private/windmill-source-reports"
+```
+
+The scanner first reads all four copied files offline. Trivy 0.77.0 can drop
+Cargo build dependencies when it reconstructs the graph from `Cargo.toml`,
+including the Windows-only `winresource` entry in Windmill 1.861.0. If Cargo
+coverage is incomplete, the scanner reads the same verified `Cargo.lock`
+without an adjacent manifest, using the same fresh advisory snapshot. Both
+scans retain their JSON and CycloneDX reports. The summary binds the supplemental
+reports to the lock digest and advisory snapshot, then combines the package
+inventories and findings, keeping the highest severity for duplicate findings.
+
+The summary lists expected, covered and omitted name/version pairs for Cargo
+and npm. Trivy's Cargo inventory has no source field. Coverage uses the source
+in the verified lock and rejects any name/version shared by several lock
+entries. An advisory match does not establish applicability to a particular
+Git commit or demonstrate runtime exposure. Any remaining omission keeps the
+result blocked. Exit 2 indicates incomplete evidence and exit 1 indicates high
+or critical findings. Discard partial results after other errors. A verified
+source revision does not establish that an OCI image was built from that
+revision. Keep reports private.

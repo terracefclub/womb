@@ -8,6 +8,7 @@
   withDocumensoSigning ? false,
   withApplications ? false,
 }: let
+  coverage = import ../service-coverage.nix {inherit (pkgs) lib;};
   documensoFixture = import ../documenso/fixture-package.nix {inherit pkgs contract;};
   applicationFixture = import ./fixture-package.nix {inherit pkgs contract;};
   windmillRoster = import ../windmill-functional/roster-package.nix {inherit pkgs;};
@@ -111,6 +112,10 @@ in {
       lib,
       ...
     }: {
+      assertions = pkgs.lib.optional withApplications {
+        assertion = coverage.check "allServices" "gateway" config;
+        message = "Gateway service coverage differs";
+      };
       imports = [gateway.nodes.gateway ../single-node.nix ../documenso.nix backup] ++ lib.optional withRelayPeers ./relay-peers.nix ++ lib.optional withDocumensoSigning ../documenso/mailpit-test.nix ++ lib.optional withApplications ./applications.nix;
       # Test isolation capacity, not a production hardware requirement. Both
       # pinned OCI images are imported again on the blank replacement disk.
@@ -243,10 +248,15 @@ in {
         };
     };
     automation = {
+      config,
       nodes,
       lib,
       ...
     }: {
+      assertions = pkgs.lib.optional withApplications {
+        assertion = coverage.check "allServices" "automation" config;
+        message = "Automation service coverage differs";
+      };
       imports = [../demos.nix backup] ++ lib.optional withRelayPeers ./relay-peers.nix;
       virtualisation = {
         memorySize = 4096;
@@ -278,6 +288,10 @@ in {
       lib,
       ...
     }: {
+      assertions = pkgs.lib.optional withApplications {
+        assertion = coverage.check "allServices" "relay" config;
+        message = "Relay service coverage differs";
+      };
       imports = [relay.nodes.relay backup];
       terrace.relay.publicIPv4 = lib.mkForce config.networking.primaryIPAddress;
       terrace.relay.policy = lib.mkIf withRelayPeers {

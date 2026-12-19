@@ -5,17 +5,12 @@ G-37 (step 9.7, updates): how an operator puts a new Womb revision or a new
 website pin on a running production host, in what order relative to secrets, TLS,
 identity and backups, and what can and cannot be undone when it goes wrong.
 
-**Status of this document.** It was written by reading the modules, the tools and
-the VM checks at trunk. Nobody has run it as a written procedure, on any host. No
-production host exists, and no production-profile host has ever run on a provider:
-the only provider runs were synthetic rehearsals of the rehearsal profile on
-temporary Hetzner hosts (lease 5, [cloud rehearsal](cloud-rehearsal.md#lease-5-result-2026-11-20)),
-and none of them updated a running host. No test anywhere switches a running
-production-profile host to a new system closure, migrates data written by an
-older release, or rolls a generation back. Every step below says what evidence
-exists for it; most of it is "not exercised anywhere". Do not read "the VM check
-for the new pin passed" as "this update is safe": the VM checks prove the new
-revision on a fresh host, not the move to it.
+**Evidence as of 2026-12-18.** The dated entries below describe what had
+been tested at the time of each entry. [Lease 8](cloud-rehearsal.md#lease-8-result-2026-12-18) exercised the signed deployment
+path on a temporary Hetzner app host in rehearsal mode. Its private TLS,
+synthetic state and test keys limit the result to the steps listed there.
+The full operator procedure, real data, live DNS, independent off-site
+recovery and production traffic remain separate acceptance work.
 
 **Update of 2026-11-24: a deploy path exists, opt-in.** Option 1 of owner decision
 U0 (signed closures, section 1.2) is now built: an option that makes a host trust a
@@ -27,8 +22,7 @@ module sets the option. (When this was written the owner had not chosen it; on
 it replaces a hand-typed command. Its proof is a VM rehearsal of the production app
 role, `platform/production/deploy-test.nix` (synthetic data), which updates a
 populated host from one website release to the next, including a real CMS
-migration, and rolls back; it has not run on any real host. Where the document
-below still says "not exercised anywhere", that is true outside that proof.
+migration, and rolls back.
 
 **Update of 2026-11-25: follow-ups to the deploy path, and the website gate.** The
 website now has the CMS's migration gate (H7, closed by an engineering change; on
@@ -195,7 +189,7 @@ profile):
 Options 1 and 2 are themselves private-module changes, so they must be in the
 module a host is **installed** with, or the first update has no path. Option 1 exists
 in the repository as a setting (section 1.5) and is the owner's choice (2026-11-26);
-it has run only in VMs. On the same day he decided to keep an offline spare deploy
+the app role also ran on Hetzner in rehearsal mode. The design includes a spare deploy
 key, trusted by every host from its first install: two public keys in
 `deploy.trustedKeys` ([secrets](secrets.md#deploy-signing-key)).
 
@@ -233,7 +227,7 @@ Each is a stop point: nothing after it runs until the owner says go.
 Built 2026-11-24 as one way to settle U0; **the owner chose it on 2026-11-26** as the
 way builds reach the hosts. It stays a setting: nothing in it is active unless the
 private host module sets `terrace.production.deploy.trustedKeys`, so a host must be
-installed with it. It has run only in VMs (synthetic data), never on a real host.
+installed with it. See [Lease 8](cloud-rehearsal.md#lease-8-result-2026-12-18) for the provider test.
 Evidence labels in this section: **RAN IN VM** (the deploy VM rehearsal,
 `platform/production/deploy-test.nix`, run with `platform/production-deploy-check`,
 synthetic data, the production app role at instance `rehearsal`); **unit test**
@@ -241,7 +235,7 @@ synthetic data, the production app role at instance `rehearsal`); **unit test**
 `tests/platform/test_terrace_deploy.py`, stub tools, run by CI;
 `tests/platform/deploy_mutants.py` removes each guard in turn and shows the tests
 fail); **RAN (eval)** (`infra/nixos/production-eval-check.nix` or a derivation
-comparison); **READ**; **NOT EXERCISED**. Nothing here ran on a real host.
+comparison); **READ**; **NOT EXERCISED**. The labels predate the provider test.
 
 **The pieces.**
 
@@ -607,6 +601,23 @@ roster-journal migration, `DatabaseError 42710` and the conflicting enum type.
 The old revision marker, migration ledger and fixture data matched their
 pre-migration state. This run used synthetic data on the Linux builder.
 
+### Rerun the production update drill
+
+On the x86-64 Linux builder, use the kept pair for the current website pin, the
+matching TFC checkout and the kept `680ad56` pair recorded in
+`platform/production/deploy-previous-release.json`. The drill adopts the
+eleven-migration fixture first so it can exercise the roster-journal migration,
+including failure and recovery with populated synthetic data.
+
+```sh
+direnv exec . env BUILD_LOCK=$HOME/.falcon-heavy.lock ./platform/production-update-drill-check \
+  /protected/releases/terrace-web-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz \
+  /protected/releases/terrace-cms-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz \
+  /source/tfc-at-d3a7ba3a98a07517ad8efd3c7800e4f52777a878 \
+  /protected/releases/terrace-web-680ad567f553449280664cafad2d200011b6abac-linux-x64-gnu.tar.gz \
+  /protected/releases/terrace-cms-680ad567f553449280664cafad2d200011b6abac-linux-x64-gnu.tar.gz
+```
+
 ## 2. The app host procedure
 
 All commands run as root on the app host (`ssh -t operator@<app address>`, then
@@ -713,9 +724,10 @@ scheduled backup has completed**. The `list-timers` line carries the weight here
 `terrace-backup age` prints the seconds since the last success against a limit
 (`cmd_age` in `platform/backup/backup.sh`; 26 hours by default), so yesterday's
 success passes it too. The timer is `03:15`
-with up to 15 minutes' random delay (`RandomizedDelaySec = "15m"`,
-`platform/backup.nix`), so "after 03:15" is not enough: check. Do not start while
-the weekly `terrace-backup-check` (Sundays 05:30, up to 30 minutes' delay,
+with up to 10 minutes' random delay plus the 1 minute accuracy window
+(`platform/maintenance.json`), so "after 03:15" is not enough: check. Do not
+start while the weekly `terrace-backup-check` (Sundays 05:30, up to 30 minutes'
+delay plus 1 minute accuracy,
 [backups](backups.md#what-runs-and-its-resource-bounds)) is due or running: its
 `restic check` and step 6's backup and prune use the same repository. Keep all
 this output: it is what step 13 and a rollback compare against.
@@ -1681,8 +1693,9 @@ Hazards, each also in the [backlog](backlog.md#host-update-follow-ups-g-37--97-r
 ## 6. Traceability: evidence per step
 
 "Production VM check" is `platform/production/test.nix` (production profile, instance
-`rehearsal`, synthetic `.invalid` names, guests on a private test network). Nothing
-below ran on a provider: lease 5 ran the rehearsal profile and no update.
+`rehearsal`, synthetic `.invalid` names, guests on a private test network). The table
+records VM evidence. See [Lease 8](cloud-rehearsal.md#lease-8-result-2026-12-18)
+for the app update, signed boot, SSH and rollback checks on a provider.
 
 | Step | Code that does the equivalent | What it asserts | Evidence, and how it differs from an update |
 | --- | --- | --- | --- |
@@ -1745,8 +1758,8 @@ asserting each step's "worked" output. Beyond what the existing checks assert, i
 needs:
 
 1. **Two revisions.** Build the app and relay roles at the pinned revision and at a
-   second one (a real later pin, or the previous kept pin `dd1aef7` to the current
-   `772f72f`), adopt the first, write data with the first release (members, roster
+   second one (for example, the kept `772f72f` archives and the current
+   `d3a7ba3` pin), adopt the first, write data with the first release (members, roster
    journal, media, outbox), then update to the second by steps 3 to 13.
 2. **The transfer mechanism chosen at U0**, including the refusal of an unsigned or
    untrusted copy.

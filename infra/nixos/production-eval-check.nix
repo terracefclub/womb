@@ -7,6 +7,7 @@ let
   install = builtins.getFlake "path:${toString ./.}";
   platform = builtins.getFlake "path:${toString ../../platform}";
   lib = platform.inputs.nixpkgs.lib;
+  coverage = import ../../platform/service-coverage.nix {inherit lib;};
   pkgs = import platform.inputs.nixpkgs {system = "x86_64-linux";};
   stub = pkgs.writeText "production-eval-only" "";
   pin = builtins.fromJSON (builtins.readFile ../../platform/website-release.json);
@@ -738,6 +739,9 @@ let
     (atBound ["terrace" "website" "operatorToolMaxSeconds"] 86400)
   ];
 in
+  assert coverage.check "production" "app" (app {}).config;
+  assert coverage.check "production" "relay" (relayAs "rehearsal" {}).config;
+  assert coverage.check "production" "relay" (relayAs "production" {}).config;
   assert lib.all lib.id boundsAccepted;
   # Without deploy keys Nix keeps its defaults: root the only trusted user, signatures required, only the cache key.
   assert lib.assertMsg (nixTrust (app {})

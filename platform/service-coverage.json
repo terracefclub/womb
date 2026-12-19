@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "production": {
+    "app": {
+      "services": ["identity", "website", "websiteGateway"],
+      "backup": {
+        "targets": ["primary"],
+        "postgresql": ["keycloak", "terrace_cms"],
+        "media": ["website"],
+        "files": ["website-outbox"],
+        "headscale": false
+      }
+    },
+    "relay": {
+      "services": ["relay"],
+      "backup": {
+        "targets": ["primary"],
+        "postgresql": [],
+        "media": [],
+        "files": [],
+        "headscale": true
+      }
+    }
+  },
+  "allServices": {
+    "gateway": {
+      "services": ["documenso", "identity", "singleNode", "vaultwarden", "website", "websiteGateway", "windmill"],
+      "backup": {
+        "targets": ["primary"],
+        "postgresql": ["keycloak", "terrace_cms", "terrace_documenso", "terrace_vaultwarden", "terrace_windmill"],
+        "media": ["website"],
+        "files": [
+          "documenso-inputs",
+          "documenso-state",
+          "identity-inputs",
+          "k3s-node",
+          "k3s-server",
+          "k3s-storage",
+          "tailnet-inputs",
+          "tailnet-state",
+          "vaultwarden-inputs",
+          "vaultwarden-release",
+          "vaultwarden-state",
+          "website-inputs",
+          "website-outbox",
+          "windmill-inputs",
+          "windmill-state"
+        ],
+        "headscale": false
+      }
+    },
+    "automation": {
+      "services": ["demos"],
+      "backup": {
+        "targets": ["primary"],
+        "postgresql": [],
+        "media": [],
+        "files": ["fixture-token", "frigate", "home-assistant", "tailnet-inputs", "tailnet-state"],
+        "headscale": false
+      }
+    },
+    "relay": {
+      "services": ["relay"],
+      "backup": {
+        "targets": ["primary"],
+        "postgresql": [],
+        "media": [],
+        "files": [],
+        "headscale": true
+      }
+    }
+  }
+}
