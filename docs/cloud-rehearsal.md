@@ -331,19 +331,26 @@ interrupted or the result receipt cannot be written. Storage is retained in its
 approved disposable namespace, with any storage charges accounted for separately
 from the compute and IP cleanup.
 
-The fixture command is the executable entry point for this change. There is no
-live pair adapter or CLI. Each future adapter method needs to enforce the bound
-and cancellation at the process boundary (the workflow supplies `Call.run_child`
-for the existing lease supervisor). Live retirement and replacement creation
-must use the [locked production transition checks](production-pair-transition.md)
-to consume the production recovery proof. The existing old-profile retirement gate requires PVC and deployment state,
-which does not apply to the production pair. The live adapter still needs the
-production-profile host operations, isolated real checks of restored application
-and peer access, pinned off-site storage credentials and independent reader,
-reviewed expiry and cleanup commands, measured window, and fresh owner approval.
-The fixture uses local files and proves orchestration, receipt checks and teardown
-ordering. It provides no provider, application protocol or independent storage
-acceptance evidence.
+The workflow fixture exercises ordering and failure recovery locally.
+These components now implement individual operations:
+
+- [Provider adapter](production-pair-provider.md) and [transition lock](production-pair-transition.md)
+  for reviewed creation, retirement and final cleanup.
+- [Expiry guard](production-pair-guard.md) for the lease and local writer units.
+- [Production installer](production-pair-install.md) for both roles in both cohorts.
+- [Snapshot reader](../infra/cloud/rehearsal-pair-reader.md) for full verification
+  of an exported repository against a separate trusted manifest.
+- [Production promotion drill](restore-promotion.md#5-the-promotion-drill) for
+  simultaneous loss of both original disks on a private VM network.
+
+There is no end-to-end live pair command yet. The provider, host and reader
+operations must be composed under one supervised plan. The independent reader
+needs a protected export and expected file hashes from the backup writer.
+Live acceptance also needs real application and peer checks with writes held,
+a separate off-site destination, verified cleanup, a safe window and fresh
+approval. The local reader alone proves neither geographic separation nor
+access from a second machine. Keep the earlier PVC-based retirement path
+separate from the production pair.
 
 ### Encrypted synthetic pair recovery
 
