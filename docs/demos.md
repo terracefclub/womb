@@ -74,9 +74,13 @@ and after restart, black pixels in the frame served by Frigate, loopback-only
 host listeners and blocked traffic from each application cgroup. It exercises
 both services together, each service alone, restart, teardown and disabling.
 Unrelated files in the normal service directories must survive all of them.
-During shutdown, Frigate 0.18.2 can log Python resource tracker `KeyError`
-messages for released synthetic frame buffers. The test checks that ingest
-resumes after a restart and again after a full teardown.
+Frigate 0.18.2 uses Python 3.13's native shared-memory tracking flag for the
+buffers Frigate unlinks itself. The VM test stops Frigate with the synthetic
+stream still running, checks that it unlinks the buffers and empties its
+cgroup, and checks the service invocation for resource tracker tracebacks.
+It records logging errors separately and verifies that Frigate serves a fresh
+black frame after restart. The full teardown still verifies that ingest
+resumes from empty synthetic state. See [Womb #102](https://github.com/terracefclub/womb/issues/102).
 
 The demos use disposable data and exclude it from backups. Real cameras, radios,
 accelerators, detection, recording, individual Frigate accounts and capacity on

@@ -307,6 +307,27 @@ in {
       ];
       services.frigate = {
         enable = true;
+        # Frigate's tracker shim bypasses registration but Python 3.13 resets
+        # its tracking flag, so unlink asks the tracker to remove unknown names.
+        package = assert lib.assertMsg
+        (pkgs.frigate.version == "0.18.2" && lib.versions.majorMinor pkgs.frigate.python.version == "3.13")
+        "Recheck the Frigate shared memory patch after changing Frigate or Python.";
+          pkgs.frigate.overridePythonAttrs (finalAttrs: previousAttrs: {
+            postPatch =
+              previousAttrs.postPatch
+              + ''
+                ${pkgs.buildPackages.python3.interpreter} ${./frigate-shared-memory.py}
+              '';
+            passthru =
+              previousAttrs.passthru
+              // {
+                # The upstream passthru points to pkgs.frigate. Use the patched
+                # output in both the module's service and its config validator.
+                pythonPath =
+                  previousAttrs.passthru.python3Packages.makePythonPath finalAttrs.finalPackage.dependencies
+                  + ":${finalAttrs.finalPackage}/${previousAttrs.passthru.python.sitePackages}";
+              };
+          });
         hostname = "localhost";
         settings = {
           mqtt.enabled = false;
