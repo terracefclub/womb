@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 
@@ -264,17 +265,18 @@ class ReleaseAuditTests(unittest.TestCase):
                  "Packages": [{"Name": "serde", "Version": "1.0.0"}]},
                 {"Type": "npm", "Target": "frontend/package-lock.json",
                  "Packages": [{"Name": "ws", "Version": "1"}]}]
-        coverage = audit.windmill_coverage(dest, {"Results": rows})
+        lock = dest / "backend/Cargo.lock"
+        cargo = audit.cargo_lock_packages(lock.read_bytes())
+        coverage = audit.windmill_coverage(dest, {"Results": rows}, cargo)
         self.assertEqual(coverage["cargo"], {"expected": 2, "covered": 1,
                                            "omitted": [{"name": "winresource", "version": "0.1.34"}]})
         self.assertEqual(coverage["npm"], {"expected": 1, "covered": 1, "omitted": []})
         for missing in (rows[:1], rows[1:], [dict(rows[0], Packages=[]), rows[1]]):
-            coverage = audit.windmill_coverage(dest, {"Results": missing})
+            coverage = audit.windmill_coverage(dest, {"Results": missing}, cargo)
             self.assertTrue(any(item["omitted"] for item in coverage.values()))
-        lock = dest / "backend/Cargo.lock"
         lock.write_text(lock.read_text().replace('name="winresource"', 'name="other"'))
-        with self.assertRaisesRegex(ValueError, "incomplete Cargo lock graph"):
-            audit.windmill_coverage(dest, {"Results": rows})
+        with self.assertRaisesRegex(ValueError, "incomplete or ambiguous Cargo lock graph"):
+            audit.cargo_lock_packages(lock.read_bytes())
 
     def windmill_fixture(self, *, extra_lock=""):
         work = self.root / "work"
@@ -419,25 +421,116 @@ class ReleaseAuditTests(unittest.TestCase):
 
     def test_windmill_supplement_rejects_unlocked_packages_and_advisories(self):
         _, target, _, _, _ = self.windmill_fixture()
-        lock = (target / "backend/Cargo.lock").read_bytes()
+        locked = audit.cargo_lock_packages((target / "backend/Cargo.lock").read_bytes())
         report = {"SchemaVersion": 2, "Trivy": {"Version": "0.77.0"}, "Results": []}
         result = {"Type": "cargo", "Target": "Cargo.lock", "Packages": [{"Name": "winresource", "Version": "0.1.34"}]}
         with self.assertRaisesRegex(ValueError, "unexpected supplemental Cargo package"):
-            audit.merge_windmill_cargo(report, {**report, "Results": [{**result, "Packages": [
-                {"Name": "winresource", "Version": "0.1.35"}]}]}, lock)
+            audit.windmill_cargo_row({**report, "Results": [{**result, "Packages": [
+                {"Name": "winresource", "Version": "0.1.35"}]}]}, "windmill-cargo-lock", locked)
         with self.assertRaisesRegex(ValueError, "supplemental finding does not match inventory"):
-            audit.merge_windmill_cargo(report, {**report, "Results": [{**result, "Vulnerabilities": [
-                {"PkgName": "other", "InstalledVersion": "1"}]}]}, lock)
+            audit.windmill_cargo_row({**report, "Results": [{**result, "Vulnerabilities": [
+                {"PkgName": "other", "InstalledVersion": "1"}]}]}, "windmill-cargo-lock", locked)
         with self.assertRaisesRegex(ValueError, "unexpected supplemental Cargo scope"):
-            audit.merge_windmill_cargo(report, {**report, "Results": [{**result, "Type": "npm"}]}, lock)
+            audit.windmill_cargo_row({**report, "Results": [{**result, "Type": "npm"}]}, "windmill-cargo-lock", locked)
         with self.assertRaisesRegex(ValueError, "unsupported scanner or report version"):
-            audit.merge_windmill_cargo(report, {**report, "SchemaVersion": 1, "Results": [result]}, lock)
+            audit.windmill_cargo_row({**report, "SchemaVersion": 1, "Results": [result]}, "windmill-cargo-lock", locked)
 
-    def test_windmill_coverage_rejects_ambiguous_cargo_sources(self):
-        _, target, _, _, _ = self.windmill_fixture(extra_lock=
-            '[[package]]\nname="winresource"\nversion="0.1.34"\nsource="registry+other"\n')
-        with self.assertRaisesRegex(ValueError, "ambiguous Cargo package source"):
-            audit.windmill_coverage(target, {"Results": []})
+    def test_cargo_graph_rejects_duplicate_identities_and_unresolved_source_references(self):
+        crate = '[[package]]\nname="dep"\nversion="1"\nsource=%s\n'
+        lock = crate % '"registry+a"' + crate % '"git+https://example.test/dep#abc"'
+        project = '[[package]]\nname="project"\nversion="1"\ndependencies=[%s]\n'
+        with self.assertRaisesRegex(ValueError, "duplicate Cargo package identity"):
+            audit.cargo_lock_packages((lock + crate % '"registry+a"').encode())
+        for dep in ("dep", "dep 1", "dep 1 (registry+b)", "dep 1 (git+https://example.test/other)"):
+            with self.subTest(dep=dep), self.assertRaisesRegex(ValueError, "incomplete or ambiguous Cargo lock graph"):
+                audit.cargo_lock_packages((lock + project % json.dumps(dep)).encode())
+        audit.cargo_lock_packages((lock + project % '"dep 1 (git+https://example.test/dep)"').encode())
+
+    def test_windmill_scan_qualifies_crates_io_but_keeps_same_version_git_blocked(self):
+        git_locator = "git+https://example.test/rust-postgres?rev=" + "a" * 40
+        git_source = git_locator + "#" + "a" * 40
+        crate = {"name": "postgres-native-tls", "version": "0.5.3", "source": audit.CRATES_IO,
+                 "checksum": "b" * 64}
+        extra = ('[[package]]\n' + ''.join(f'{key} = "{value}"\n' for key, value in crate.items())
+                 + 'dependencies = ["serde"]\n'
+                 '[[package]]\nname="postgres-native-tls"\nversion="0.5.3"\n'
+                 f'source="{git_source}"\ndependencies=["winresource"]\n'
+                 '[[package]]\nname="project"\nversion="1"\n'
+                 f'dependencies=["postgres-native-tls 0.5.3 ({git_locator})"]\n')
+        work, source, binding, cache, snapshot = self.windmill_fixture(extra_lock=extra)
+        output = self.root / "windmill-source.json"
+        header = {"SchemaVersion": 2, "Trivy": {"Version": "0.77.0"}}
+        collision = {"Name": crate["name"], "Version": crate["version"]}
+        registry_issue = {"VulnerabilityID": "GHSA-1", "PkgName": crate["name"], "InstalledVersion": crate["version"],
+                          "Severity": "HIGH", "FixedVersion": "0.5.4"}
+        full_issue = {**registry_issue, "VulnerabilityID": "GHSA-2", "Severity": "CRITICAL", "FixedVersion": ""}
+        packages = [{"Name": "serde", "Version": "1"}, {"Name": "winresource", "Version": "0.1.34"}]
+        cargo_row = {"Type": "cargo", "Target": "Cargo.lock", "Class": "lang-pkgs"}
+        primary = {**header, "Results": [
+            {**cargo_row, "Target": "backend/Cargo.lock", "Packages": [*packages, collision]},
+            {"Type": "npm", "Target": "frontend/package-lock.json", "Packages": [{"Name": "ws", "Version": "1"}]},
+        ]}
+        full = {**header, "Results": [{**cargo_row, "Packages": [*packages, collision, collision],
+                                      "Vulnerabilities": [full_issue]}]}
+        projected = {**header, "Results": [{**cargo_row, "Packages": [collision], "Vulnerabilities": [registry_issue]}]}
+        project_part = "windmill-cargo-crates-io"
+        scans = []
+
+        def scanner(cmd, **kwargs):
+            dest = Path(cmd[cmd.index("--output") + 1])
+            if "convert" in cmd:
+                dest.write_text(json.dumps({"bomFormat": "CycloneDX", "components": [{}]}))
+                return
+            part = cmd[-1]
+            self.assertEqual(cmd[cmd.index("--cache-dir") + 1], cache)
+            self.assertIn("--offline-scan", cmd)
+            scans.append(part)
+            if part == project_part:
+                lock = work / part / "Cargo.lock"
+                self.assertEqual(list(lock.parent.iterdir()), [lock])
+                self.assertEqual(tomllib.loads(lock.read_text())["package"], [crate])
+            if part == "windmill-cargo-lock":
+                self.assertEqual((work / part / "Cargo.lock").read_bytes(), (source / "backend/Cargo.lock").read_bytes())
+            dest.write_text(json.dumps({"windmill-source": primary, "windmill-cargo-lock": full, project_part: projected}[part]))
+
+        with mock.patch.object(subprocess, "run", side_effect=scanner):
+            summary = audit.scan_windmill("scanner", work, cache, output, binding, snapshot)
+        self.assertEqual(scans, ["windmill-source", "windmill-cargo-lock", project_part])
+        self.assertTrue(summary["blocked"])
+        self.assertIn("coverageGap", summary)
+        self.assertEqual(summary["coverage"]["cargo"], {"expected": 4, "covered": 3,
+                         "omitted": [{"name": crate["name"], "version": crate["version"], "source": git_source}]})
+        self.assertEqual(summary["findings"], {"CRITICAL": 1, "HIGH": 1, "MEDIUM": 0, "LOW": 0, "UNKNOWN": 0})
+        self.assertEqual(summary["cratesIoCargo"], {
+            "lockSha256": binding["files"]["backend/Cargo.lock"], "database": snapshot,
+            "projectionSha256": audit.digest(self.root / (project_part + ".Cargo.lock")),
+            "reportSha256": audit.digest(self.root / (project_part + ".json")),
+            "sbomSha256": audit.digest(self.root / (project_part + ".cdx.json")),
+        })
+
+    def test_windmill_source_blind_inventory_credits_neither_colliding_source(self):
+        extra = (f'[[package]]\nname="winresource"\nversion="0.1.34"\nsource="{audit.CRATES_IO}"\n'
+                 'checksum="malformed"\n')
+        work, _, binding, cache, snapshot = self.windmill_fixture(extra_lock=extra)
+        header = {"SchemaVersion": 2, "Trivy": {"Version": "0.77.0"}}
+        row = {"Type": "cargo", "Target": "Cargo.lock", "Packages": [
+            {"Name": "serde", "Version": "1"}, {"Name": "winresource", "Version": "0.1.34"}]}
+        reports = [
+            {**header, "Results": [{**row, "Target": "backend/Cargo.lock"},
+                                   {"Type": "npm", "Target": "frontend/package-lock.json", "Packages": [{"Name": "ws", "Version": "1"}]}]},
+            {**header, "Results": [row]},
+        ]
+        with mock.patch.object(audit, "scan_report", side_effect=reports) as scans, \
+             mock.patch.object(audit, "scan_inventory", return_value={}):
+            summary = audit.scan_windmill("scanner", work, cache, self.root / "windmill-source.json", binding, snapshot)
+        self.assertEqual(scans.call_count, 2)
+        self.assertTrue(summary["blocked"])
+        self.assertIn("coverageGap", summary)
+        self.assertNotIn("cratesIoCargo", summary)
+        self.assertEqual(summary["coverage"]["cargo"], {"expected": 3, "covered": 1, "omitted": [
+            {"name": "winresource", "version": "0.1.34", "source": "registry+example"},
+            {"name": "winresource", "version": "0.1.34", "source": audit.CRATES_IO},
+        ]})
 
 
 if __name__ == "__main__":
