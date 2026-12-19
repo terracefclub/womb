@@ -163,7 +163,17 @@ boot), the binding and the disk pin, inspect and install in
 `replacement` phase are refused, so the lease ends with `cleanup`. For every
 shape, `retire-original` now also reads the original's reviewed input, review
 and dispatch files, and fails closed before deleting anything if one is missing
-or altered. The service proof in `infra/nixos/rehearsal_services.py` needs the
+or altered. For a pair, retirement and replacement both require the original
+service receipt for this run, the exact two server IDs, stopped writers,
+an idempotent bootstrap, distinct gateway and relay snapshot IDs, role
+signatures, repository and escrow input digests, and the protocol, PVC and
+deployment records consumed during recovery. A changed live server
+or IP ID blocks retirement. Final cleanup remains available for an interrupted
+create with no service receipt. These local evidence checks do not establish
+that storage is still readable. The replacement repeats the full repository
+read and compares the recorded identities before copying data.
+
+The service proof in `infra/nixos/rehearsal_services.py` needs the
 pair and refuses a single-host cohort. `relayType` stays in the input, as `appType` does for
 the probe, and is unused. [Lease 8](#lease-8-result-2026-12-18) used this shape on Hetzner.
 

@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import rehearsal_apply as apply
 import rehearsal_lease as lease
-from test_rehearsal_lease import RUN, PREFIX, FakeApi, inventory, populate, resource, write_reviewed_input
+from test_rehearsal_lease import RUN, PREFIX, FakeApi, inventory, populate, resource, write_reviewed_input, backup_receipt
 
 
 FOUNDATION = {"phase": "foundation", "run": RUN, "sshPublicKey": "ssh-ed25519 synthetic",
@@ -265,6 +265,14 @@ class RehearsalApplyTest(unittest.TestCase):
             with self.assertRaisesRegex(lease.Rejected, "no longer matches"):
                 apply.expected_before(api, manifest, root, "replacement", config)
             write_reviewed_input(root, original_input)
+            proof = root / "backup-verified.json"
+            with self.assertRaises(FileNotFoundError):
+                apply.expected_before(api, manifest, root, "replacement", config)
+            lease.write_private(proof, {**backup_receipt([6, 7]), "writersStopped": False})
+            with self.assertRaisesRegex(lease.Rejected, "backup receipt"):
+                apply.expected_before(api, manifest, root, "replacement", config)
+            proof.unlink()
+            lease.write_private(proof, backup_receipt([6, 7]))
             self.assertEqual(apply.expected_before(api, manifest, root, "replacement", config), foundation)
             populate(data, "original", 6, 4)
             with self.assertRaises(lease.Rejected):
