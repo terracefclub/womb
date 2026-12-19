@@ -152,6 +152,8 @@ def invoke_evaluator(args, receipt, health_exit):
         "--probe", str(receipt),
         "--health-exit", str(health_exit),
     ]
+    if args.capacity:
+        command.append("--capacity")
     if args.approval:
         command.extend(("--approval", str(args.approval)))
     try:
@@ -185,6 +187,7 @@ def main(argv=None):
     parser.add_argument("--ca-file", type=Path)
     parser.add_argument("--warn-days", type=int, choices=range(1, 91), default=14, metavar="DAYS")
     parser.add_argument("--approval", type=Path)
+    parser.add_argument("--capacity", action="store_true", help="enable sampling on the checked host")
     args = parser.parse_args(argv)
 
     try:

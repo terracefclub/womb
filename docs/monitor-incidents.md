@@ -82,7 +82,48 @@ direnv exec . python3 -B tools/monitor_incidents.py drain \
   --monitor app-checks --state /var/lib/terrace-monitor/check.state
 ```
 
-Production scheduling, authenticated receipt transport, independent journal
-replication, retention/rotation, alert destinations and individual capacity
-or backup diagnosis remain in
+[Authenticated delivery](monitor-delivery.md) can send a batch to a configured
+receiver. Production scheduling, independent journal replication, retention,
+alert destinations and per-target backup diagnosis remain in
 [Womb #106](https://github.com/terracefclub/womb/issues/106).
+
+## Local disk capacity
+
+Use `--capacity` with the collector or evaluator on a production-profile host.
+Enable it only after upgrading the watcher and delivery tool. Older validators
+reject the extra state. Once enabled, sampling continues for that state even
+if the flag is omitted. Use a fresh state only after draining the queue and
+reviewing any open incidents. This is an on-demand check with no scheduler.
+
+Every run measures bytes available to an unprivileged process on the local
+filesystem containing `/var/lib`. It does not see nested mounts, external
+storage or per-application quotas. Only a fixed subject and reason are sent.
+The local JSON receipt includes total and available bytes, sample count,
+status and an optional forecast. The state keeps at most 15 samples, at least
+24 hours apart. A change of device or total capacity, or a gap over 48 hours,
+starts a new series. Keep separate state per machine and filesystem.
+
+After seven samples, a linear fit estimates daily depletion. The receipt gives
+`days`, `earliest` and `latest` at current free space using a conservative
+two-sided 95% slope interval. This assumes steady linear growth and independent
+normal residuals with constant variance. The interval describes the fitted
+rate. It cannot bound a sudden import, backup or restore. Estimates beyond
+365 days are omitted. A rate interval including zero yields no forecast.
+
+The host operator owns `host-capacity`. An approved restore hold never hides it.
+
+- For `capacity_unavailable`, check mount health and the evaluator's access.
+- For `space_low`, 10% or less is available. Pause optional imports, check
+  backup and restore headroom, and expand capacity before resuming.
+- For `space_forecast`, even the slow end of the fitted decline would exhaust
+  space in seven days. Review recent growth and plan additional space.
+
+Inspect the local receipt for changes of cause while an incident stays open.
+Recheck after recovery. One incident remains open until a successful sample
+clears both thresholds. Use the following synthetic checks from the Womb root.
+
+```sh
+direnv exec . python3 -B tests/platform/test_monitor_capacity.py -v
+direnv exec . python3 -B tests/platform/test_monitor_collect.py -v
+direnv exec . python3 -B tests/platform/test_monitor_deliver.py -v
+```
