@@ -69,8 +69,8 @@ Per target, applied after every successful run with `restic forget --prune`
 snapshot when there are fewer calendar periods than requested; see its
 [retention rules](https://restic.readthedocs.io/en/stable/060_forget.html).
 These overlapping rules bound the retained snapshot count to at most 21.
-`restic check` runs weekly (Sunday 05:30,
-randomised by up to 30 minutes) with a 5% data subset
+`restic check` runs weekly (Sunday 05:30, randomized by up to 30 minutes,
+plus the 1 minute timer accuracy window) with a 5% data subset
 (`terrace.backup.check.readDataSubset`), so each week re-reads a different slice.
 Proposed recovery targets (first stated in the superseded [community pilot](community-pilot.md); [migration](migration.md) proposes a 24 hour RPO and same-day recovery) are at
 most 24 hours of data loss (daily schedule) and four hours to recover. The two
@@ -153,9 +153,15 @@ terrace-backup restic primary snapshots
 
 | Unit | Schedule | Purpose |
 | --- | --- | --- |
-| `terrace-backup.service` / `.timer` | daily 03:15, 15 min random delay, persistent | stage dumps and manifests, back up, forget and prune, per target |
-| `terrace-backup-check.service` / `.timer` | Sundays 05:30 | `restic check --read-data-subset=5%` per target |
+| `terrace-backup.service` / `.timer` | daily 03:15, up to 10 min randomized delay plus 1 min accuracy, persistent | stage dumps and manifests, back up, forget and prune, per target |
+| `terrace-backup-check.service` / `.timer` | Sundays 05:30, up to 30 min randomized delay plus 1 min accuracy | `restic check --read-data-subset=5%` per target |
 | `terrace-backup-freshness.service` / `.timer` | hourly | fails while any target is older than `staleAfterHours` (26) or has never succeeded |
+
+The shipped backup and maintenance timer calendars, randomized delays, and
+accuracy windows are declared together in `platform/maintenance.json`; see
+[maintenance timer windows](maintenance-collisions.md) for the offline collision
+check and its limits. Host calendar options remain configurable. The systemd
+timer accuracy window is 1 minute by default.
 
 Backup and check services run with `MemoryMax=768M`, `MemoryHigh=640M`,
 `CPUQuota=50%`, `IOWeight=20`, `TasksMax=256`, nice 10, `GOMEMLIMIT=512MiB`, a

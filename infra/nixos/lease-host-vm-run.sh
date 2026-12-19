@@ -143,8 +143,9 @@ ARCHIVE=$(ls "$archive"/*.tar.gz)
 ARCHIVE_SHA=$(sha256sum "$ARCHIVE" | cut -d' ' -f1)
 echo "$ARCHIVE_SHA  $(basename "$ARCHIVE")" >"$E/archive.sha256"
 # The host steps run about 90 to 130 minutes after the fixture starts. Keep them clear of the writer timers the
-# update steps guard against (driver: no writer timer within 10 minutes): the backup at 03:15 UTC (up to 15 minutes'
-# delay), the sweep at 03:30 and the weekly check on Sundays at 05:30 (up to 30 minutes' delay). Wait instead of
+# update steps guard against (driver: no writer timer within 10 minutes): the backup at 03:15 UTC (up to 10 minutes'
+# randomized delay plus 1 minute accuracy), the sweep at 03:30 (1 minute accuracy), and the weekly check on Sundays at
+# 05:30 (up to 30 minutes' randomized delay plus 1 minute accuracy). The conservative blackout windows below are unchanged. Wait instead of
 # failing a step at its guard.
 timer_window() {
   local minute day
