@@ -1,8 +1,8 @@
 # Headscale source update
 
 The relay uses the source recipe in `platform/headscale-package.nix`.
-Its version, source hash and Go vendor hash come from the
-[upstream nixpkgs recipe](https://github.com/NixOS/nixpkgs/blob/nixos-unstable/pkgs/by-name/he/headscale/package.nix).
+Its version, source hash and Go vendor hash come from this
+[pinned nixpkgs recipe](https://github.com/NixOS/nixpkgs/blob/ff6bc52186fe3155f94fc754d96da4b9ec27adb0/pkgs/by-name/he/headscale/package.nix).
 The local recipe uses the locked nixpkgs Go 1.27 builder. The source inventory
 evaluates the same package selected by the relay.
 
@@ -12,9 +12,8 @@ addresses security findings and changes registration, OIDC and SSH handling.
 mixed-client peer capability versions. Upstream recommends Tailscale 1.104.4
 or newer for the client-side SSH fixes. The locked test-client package is
 1.104.2. Production client versions are managed independently and require
-an inventory and separate update. The synthetic full-rehearsal peers also
-need an updated client and mixed-version connectivity tests before claiming
-coverage of those fixes.
+an inventory and separate update. The opt-in mixed-version rehearsal below selects an updated client for the
+restored automation guest.
 
 ## Validation and recovery
 
@@ -31,6 +30,38 @@ persistent users, keys and SQLite integrity. Run it on the Linux builder under
 the shared heavy-job queue using the documented Womb check procedure.
 The source hashes and evaluation alone do not prove a successful build or
 runtime compatibility.
+
+### Mixed-version restore of an older relay
+
+Use the existing [builder prerequisites, storage and cleanup procedure](full-rehearsal.md#run-from-a-clean-checkout).
+On the x86-64 Linux builder, run the following from the reviewed Womb checkout
+with the documented launcher preflight already passed. Supply the website/CMS
+archives and TFC source required by the current platform pin.
+
+```sh
+direnv exec . env BUILD_LOCK=/absolute/shared-heavy.lock ./platform/full-rehearsal run \
+  --relay-upgrade \
+  --output /absolute/private/terrace-rehearsals \
+  --webArchive /protected/releases/terrace-web-linux-x64-gnu.tar.gz \
+  --cmsArchive /protected/releases/terrace-cms-linux-x64-gnu.tar.gz \
+  --tfcSource /path/to/reviewed/tfc-checkout
+```
+
+The flag enables the existing disposable peers. The original relay runs the
+locked Headscale 0.29.6 and all three original peers run locked Tailscale
+1.104.2. After encrypted backup, original guests stop. The replacement starts
+Headscale 0.29.8 against the restored SQLite state and original Noise and DERP
+keys. The restored automation guest runs Tailscale 1.104.4 from a
+[pinned nixpkgs recipe](https://github.com/NixOS/nixpkgs/blob/8354ded2618f22c6e9a2e504a2955e8ddd90f515/pkgs/by-name/ta/tailscale/package.nix).
+The gateway and retained browser stay on 1.104.2. The driver verifies running
+daemon versions, unchanged identities and addresses, SQLite integrity, and
+the existing allowed and denied access checks before and after replacement.
+Enrollment keys expire before capture. The receipt records
+`relayUpgradeVersions` and requires the successful `relayMixedUpgrade` check.
+
+Builder execution is still needed to validate the mixed-version path. Forced
+DERP transport, Tailscale SSH, human enrollment and live deployment remain
+separate checks.
 
 The upstream database migration files are unchanged between 0.29.6 and
 0.29.8. The new release can still trim stored client metadata at startup.

@@ -97,7 +97,19 @@ class CliComposition(unittest.TestCase):
             args = execute.call_args.args[0]
             self.assertEqual((args.documenso, args.documenso_signing), expected)
             self.assertFalse(args.relay_peers)
+            self.assertFalse(args.relay_upgrade)
             self.assertFalse(args.all_services)
+
+    def test_relay_upgrade_is_opt_in_and_enables_disposable_peers(self):
+        required = ['--output', '/synthetic/private', '--webArchive', '/synthetic/web',
+                    '--cmsArchive', '/synthetic/cms', '--tfcSource', '/synthetic/source']
+        for flags, expected in [(['--relay-peers'], False), (['--relay-upgrade'], True)]:
+            with patch.object(full.sys, 'argv', ['full-rehearsal', 'run', *required, *flags]), \
+                    patch.object(full.signal, 'signal'), patch.object(full, 'execute') as execute:
+                full.main()
+            args = execute.call_args.args[0]
+            self.assertTrue(args.relay_peers)
+            self.assertEqual(args.relay_upgrade, expected)
 
     def test_all_services_includes_every_persistent_application_and_private_network(self):
         required = ['--output', '/synthetic/private', '--webArchive', '/synthetic/web',
@@ -107,6 +119,7 @@ class CliComposition(unittest.TestCase):
             full.main()
         args = execute.call_args.args[0]
         self.assertTrue(args.all_services and args.documenso and args.documenso_signing and args.relay_peers)
+        self.assertFalse(args.relay_upgrade)
 
 class DriverRoot(unittest.TestCase):
     """The driver's GC root: created before guests start, released on every exit."""
@@ -124,7 +137,7 @@ class DriverRoot(unittest.TestCase):
         for name in ['web', 'cms', 'tfc']:
             (self.base / name).write_text('synthetic')
         self.args = argparse.Namespace(webArchive=str(self.base / 'web'), cmsArchive=str(self.base / 'cms'),
-                                       tfcSource=str(self.base / 'tfc'), documenso=False, relay_peers=False,
+                                       tfcSource=str(self.base / 'tfc'), documenso=False, relay_peers=False, relay_upgrade=False,
                                        documenso_signing=False, all_services=False)
         self.out = self.base / 'out'
         self.out.mkdir(mode=0o700)
@@ -140,7 +153,7 @@ class DriverRoot(unittest.TestCase):
             returncode = 0
 
             def __init__(self, command, env, stdout, **_kwargs):
-                calls.append(env)
+                calls.append((command, env))
                 stdout.write(str(test.output).encode())
                 if link_to == 'output':
                     os.symlink(test.output, env['CHECK_OUT_LINK'])
@@ -159,9 +172,20 @@ class DriverRoot(unittest.TestCase):
         popen, calls = self.popen()
         with popen:
             self.assertEqual(full.warm(self.run, self.run_id, self.args, '/synthetic/lock'), str(self.driver))
-        self.assertEqual(calls[0]['CHECK_OUT_LINK'], str(self.run / 'driver-root'))
+        self.assertEqual(calls[0][1]['CHECK_OUT_LINK'], str(self.run / 'driver-root'))
         self.assertTrue((self.run / 'driver-root').is_symlink())
         self.assertEqual((self.run / 'driver-root').resolve(), self.output)
+
+    def test_warm_forwards_the_mixed_relay_option_and_peer_scope(self):
+        self.args.relay_peers = True
+        self.args.relay_upgrade = True
+        popen, calls = self.popen()
+        with popen:
+            full.warm(self.run, self.run_id, self.args, '/synthetic/lock')
+        command, _ = calls[0]
+        for option in ('withRelayPeers', 'withRelayUpgrade'):
+            index = command.index(option)
+            self.assertEqual(command[index - 1:index + 2], ['--arg', option, 'true'])
 
     def test_warm_refuses_a_root_that_is_missing_or_resolves_elsewhere(self):
         elsewhere = self.base / 'elsewhere'
@@ -215,6 +239,12 @@ class DriverRoot(unittest.TestCase):
         self.assertTrue(self.output.is_dir())
         receipt = json.loads((run / 'receipt.json').read_text())
         self.assertTrue(receipt['complete'] and receipt['computeOff'])
+
+    def test_upgrade_requires_the_mixed_relay_check_in_the_completed_receipt(self):
+        self.args.relay_upgrade = True
+        with self.assertRaises(RuntimeError):
+            self.execute()
+        self.assertFalse(json.loads((self.last / 'receipt.json').read_text())['complete'])
 
     def test_root_is_released_after_a_failed_build_or_failed_guests(self):
         with self.assertRaises(RuntimeError):

@@ -5,6 +5,7 @@
   runId,
   withDocumenso ? false,
   withRelayPeers ? false,
+  withRelayUpgrade ? false,
   withDocumensoSigning ? false,
   withApplications ? false,
 }: let
@@ -13,5 +14,5 @@
   release = import ./website-release.nix {inherit pkgs webArchive cmsArchive;};
   contract = import ./test-identity-contract.nix {inherit pkgs tfcSource;};
 in
-  assert builtins.match "[a-f0-9]{32}" runId != null && (!withDocumensoSigning || withDocumenso) && (!withApplications || (withDocumensoSigning && withRelayPeers));
-    pkgs.testers.runNixOSTest (import ./full/test.nix {inherit pkgs release contract runId withDocumenso withRelayPeers withDocumensoSigning withApplications;})
+  assert builtins.match "[a-f0-9]{32}" runId != null && (!withRelayUpgrade || withRelayPeers) && (!withDocumensoSigning || withDocumenso) && (!withApplications || (withDocumensoSigning && withRelayPeers));
+    pkgs.testers.runNixOSTest (import ./full/test.nix {inherit pkgs release contract runId withDocumenso withRelayPeers withRelayUpgrade withDocumensoSigning withApplications;})
