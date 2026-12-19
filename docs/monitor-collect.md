@@ -45,3 +45,21 @@ python3 -B tests/platform/test_monitor_collect.py -v
 Tests use synthetic JSON and mocked subprocess results. They do not access a
 real network, invoke `terrace-production health`, call a provider, or deliver
 alerts.
+
+## Offline checker dropout drill
+
+Run the drill from a clean checkout with:
+
+```sh
+direnv exec . python3 -B tests/platform/test_monitor_collect.py -v \
+  MonitorCollectorTests.test_checker_dropout_and_recovery_drill
+```
+
+It runs the collector, evaluator and watcher with mocked HTTPS and host-status
+results and a synthetic clock. The watcher reads a copy in a separate directory.
+The drill pauses collection, checks for a single stale-heartbeat incident at the
+age limit, then resumes the checker while the route failure and expired hold are
+still active. It verifies six open and recovery events in a temporary JSON Lines
+sink, including matching incident IDs and no duplicate events. The fixtures,
+state and sink are removed at exit. Deployment, receipt transport and live
+delivery require separate verification in [Womb #106](https://github.com/terracefclub/womb/issues/106).
