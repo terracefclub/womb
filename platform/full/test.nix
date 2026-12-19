@@ -5,6 +5,7 @@
   runId,
   withDocumenso ? false,
   withRelayPeers ? false,
+  withRelayUpgrade ? false,
   withDocumensoSigning ? false,
   withApplications ? false,
 }: let
@@ -38,6 +39,7 @@
     inherit pkgs;
     module = import ../relay.nix;
   };
+  relayUpgrade = import ./relay-upgrade.nix {inherit pkgs;};
   haTest = pkgs.writeShellScriptBin "demos-ha-test" ''
     exec ${(pkgs.python3.withPackages (ps: [ps.aiohttp]))}/bin/python3 ${../demos-ha-test.py} "$@"
   '';
@@ -257,7 +259,7 @@ in {
         assertion = coverage.check "allServices" "automation" config;
         message = "Automation service coverage differs";
       };
-      imports = [../demos.nix backup] ++ lib.optional withRelayPeers ./relay-peers.nix;
+      imports = [../demos.nix backup] ++ lib.optional withRelayPeers ./relay-peers.nix ++ lib.optional withRelayUpgrade relayUpgrade.automation;
       virtualisation = {
         memorySize = 4096;
         diskSize = 4096;
@@ -292,7 +294,7 @@ in {
         assertion = coverage.check "allServices" "relay" config;
         message = "Relay service coverage differs";
       };
-      imports = [relay.nodes.relay backup];
+      imports = [relay.nodes.relay backup] ++ lib.optional withRelayUpgrade relayUpgrade.relay;
       terrace.relay.publicIPv4 = lib.mkForce config.networking.primaryIPAddress;
       terrace.relay.policy = lib.mkIf withRelayPeers {
         tagOwners = lib.genAttrs ["tag:rehearsal-application" "tag:rehearsal-private" "tag:rehearsal-denied"] (_: ["rehearsal-synthetic@"]);
@@ -382,6 +384,11 @@ in {
     }\n"
     + "RELAY_PEERS_ENABLED = ${
       if withRelayPeers
+      then "True"
+      else "False"
+    }\n"
+    + "RELAY_UPGRADE_ENABLED = ${
+      if withRelayUpgrade
       then "True"
       else "False"
     }\n"

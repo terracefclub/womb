@@ -42,7 +42,16 @@
       "bindings": {
         "platform/relay.nix": [
           "services.headscale = {",
+          "package = import ./headscale-package.nix",
           "config.services.headscale.package"
+        ],
+        "platform/source-inventory.nix": [
+          "import ./headscale-package.nix"
+        ],
+        "platform/headscale-package.nix": [
+          "pkgs.buildGo127Module",
+          "pkgs.fetchFromGitHub",
+          "vendorHash ="
         ]
       },
       "provenance": "fromSource"

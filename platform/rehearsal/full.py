@@ -168,6 +168,8 @@ def warm(run, run_id, args, lock):
         arguments.extend(['--arg', 'withDocumenso', 'true'])
     if args.relay_peers:
         arguments.extend(['--arg', 'withRelayPeers', 'true'])
+    if args.relay_upgrade:
+        arguments.extend(['--arg', 'withRelayUpgrade', 'true'])
     if args.documenso_signing:
         arguments.extend(['--arg', 'withDocumensoSigning', 'true'])
     if args.all_services:
@@ -213,6 +215,8 @@ def execute(args):
     scenario = private_json(run / 'evidence' / 'scenario-result.json')
     if scenario.get('scope') != 'terrace-disposable-synthetic' or scenario.get('checks', {}).get('allGuestsStopped') is not True:
         raise RuntimeError()
+    if args.relay_upgrade and scenario.get('checks', {}).get('relayMixedUpgrade') is not True:
+        raise RuntimeError()
     for name, directory in [('encrypted-repository.tar', 'retained'), ('recovery-escrow.tar', 'escrow')]:
         path = run / directory / name
         info = path.lstat()
@@ -253,6 +257,7 @@ def main():
     run.add_argument('--documenso', action='store_true', help='Include the optional native Documenso recovery checks.')
     run.add_argument('--documenso-signing', action='store_true', help='Include synthetic signed-envelope recovery; implies --documenso.')
     run.add_argument('--relay-peers', action='store_true', help='Include disposable tailnet clients and private service recovery.')
+    run.add_argument('--relay-upgrade', action='store_true', help='Restore locked Headscale state onto the candidate with mixed disposable clients; implies --relay-peers.')
     run.add_argument('--all-services', action='store_true', help='Include signed documents, private network peers, Windmill and Vaultwarden recovery.')
     for key in ['webArchive', 'cmsArchive', 'tfcSource']:
         run.add_argument('--' + key, required=True)
@@ -264,6 +269,8 @@ def main():
     args = parser.parse_args()
     if getattr(args, 'all_services', False):
         args.documenso_signing = True
+        args.relay_peers = True
+    if getattr(args, 'relay_upgrade', False):
         args.relay_peers = True
     if getattr(args, 'documenso_signing', False):
         args.documenso = True

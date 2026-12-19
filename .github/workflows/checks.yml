@@ -41,6 +41,7 @@ jobs:
           python3 -B platform/test-run-check.py -v
           python3 -B platform/rehearsal/test-full.py -v
           python3 -B tests/platform/test_source_inventory.py -v
+          python3 -B tests/platform/test_headscale_package.py -v
           python3 -B tests/platform/test_upstream_drift.py -v
           python3 -B tools/source_inventory.py
           python3 -B tests/platform/test_rehearsal_evidence.py -v

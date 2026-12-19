@@ -97,7 +97,19 @@ class CliComposition(unittest.TestCase):
             args = execute.call_args.args[0]
             self.assertEqual((args.documenso, args.documenso_signing), expected)
             self.assertFalse(args.relay_peers)
+            self.assertFalse(args.relay_upgrade)
             self.assertFalse(args.all_services)
+
+    def test_relay_upgrade_is_opt_in_and_enables_disposable_peers(self):
+        required = ['--output', '/synthetic/private', '--webArchive', '/synthetic/web',
+                    '--cmsArchive', '/synthetic/cms', '--tfcSource', '/synthetic/source']
+        for flags, expected in [(['--relay-peers'], False), (['--relay-upgrade'], True)]:
+            with patch.object(full.sys, 'argv', ['full-rehearsal', 'run', *required, *flags]), \
+                    patch.object(full.signal, 'signal'), patch.object(full, 'execute') as execute:
+                full.main()
+            args = execute.call_args.args[0]
+            self.assertTrue(args.relay_peers)
+            self.assertEqual(args.relay_upgrade, expected)
 
     def test_all_services_includes_every_persistent_application_and_private_network(self):
         required = ['--output', '/synthetic/private', '--webArchive', '/synthetic/web',
@@ -107,6 +119,22 @@ class CliComposition(unittest.TestCase):
             full.main()
         args = execute.call_args.args[0]
         self.assertTrue(args.all_services and args.documenso and args.documenso_signing and args.relay_peers)
+        self.assertFalse(args.relay_upgrade)
+
+class RelayUpgradeScenario(unittest.TestCase):
+    def test_original_inventory_uses_the_original_cli_and_restore_uses_its_selected_cli(self):
+        path = Path(__file__).resolve().parents[1] / 'full' / 'scenario.py'
+        tree = ast.parse(path.read_text())
+        calls = sorted(
+            (node for node in ast.walk(tree) if isinstance(node, ast.Call)
+             and isinstance(node.func, ast.Name) and node.func.id == 'headscale_peer_identities'),
+            key=lambda node: node.lineno,
+        )
+        original, repeated, restored = calls
+        self.assertEqual(original.args, [])
+        self.assertEqual(repeated.args, [])
+        self.assertEqual([arg.id for arg in restored.args], ['restored_headscale'])
+
 
 class DriverRoot(unittest.TestCase):
     """The driver's GC root: created before guests start, released on every exit."""
@@ -124,7 +152,7 @@ class DriverRoot(unittest.TestCase):
         for name in ['web', 'cms', 'tfc']:
             (self.base / name).write_text('synthetic')
         self.args = argparse.Namespace(webArchive=str(self.base / 'web'), cmsArchive=str(self.base / 'cms'),
-                                       tfcSource=str(self.base / 'tfc'), documenso=False, relay_peers=False,
+                                       tfcSource=str(self.base / 'tfc'), documenso=False, relay_peers=False, relay_upgrade=False,
                                        documenso_signing=False, all_services=False)
         self.out = self.base / 'out'
         self.out.mkdir(mode=0o700)
@@ -140,7 +168,7 @@ class DriverRoot(unittest.TestCase):
             returncode = 0
 
             def __init__(self, command, env, stdout, **_kwargs):
-                calls.append(env)
+                calls.append((command, env))
                 stdout.write(str(test.output).encode())
                 if link_to == 'output':
                     os.symlink(test.output, env['CHECK_OUT_LINK'])
@@ -159,9 +187,20 @@ class DriverRoot(unittest.TestCase):
         popen, calls = self.popen()
         with popen:
             self.assertEqual(full.warm(self.run, self.run_id, self.args, '/synthetic/lock'), str(self.driver))
-        self.assertEqual(calls[0]['CHECK_OUT_LINK'], str(self.run / 'driver-root'))
+        self.assertEqual(calls[0][1]['CHECK_OUT_LINK'], str(self.run / 'driver-root'))
         self.assertTrue((self.run / 'driver-root').is_symlink())
         self.assertEqual((self.run / 'driver-root').resolve(), self.output)
+
+    def test_warm_forwards_the_mixed_relay_option_and_peer_scope(self):
+        self.args.relay_peers = True
+        self.args.relay_upgrade = True
+        popen, calls = self.popen()
+        with popen:
+            full.warm(self.run, self.run_id, self.args, '/synthetic/lock')
+        command, _ = calls[0]
+        for option in ('withRelayPeers', 'withRelayUpgrade'):
+            index = command.index(option)
+            self.assertEqual(command[index - 1:index + 2], ['--arg', option, 'true'])
 
     def test_warm_refuses_a_root_that_is_missing_or_resolves_elsewhere(self):
         elsewhere = self.base / 'elsewhere'
@@ -217,12 +256,26 @@ class DriverRoot(unittest.TestCase):
         self.assertEqual(warm_command[1:], ['--warm-vaultwarden'])
         self.assertEqual(warm_env['BUILD_LOCK'], '/synthetic/lock')
         self.assertEqual(calls[1][1][-4:], ['--arg', 'withApplications', 'true', 'driver'])
+        self.assertNotIn('withRelayUpgrade', calls[1][1])
         limits = ('BUILD_LOCK', 'BUILD_LOCK_TIMEOUT', 'CHECK_TIMEOUT', 'CHECK_BUILD_TIMEOUT')
         self.assertEqual(tuple(calls[1][2][key] for key in limits), ('/synthetic/lock', '1200', '1800', '1200'))
         self.assertEqual(stopped, [])
         self.assertFalse(os.path.lexists(self.run / 'vaultwarden-root'))
         self.assertEqual((self.run / 'driver-root').resolve(strict=True), self.output)
         self.assertTrue((self.run / 'vaultwarden-build.log').is_file())
+
+    def test_combined_relay_upgrade_passes_its_flags_only_to_driver_build(self):
+        self.args.all_services = True
+        self.args.relay_peers = True
+        self.args.relay_upgrade = True
+        build, calls, _ = self.cold_build(self.run)
+        with build:
+            full.warm(self.run, self.run_id, self.args, '/synthetic/lock')
+        (_, prewarm, _), (_, driver, _) = calls
+        self.assertEqual(prewarm[1:], ['--warm-vaultwarden'])
+        for option in ('withApplications', 'withRelayPeers', 'withRelayUpgrade'):
+            index = driver.index(option)
+            self.assertEqual(driver[index - 1:index + 2], ['--arg', option, 'true'])
 
     def test_cold_build_failure_never_starts_driver_and_releases_server_root(self):
         self.args.all_services = True
@@ -288,6 +341,12 @@ class DriverRoot(unittest.TestCase):
         self.assertTrue(self.output.is_dir())
         receipt = json.loads((run / 'receipt.json').read_text())
         self.assertTrue(receipt['complete'] and receipt['computeOff'])
+
+    def test_upgrade_requires_the_mixed_relay_check_in_the_completed_receipt(self):
+        self.args.relay_upgrade = True
+        with self.assertRaises(RuntimeError):
+            self.execute()
+        self.assertFalse(json.loads((self.last / 'receipt.json').read_text())['complete'])
 
     def test_root_is_released_after_a_failed_build_or_failed_guests(self):
         with self.assertRaises(RuntimeError):
