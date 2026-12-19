@@ -47,3 +47,43 @@ direnv exec . python3 -B infra/cloud/test_rehearsal_pair_reader.py -v
 This proves local repository reading and file-level recovery only. It does not
 restore databases, validate application consistency or establish a third-party
 provider's availability. Do not pass real credentials or an untrusted bundle.
+
+## Production pair workflow
+
+`rehearsal_pair_readback.PairReadback.readback` supplies the workflow's
+`check-before-retire` and `check-before-restore` operations. Configure it with
+the approved reader, storage and producer scopes from the pair plan, a separate
+private scratch directory, and a trusted `receive(call, snapshots)` function.
+The producer scope is the plan's builder scope. The receive function must
+honor the current call's deadline and cancellation. It supplies two
+`RoleExport` records in app, relay order.
+
+Each record identifies the current run and checkpoint, the exact approved
+snapshot, the reader and producer scopes, a fresh export ID and observation
+time, and private paths to the repository, escrow and schema-1 manifest.
+Receive the manifest SHA-256 and export metadata from the authenticated
+source. Computing an expected digest from inside the repository would let
+the repository supply its own evidence. Stage private, distinct copies of
+the repository, escrow and manifest for each role and each checkpoint.
+The observed time must fall within the current call and follow the snapshot.
+
+The adapter checks the detached manifest digest and approved role, snapshot,
+config and escrow bindings before invoking the real Restic reader. It tracks
+each checkpoint with exclusive private receipts. The second checkpoint must
+cover the same snapshots and canonical source file maps using new export IDs,
+paths and file identities. Keep the first exports until both checks finish to
+prevent filesystem reuse of the old inode numbers.
+Both role restores use the caller's single deadline, and the adapter removes
+the restored files before returning the typed paired readback. A failed
+started checkpoint goes to workflow cleanup.
+
+Run the two-role local workflow fixture with:
+
+```sh
+direnv exec . python3 -B infra/cloud/test_rehearsal_pair_readback.py -v
+```
+
+The caller owns authentication and acquisition of the artifacts. The
+fixture exercises local encrypted repositories and file reconciliation.
+Remote reader execution, transport, and provider availability require
+separate evidence.
