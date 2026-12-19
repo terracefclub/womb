@@ -51,6 +51,21 @@ def write_reviewed_input(root, config, roles=None):
     return path
 
 
+def backup_receipt(servers):
+    return {
+        "run": RUN, "phase": "original", "verified": True, "servers": servers,
+        "writersStopped": True, "idempotentBootstrap": True, "protocolAssertions": 198,
+        "pvc": {"nodeUid": "abcdabcd-1234-1234-1234-123456789012",
+                "volume": "pvc-01234567-1234-1234-1234-123456789012"},
+        "replicas": [["kube-system", "local-path", 1]],
+        "snapshots": {"gateway": "a" * 64, "relay": "b" * 64},
+        "gatewaySignature": "c" * 64, "relaySignature": "d" * 64,
+        "repositoryConfigSha256": "e" * 64,
+        "inputSha256": {key: hashlib.sha256(key.encode()).hexdigest() for key in (
+            "ca.pem", "app-cert.pem", "app-key.pem", "relay-cert.pem", "relay-key.pem", "repository-password")},
+    }
+
+
 def populate(data, phase, server_id, ip_id):
     name = PREFIX + "-" + phase + "-app"
     data["servers"].append(resource(server_id, name, volumes=[], private_net=[], load_balancers=[],
@@ -133,6 +148,27 @@ class RehearsalLeaseTest(unittest.TestCase):
             self.clean()
         self.assertEqual(self.api.deleted, [("servers", 4), ("primary_ips", 5),
                                            ("firewalls", 8), ("ssh_keys", 9)])
+
+    def test_different_live_ids_block_retirement_but_not_final_cleanup(self):
+        for known in ({"servers": [6], "primary_ips": [5]}, {"servers": [4], "primary_ips": [7]}):
+            with self.assertRaisesRegex(lease.Rejected, "live originals"):
+                self.clean("original", known)
+            self.assertEqual(self.api.deleted, [])
+        self.assertEqual(self.clean()["absenceReads"], 3)
+        self.assertEqual(self.api.deleted, [("servers", 4), ("primary_ips", 5), ("firewalls", 8), ("ssh_keys", 9)])
+
+    def test_renamed_live_peer_blocks_retirement_before_any_delete(self):
+        populate(self.data, "original", 6, 7)
+        self.data["servers"][-1].update(name="unrecognized", labels={})
+        self.data["primary_ips"][-1]["name"] = PREFIX + "-original-relay-ip"
+        with self.assertRaisesRegex(lease.Rejected, "live originals"):
+            self.clean("original", {"servers": [4, 6], "primary_ips": [5, 7]})
+        self.assertEqual(self.api.deleted, [])
+
+    def test_retirement_can_resume_after_a_completed_delete(self):
+        self.api.delete("servers", 4)
+        self.assertEqual(self.clean("original", {"servers": [4], "primary_ips": [5]})["absenceReads"], 3)
+        self.assertEqual(self.api.deleted, [("servers", 4), ("primary_ips", 5)])
 
     def test_original_retirement_rejects_early_replacement(self):
         populate(self.data, "replacement", 6, 7)
@@ -293,15 +329,52 @@ class SingleHostCohortTest(unittest.TestCase):
             write_reviewed_input(root, {"run": RUN, "phase": "original", "probeOnly": True})
             with self.assertRaisesRegex(lease.Rejected, "requires the reviewed two-role cohort"):
                 lease.require_retirement_scope(root, self.manifest)
-            # The two-role cohort keeps its existing backup-receipt rule.
+            # A pair review alone cannot retire an incomplete cohort.
             write_reviewed_input(root, {"run": RUN, "phase": "original"})
             with self.assertRaisesRegex(lease.Rejected, "off-host backup receipt"):
                 lease.require_retirement_scope(root, self.manifest)
-            for path in ("original-created.json", "backup-verified.json"):
-                (root / path).unlink()
-            lease.write_private(root / "original-created.json", {"servers": [4, 6], "primary_ips": [5, 7]})
-            lease.write_private(root / "backup-verified.json", {"run": RUN, "verified": True, "servers": [6, 4]})
-            lease.require_retirement_scope(root, self.manifest)
+
+    def test_retirement_requires_both_backups_and_exact_original_identities(self):
+        original = {"servers": [4, 6], "primary_ips": [5, 7], "firewalls": [], "ssh_keys": []}
+        proof = backup_receipt([4, 6])
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            write_reviewed_input(root, {"run": RUN, "phase": "original"})
+
+            def check(created=original, receipt=proof):
+                for path, value in (("original-created.json", created), ("backup-verified.json", receipt)):
+                    (root / path).unlink(missing_ok=True)
+                    lease.write_private(root / path, value)
+                return lease.require_retirement_scope(root, self.manifest)
+
+            self.assertEqual(check(), original)
+            for field in proof:
+                with self.subTest(missing=field), self.assertRaises(lease.Rejected):
+                    check(receipt={k: v for k, v in proof.items() if k != field})
+            for field, value in (
+                    ("phase", "replacement"), ("verified", 1), ("writersStopped", False),
+                    ("servers", [6, 4]), ("pvc", {}), ("pvc", {**proof["pvc"], "volume": "missing"}),
+                    ("protocolAssertions", 0), ("protocolAssertions", 198.0), ("replicas", [True]),
+                    ("replicas", [["ns", "--all", 1]]), ("replicas", [["ns", "name", True]]),
+                    ("replicas", proof["replicas"] * 2),
+                    ("idempotentBootstrap", False), ("servers", [6, 7]), ("run", "b" * 32),
+                    ("repositoryConfigSha256", "short"), ("gatewaySignature", "x" * 64),
+                    ("snapshots", {"gateway": "a" * 64, "relay": "a" * 64}),
+                    ("snapshots", {"gateway": "a" * 64}), ("inputSha256", {"ca.pem": "c" * 64})):
+                with self.subTest(field=field), self.assertRaises(lease.Rejected):
+                    check(receipt={**proof, field: value})
+            for changes in ({"servers": [1, 4]}, {"servers": [True, 6]}, {"primary_ips": [2, 5]},
+                            {"primary_ips": [5, 5]}, {"firewalls": [8]}, {"ssh_keys": [9]}):
+                with self.subTest(created=changes), self.assertRaises(lease.Rejected):
+                    check({**original, **changes}, backup_receipt(changes.get("servers", proof["servers"])))
+            check()
+            path = root / "backup-verified.json"
+            path.write_bytes(b'{"verified":false,' + path.read_bytes()[1:])
+            with self.assertRaisesRegex(lease.Rejected, "duplicate JSON"):
+                lease.require_retirement_scope(root, self.manifest)
+            write_reviewed_input(root, {"run": "b" * 32, "phase": "original"})
+            with self.assertRaisesRegex(lease.Rejected, "reviewed two-role"):
+                check()
 
 
 def page(endpoint, rows, number, last):
