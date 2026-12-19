@@ -283,6 +283,35 @@ No production DNS or traffic changed.
    scopes. Repeat inventory and local cleanup checks on every exit,
    including an interruption. Keep public DNS, payments and mail disabled.
 
+#### Integrated encrypted recovery test
+
+Use a Womb shell with Restic available. Check that both tests run. A skip
+does not demonstrate encrypted recovery. The GitHub supervision job runs
+all four encrypted suites with a temporary copy of the upstream Linux
+Restic 0.19.1 binary. The workflow verifies the pinned archive SHA-256
+before extracting it and fails if setup fails. Check the release checksum
+when updating the version. Developer shells continue to use the Nix package.
+
+```sh
+direnv exec . restic version
+direnv exec . python3 -B infra/cloud/test_rehearsal_pair_integrated.py -v
+```
+
+This combines the [locked provider fixture](production-pair-provider.md) with
+the [two-role reader](../infra/cloud/rehearsal-pair-reader.md). It backs up
+synthetic files to separate encrypted repositories and takes a fresh export
+per role at each checkpoint. The original directories are gone by the second
+read. Both restores go to new directories. Two negative runs corrupt the
+relay export, one before retirement and one before restore. Each requires the
+actual Restic full-data check to fail for that exact export. The workflow
+must then skip the protected action, close the lease, restore the baseline
+inventory and remove its temporary data. The fixture removes the encrypted
+repositories at test exit.
+
+Provider responses, host installation, access and peer checks are simulated.
+The reader, storage and hosts use one machine. Live host boot, independent
+remote storage and reconnection still need a supervised cloud run.
+
 #### Offline production pair workflow
 
 Run the fixture from a clean Womb checkout with the development shell enabled.

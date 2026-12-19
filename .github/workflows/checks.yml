@@ -37,9 +37,6 @@ jobs:
           python3 -B infra/cloud/test_rehearsal_pair_guard.py -v
           python3 -B infra/cloud/test_rehearsal_pair_install.py -v
           python3 -B infra/cloud/test_rehearsal_pair_hold.py -v
-          python3 -B infra/cloud/test_rehearsal_pair_restic.py -v
-          python3 -B infra/cloud/test_rehearsal_pair_reader.py -v
-          python3 -B infra/cloud/test_rehearsal_pair_readback.py -v
           python3 -B platform/backup/test-rehearsal-files.py -v
           python3 -B infra/nixos/test_lease_install_plan.py -v
           python3 -B infra/nixos/test_lease_host_steps.py -v
@@ -66,5 +63,25 @@ jobs:
           python3 -B tests/platform/test_monitor_deliver.py -v
           python3 -B tests/platform/test_monitor_receive.py -v
           python3 -B tools/monitor_collect.py --help
+      - name: Run encrypted recovery with verified Restic
+        if: matrix.job == 'check-supervision'
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          tools=$(mktemp -d "$RUNNER_TEMP/terrace-restic.XXXXXXXX")
+          trap 'rm -rf -- "$tools"' EXIT
+          archive=restic_0.19.1_linux_amd64.bz2
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --max-time 45 --max-filesize 12000000 --output "$tools/$archive" \
+            "https://github.com/restic/restic/releases/download/v0.19.1/$archive"
+          echo "f415415624dcc452f2a02b8c33641791a8c6d6d3b65bbb3543fcf9a25151585c  $tools/$archive" | sha256sum --check
+          bunzip2 -c "$tools/$archive" > "$tools/restic"
+          chmod 700 "$tools/restic"
+          export PATH="$tools:$PATH"
+          restic version
+          for suite in restic reader readback integrated; do
+            python3 -B "infra/cloud/test_rehearsal_pair_$suite.py" -v
+          done
       - name: Run the pinned contract environment
         run: python3 tools/github-ci.py "${{ matrix.job }}"
