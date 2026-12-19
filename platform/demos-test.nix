@@ -66,6 +66,15 @@ in {
             timeout=300,
         )
 
+    def check_black_frame():
+        pixels = server.succeed(
+            f"curl -sf --max-time 10 {FRIGATE}/api/{CAMERA}/latest.jpg | "
+            "${pkgs.ffmpeg-headless}/bin/ffmpeg -v error -threads 1 -i pipe:0 "
+            "-vf scale=16:12,format=gray -frames:v 1 -f rawvideo pipe:1 | od -An -v -tu1"
+        )
+        samples = [int(value) for value in pixels.split()]
+        assert len(samples) == 16 * 12 and max(samples) <= 5, "expected a black frame"
+
     def ha_states():
         return {
             state["entity_id"]: state
@@ -130,13 +139,7 @@ in {
         server.log("camera stats: " + json.dumps(camera))
         assert camera["detection_fps"] == 0, camera
         # Read the frame Frigate serves to the UI and verify its actual pixels.
-        pixels = server.succeed(
-            f"curl -sf --max-time 10 {FRIGATE}/api/{CAMERA}/latest.jpg | "
-            "${pkgs.ffmpeg-headless}/bin/ffmpeg -v error -threads 1 -i pipe:0 "
-            "-vf scale=16:12,format=gray -frames:v 1 -f rawvideo pipe:1 | od -An -v -tu1"
-        )
-        samples = [int(value) for value in pixels.split()]
-        assert len(samples) == 16 * 12 and max(samples) <= 5, "expected a black frame"
+        check_black_frame()
         streams = js(f"curl -sf --max-time 5 {GO2RTC}/api/streams")
         assert CAMERA in streams and streams[CAMERA]["consumers"], streams
         settings = js(f"curl -sf --max-time 5 {FRIGATE}/api/config")
@@ -209,6 +212,51 @@ in {
             enter_group = f"echo $$ > {cgroup(unit)}/cgroup.procs"
             server.fail(f"sh -c '{enter_group} && exec curl -sf --max-time 3 http://client:8000/hostname'")
             server.succeed(f"sh -c '{enter_group} && exec curl -sf --max-time 3 http://127.0.0.1:8123/api/onboarding'")
+
+    with subtest("Frigate releases its synthetic buffers and cgroup, then serves a fresh frame"):
+        invocation = server.succeed("systemctl show frigate.service -p InvocationID --value").strip()
+        assert re.fullmatch("[0-9a-f]{32}", invocation)
+        events = cgroup("frigate") + "/cgroup.events"
+        server.succeed(f"grep -qx 'populated 1' {events}")
+        # Keep the private tmpfs accessible after the unit stops so the check
+        # can see whether Frigate actually unlinked the buffers.
+        server.succeed(f"""
+            set -eu
+            pid=$(systemctl show frigate.service -p MainPID --value)
+            exec 3< "/proc/$pid/root/dev/shm"
+            shm=/proc/$$/fd/3
+            test -f "$shm"/{CAMERA}_frame0
+            systemctl stop frigate.service
+            test -d "$shm"
+            test "$(systemctl show frigate.service -p Result --value)" = success
+            for path in "$shm"/{CAMERA}_frame* "$shm"/{CAMERA} "$shm"/out-{CAMERA}; do
+                test ! -e "$path"
+            done
+        """, timeout=120)
+        server.wait_until_succeeds(f"test ! -e {events} || grep -qx 'populated 0' {events}", timeout=30)
+        server.succeed("journalctl --sync")
+        shutdown, tracker, logging, pending, onvif_errors = map(int, server.succeed(
+            f"journalctl --quiet --no-pager -o cat _SYSTEMD_INVOCATION_ID={invocation} | "
+            """awk 'index($0, "Stopping...") {shutdown++}
+                     index($0, "/multiprocessing/resource_tracker.py") {tracker++}
+                     index($0, "--- Logging error ---") {logging++}
+                     index($0, "Task was destroyed but it is pending") {pending++}
+                     index($0, "Timed out shutting down ONVIF controller") ||
+                     index($0, "Timed out stopping ONVIF event loop") ||
+                     index($0, "ONVIF controller shutdown failed") ||
+                     index($0, "ONVIF task failed during shutdown") {onvif_errors++}
+                     END {print shutdown+0, tracker+0, logging+0, pending+0, onvif_errors+0}'"""
+        ).split())
+        server.log(f"Frigate shutdown: {shutdown} stopping messages, {tracker} tracker traceback lines, "
+                   f"{logging} logging errors, {pending} pending tasks, {onvif_errors} ONVIF shutdown errors")
+        assert shutdown > 0, "missing Frigate shutdown journal"
+        assert tracker == 0, "Frigate emitted resource tracker tracebacks"
+        assert logging == 0, "Frigate emitted Python logging errors"
+        assert pending == 0, "Frigate destroyed a pending asyncio task"
+        assert onvif_errors == 0, "Frigate ONVIF shutdown failed or timed out"
+        server.succeed("systemctl start frigate.service")
+        wait_for_camera()
+        check_black_frame()
 
     with subtest("Services recover from restart and keep synthetic state"):
         server.succeed("systemctl restart go2rtc.service frigate.service home-assistant.service")
