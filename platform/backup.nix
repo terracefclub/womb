@@ -7,6 +7,7 @@
   inherit (lib) mkOption mkEnableOption types mkIf;
   cfg = config.terrace.backup;
   stateDir = "/var/lib/terrace-backup";
+  maintenance = builtins.fromJSON (builtins.readFile ./maintenance.json);
 
   enabledTargets = lib.filterAttrs (_: t: t.enable) cfg.targets;
   names = lib.attrNames enabledTargets;
@@ -257,7 +258,7 @@ in {
 
     schedule = mkOption {
       type = types.str;
-      default = "*-*-* 03:15:00";
+      default = maintenance.backup.calendar;
       description = "systemd OnCalendar expression for the backup run.";
     };
 
@@ -284,7 +285,7 @@ in {
     check = {
       schedule = mkOption {
         type = types.str;
-        default = "Sun *-*-* 05:30:00";
+        default = maintenance.backupCheck.calendar;
         description = "systemd OnCalendar expression for `restic check`.";
       };
       readDataSubset = mkOption {
@@ -398,7 +399,8 @@ in {
       wantedBy = ["timers.target"];
       timerConfig = {
         OnCalendar = cfg.schedule;
-        RandomizedDelaySec = "15m";
+        RandomizedDelaySec = maintenance.backup.jitter;
+        AccuracySec = maintenance.backup.accuracy;
         Persistent = true;
       };
     };
@@ -421,7 +423,8 @@ in {
       wantedBy = ["timers.target"];
       timerConfig = {
         OnCalendar = cfg.check.schedule;
-        RandomizedDelaySec = "30m";
+        RandomizedDelaySec = maintenance.backupCheck.jitter;
+        AccuracySec = maintenance.backupCheck.accuracy;
         Persistent = true;
       };
     };

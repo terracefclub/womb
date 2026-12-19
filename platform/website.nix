@@ -6,6 +6,7 @@
 }: let
   cfg = config.terrace.website;
   pin = builtins.fromJSON (builtins.readFile ./website-release.json);
+  maintenance = builtins.fromJSON (builtins.readFile ./maintenance.json);
   cmsUser = "terrace_cms";
   webUser = "terrace_web";
   databaseURI = "postgresql://${cmsUser}@/terrace_cms?host=${cfg.databaseSocketDirectory}&port=5432";
@@ -311,7 +312,7 @@ in {
     };
     sweepSchedule = lib.mkOption {
       type = lib.types.str;
-      default = "*-*-* 03:30:00";
+      default = maintenance.cmsSweep.calendar;
       description = "systemd OnCalendar for the daily member-lifecycle sweep (CMS bin/sweep, without --purge-moderated).";
     };
     cmsUid = lib.mkOption {
@@ -569,6 +570,8 @@ in {
       wantedBy = ["timers.target"];
       timerConfig = {
         OnCalendar = cfg.sweepSchedule;
+        RandomizedDelaySec = maintenance.cmsSweep.jitter;
+        AccuracySec = maintenance.cmsSweep.accuracy;
         Persistent = true;
         Unit = "terrace-cms-sweep.service";
       };
