@@ -170,6 +170,40 @@ class IncidentTest(unittest.TestCase):
         self.evaluate_state.write_text(json.dumps(state))
         self.assertEqual(self.watch(BASE + 11)[0]["reason"], "heartbeat_missing_or_invalid")
 
+    def test_observer_rejects_invalid_evaluator_snapshots_until_a_valid_one_arrives(self):
+        self.evaluate(BASE + 1)
+        state = json.loads(self.evaluate_state.read_text())
+        header_only = {key: state[key] for key in ("version", "mode", "monitor", "observed_at")}
+        invalid_snapshots = [
+            header_only,
+            {**state, "version": True},
+            {**state, "version": 1.0},
+            {**state, "subjects": ["host-health", {"not": "a subject"}]},
+            {**state, "active": {"host-health": 1}},
+            {**state, "hold": [BASE + 2, BASE + 30]},
+        ]
+        for snapshot in invalid_snapshots:
+            with self.subTest(snapshot=snapshot):
+                self.evaluate_state.write_text(json.dumps(snapshot))
+                self.assertEqual(
+                    monitor_incidents.heartbeat_signal(self.evaluate_state, MONITOR, 60, BASE + 2),
+                    "heartbeat_missing_or_invalid",
+                )
+        opened = self.watch(BASE + 2)
+        self.assertEqual(opened[0]["reason"], "heartbeat_missing_or_invalid")
+        self.evaluate_state.write_text(json.dumps(state))
+        recovered = self.watch(BASE + 3)
+        self.assertEqual((recovered[0]["phase"], recovered[0]["incident_id"]),
+                         ("recovered", opened[0]["incident_id"]))
+
+    def test_boolean_version_is_refused_when_continuing_a_saved_evaluation(self):
+        self.evaluate(BASE)
+        state = json.loads(self.evaluate_state.read_text())
+        state["version"] = True
+        self.evaluate_state.write_text(json.dumps(state))
+        self.evaluate(BASE + 1, expected_code=2)
+        self.assertIs(json.loads(self.evaluate_state.read_text())["version"], True)
+
     def test_busy_lock_and_backwards_clock_preserve_state(self):
         self.evaluate(BASE)
         original = self.evaluate_state.read_bytes()

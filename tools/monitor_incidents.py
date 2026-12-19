@@ -138,13 +138,8 @@ def host_signal(state, health_exit, approval, now):
 def heartbeat_signal(path, monitor, max_age, now):
     try:
         snapshot = read_json(path)
+        validate_state(snapshot, "evaluate", monitor)
     except (OSError, ValueError, RecursionError):
-        return "heartbeat_missing_or_invalid"
-    if not (
-        isinstance(snapshot, dict) and snapshot.get("version") == 1
-        and snapshot.get("mode") == "evaluate" and snapshot.get("monitor") == monitor
-        and integer(snapshot.get("observed_at"), 1)
-    ):
         return "heartbeat_missing_or_invalid"
     age = now - snapshot["observed_at"]
     if age < 0:
@@ -165,22 +160,18 @@ def locked_state(path):
         os.close(fd)
 
 
-def load_state(path, mode, monitor, now):
+def validate_state(state, mode, monitor):
     required = EVALUATOR_SUBJECTS if mode == "evaluate" else WATCHER_SUBJECTS
-    try:
-        state = read_json(path)
-    except FileNotFoundError:
-        return {
-            "version": 1, "mode": mode, "monitor": monitor, "observed_at": now,
-            "subjects": sorted(required), "active": {}, "sequence": 0, "hold": None,
-        }
     if not isinstance(state, dict) or state.keys() != {
         "version", "mode", "monitor", "observed_at", "subjects", "active", "sequence", "hold"
     }:
         raise ValueError
     active, sequence, hold = state["active"], state["sequence"], state["hold"]
-    subjects = state["subjects"]
-    if not isinstance(subjects, list) or len(subjects) > len(required) + MAX_CHECKS:
+    subjects, observed_at = state["subjects"], state["observed_at"]
+    if not (
+        isinstance(subjects, list) and len(subjects) <= len(required) + MAX_CHECKS
+        and all(isinstance(subject, str) for subject in subjects)
+    ):
         raise ValueError
     extras = set(subjects) - required
     if subjects != sorted(required | extras):
@@ -188,13 +179,29 @@ def load_state(path, mode, monitor, now):
     if extras and (mode != "evaluate" or not all(matches(PROBE_SIGNAL, item) for item in extras)):
         raise ValueError
     if not (
-        state["version"] == 1 and state["mode"] == mode and state["monitor"] == monitor
-        and integer(state["observed_at"], 1, now)
+        integer(state["version"], 1, 1) and state["mode"] == mode and state["monitor"] == monitor
+        and integer(observed_at, 1)
         and integer(sequence) and isinstance(active, dict) and active.keys() <= set(subjects)
         and all(integer(value, 1, sequence) for value in active.values())
         and len(set(active.values())) == len(active)
-        and (hold is None or (mode == "evaluate" and (hold == [] or valid_hold(hold))))
     ):
+        raise ValueError
+    if hold is not None:
+        if mode != "evaluate" or (hold != [] and not (valid_hold(hold) and hold[0] <= observed_at)):
+            raise ValueError
+
+
+def load_state(path, mode, monitor, now):
+    try:
+        state = read_json(path)
+    except FileNotFoundError:
+        required = EVALUATOR_SUBJECTS if mode == "evaluate" else WATCHER_SUBJECTS
+        return {
+            "version": 1, "mode": mode, "monitor": monitor, "observed_at": now,
+            "subjects": sorted(required), "active": {}, "sequence": 0, "hold": None,
+        }
+    validate_state(state, mode, monitor)
+    if state["observed_at"] > now:
         raise ValueError
     return state
 

@@ -40,9 +40,8 @@ replacing a latched approval revokes it, and it cannot be rearmed until exit
 `0`. An open host failure stays open while the host reports an unapproved or
 expired hold. The hold stops suppressing incidents at the exact expiry time.
 
-Run the observer independently with its own state. Give it the checker state
-file or a trusted copy of the receipt envelope containing `version`, `mode`,
-`monitor` and `observed_at`. The latest completed evaluation refreshes this
+Run the observer independently with its own state. Give it the full evaluator
+state file or a trusted copy of that file. The latest completed evaluation refreshes this
 heartbeat even when its observations fail or a probe receipt is unavailable. A missing, invalid,
 future-dated or old heartbeat can open an observer incident. Set the maximum
 age to the approved sampling interval plus the allowed scheduling delay.
@@ -51,7 +50,7 @@ Trusted clock synchronization and timely receipt transfer are prerequisites.
 ```sh
 direnv exec . python3 -B tools/monitor_incidents.py watch \
   --monitor app-checks --state /path/to/observer/observer.state \
-  --heartbeat /path/to/observer/checker-receipt.json --max-age 180
+  --heartbeat /path/to/observer/checker.state --max-age 180
 direnv exec . python3 -B tests/platform/test_monitor_incidents.py -v
 ```
 
