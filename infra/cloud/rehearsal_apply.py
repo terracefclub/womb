@@ -416,6 +416,7 @@ def _operate_locked(action, directory, manifest, phase, approval, approved_sourc
         lease.refuse_production_pair(directory)
     elif phase != "replacement":
         raise lease.Rejected("production transition is for replacement only")
+
     def check_cancelled():
         if cancelled is not None and cancelled():
             raise InterruptedError
@@ -478,7 +479,7 @@ def _operate_locked(action, directory, manifest, phase, approval, approved_sourc
         run_pulumi(project, env, ["stack", "init", phase, "--non-interactive"], seconds=25, needles=needles)
         check_cancelled()
         digest = run_pulumi(project, env, ["preview", *fixed, "--json", "--show-secrets=false", "--save-plan", str(plan)],
-                        seconds=120, output=True, needles=needles)
+                            seconds=120, output=True, needles=needles)
         report = validate_preview(digest, phase, manifest["run"], version, **shape)
         plan_data = lease.read_private(plan, 4 * 1024 * 1024)
         planned = parse_json(plan_data)
@@ -524,14 +525,14 @@ def _operate_locked(action, directory, manifest, phase, approval, approved_sourc
     try:
         run_pulumi(project, env, ["up", *fixed, "--yes", "--skip-preview", *display, "--show-secrets=false",
                               "--plan", str(plan)], seconds=170,
-               failure_receipt=directory / f"{phase}-apply-failure.json", targets=scope, needles=needles)
+                   failure_receipt=directory / f"{phase}-apply-failure.json", targets=scope, needles=needles)
     finally:
         if needles:
             check_pulumi_artifacts(stage, needles)
     if needles:
         check_secret_checkpoint(stage, phase, server_urns)
     result = run_pulumi(project, env, ["stack", "output", "owned", "--stack", phase, "--json", "--non-interactive"],
-                    seconds=15, output=True, needles=needles)
+                        seconds=15, output=True, needles=needles)
     counts = Counter(kind for kind, _ in scope.values())
     inventory = api.inventory()
     owned, collisions = lease.select_owned(manifest["run"], manifest["baseline"], inventory, "final")

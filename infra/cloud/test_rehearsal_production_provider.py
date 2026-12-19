@@ -121,6 +121,7 @@ class Adapter(LocalPair):
         self.current_inputs = self.plan.production_inputs_sha256
         credential = pair.digest("synthetic fixture project identity")
         self.manifest["credentialSha256"] = credential
+        self.api.credential_sha256 = credential
         authority = transition.Authority(self.plan, self.plan.approval_sha256(), self.plan.adapter_sha256,
                                          credential, lambda: self.current_inputs, lambda: self.armed, self.api.inventory)
         self.provider = ProductionProvider(authority, self.api, now=lambda: self.at,
@@ -220,6 +221,18 @@ class ProductionProviderTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         return Adapter(Path(temp.name).resolve(), fault)
+
+    def test_a_different_transport_credential_cannot_enter_any_phase(self):
+        fixture = self.fixture()
+        fixture.api.credential_sha256 = pair.digest("different project")
+        for operation, args in ((fixture.provider.preview_replacement, ()),
+                                (fixture.provider.create_replacement, ("f" * 64,)),
+                                (fixture.provider.retire, (None,)), (fixture.provider.cleanup, ())):
+            with self.subTest(operation=operation.__name__):
+                with self.assertRaisesRegex(lease.Rejected, "transport does not match"):
+                    operation(fixture.directory, *args)
+        self.assertEqual(fixture.api.commands, [])
+        self.assertEqual(fixture.api.deleted, [])
 
     def test_delete_preview_replacement_restore_and_cleanup(self):
         fixture = self.fixture("legacy-refusal")

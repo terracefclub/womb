@@ -3,8 +3,9 @@
 `infra/cloud/rehearsal_production_provider.py` supplies the retirement,
 replacement, and provider cleanup methods for the production pair workflow. It
 requires a [trusted transition authority](production-pair-transition.md) and an
-explicit transport for one provider project. The module has no CLI or default
-transport. The existing lease and apply CLIs refuse production-pair retirement
+explicit transport for one provider project. The transport reports the digest of
+its credential, which must match the approved authority and the lease. The
+module has no CLI or default transport. The existing lease and apply CLIs refuse production-pair retirement
 and dispatch, and retain final cleanup for expiry and operator recovery.
 
 The adapter acquires the existing lease lock around each operation. `retire`

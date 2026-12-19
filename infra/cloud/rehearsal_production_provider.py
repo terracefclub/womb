@@ -13,6 +13,9 @@ import rehearsal_production_transition as transition
 class Transport(Protocol):
     """One provider project and its bounded Pulumi runner, supplied by the caller."""
 
+    @property
+    def credential_sha256(self) -> str: ...
+
     def inventory(self) -> dict: ...
     def get(self, kind: str, rid: int) -> dict | None: ...
     def delete(self, kind: str, rid: int) -> int | None: ...
@@ -32,17 +35,19 @@ class ProductionProvider:
         self.cleanup_delay = cleanup_delay
 
     def retire(self, directory, confirm_held, *, cancelled=None):
-        with transition.locked(directory, self.authority, now=self.now) as gate:
+        with self._locked(directory) as gate:
+            if cancelled is not None and cancelled():
+                raise InterruptedError
             retiring = gate.authorize_retirement(confirm_held)
             return lease.cleanup_locked(self.transport, gate.manifest(), gate.directory, "original", retiring=retiring,
                                         delay=self.cleanup_delay, now=self.now, now_ns=self.now_ns, cancelled=cancelled)
 
     def preview_replacement(self, directory, *, cancelled=None):
-        with transition.locked(directory, self.authority, now=self.now) as gate:
+        with self._locked(directory) as gate:
             return self._replacement("preview", gate, cancelled=cancelled)
 
     def create_replacement(self, directory, approved_review_sha256, *, cancelled=None):
-        with transition.locked(directory, self.authority, now=self.now) as gate:
+        with self._locked(directory) as gate:
             self._replacement("create", gate, approved_review_sha256, cancelled=cancelled)
             inventory = self.transport.inventory()
             manifest = gate.manifest()
@@ -59,9 +64,14 @@ class ProductionProvider:
             return pair.Cohort(verified, inventory)
 
     def cleanup(self, directory):
-        with transition.locked(directory, self.authority, now=self.now) as gate:
+        with self._locked(directory) as gate:
             return lease.cleanup_locked(self.transport, gate.manifest(), gate.directory, "final",
                                         delay=self.cleanup_delay, now=self.now, now_ns=self.now_ns)
+
+    def _locked(self, directory):
+        if self.transport.credential_sha256 != self.authority.credential_sha256:
+            raise lease.Rejected("provider transport does not match the approved credential")
+        return transition.locked(directory, self.authority, now=self.now)
 
     def _replacement(self, action, gate, approved_review=None, *, cancelled=None):
         return apply._operate_locked(action, gate.directory, gate.manifest(), "replacement", approved_review,
