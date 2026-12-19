@@ -45,5 +45,8 @@ jobs:
           python3 -B tests/platform/test_nix_runtime_closure.py -v
           python3 -B tests/platform/test_website_load_check.py -v
           python3 -B tests/platform/test_https_probe.py -v
+          python3 -B tests/platform/test_monitor_incidents.py -v
+          python3 -B tests/platform/test_monitor_collect.py -v
+          python3 -B tools/monitor_collect.py --help
       - name: Run the pinned contract environment
         run: python3 tools/github-ci.py "${{ matrix.job }}"
