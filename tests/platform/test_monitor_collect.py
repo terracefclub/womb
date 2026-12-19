@@ -49,7 +49,7 @@ class MonitorCollectorTests(unittest.TestCase):
         return ["--monitor", MONITOR, "--state", str(self.state), "--scope", "independent",
                 "--config", str(self.config)]
 
-    def cycle(self, probe_result, health_result=0):
+    def cycle(self, probe_result, health_result=0, *, now=NOW, approval=None):
         calls = []
         out, err = io.StringIO(), io.StringIO()
 
@@ -79,15 +79,18 @@ class MonitorCollectorTests(unittest.TestCase):
                     self.assertNotIn(str(self.directory), str(probe_path))
                 evaluator_out, evaluator_err = io.StringIO(), io.StringIO()
                 with contextlib.redirect_stdout(evaluator_out), contextlib.redirect_stderr(evaluator_err), \
-                     patch.object(monitor_incidents.time, "time", return_value=NOW):
+                     patch.object(monitor_incidents.time, "time", return_value=now):
                     status = monitor_incidents.main(command[3:])
                 return subprocess.CompletedProcess(command, status,
                                                     evaluator_out.getvalue().encode(), evaluator_err.getvalue().encode())
             self.fail(f"unexpected subprocess: {command!r}")
 
+        args = self.args()
+        if approval is not None:
+            args.extend(("--approval", str(approval)))
         with patch.object(monitor_collect.subprocess, "run", side_effect=fake_run), \
              contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = monitor_collect.main(self.args())
+            status = monitor_collect.main(args)
         self.assertEqual(status, 0, err.getvalue())
         self.assertNotIn(PRIVATE, out.getvalue() + err.getvalue())
         return json.loads(out.getvalue()), calls
@@ -111,6 +114,71 @@ class MonitorCollectorTests(unittest.TestCase):
         recovered, _ = self.cycle((0, json.dumps(self.rows())))
         self.assertEqual([(e["subject"], e["phase"]) for e in recovered["events"]],
                          [("https/public/home", "recovered"), ("probe-input", "recovered")])
+
+    def test_checker_dropout_and_recovery_drill(self):
+        observer = self.directory / "observer"
+        observer.mkdir(mode=0o700)
+        heartbeat = observer / "checker-copy.state"
+        sink = observer / "notifications.jsonl"
+        approval = self.directory / "hold.json"
+        approval.write_text(json.dumps({"approved_at": NOW - 1, "expires_at": NOW + 30}))
+        healthy = (0, json.dumps(self.rows()))
+        failed = (1, json.dumps(self.rows(home="failed")))
+
+        def record(report):
+            events = report["events"]
+            with sink.open("a", encoding="utf-8") as stream:
+                for event in events:
+                    stream.write(json.dumps(event) + "\n")
+            return events
+
+        def watch(now):
+            out, err = io.StringIO(), io.StringIO()
+            with (
+                patch.object(monitor_incidents.time, "time", return_value=now),
+                contextlib.redirect_stdout(out),
+                contextlib.redirect_stderr(err),
+            ):
+                status = monitor_incidents.main([
+                    "watch", "--monitor", MONITOR, "--state", str(observer / "watch.state"),
+                    "--heartbeat", str(heartbeat), "--max-age", "60",
+                ])
+            self.assertEqual(status, 0, err.getvalue())
+            return record(json.loads(out.getvalue()))
+
+        self.assertEqual(record(self.cycle(healthy, 3, approval=approval)[0]), [])
+        heartbeat.write_bytes(self.state.read_bytes())
+        self.assertEqual(watch(NOW), [])
+
+        route, = record(self.cycle(failed, 3, now=NOW + 1, approval=approval)[0])
+        heartbeat.write_bytes(self.state.read_bytes())
+        self.assertEqual(watch(NOW + 60), [])
+        stale, = watch(NOW + 61)
+        self.assertEqual(watch(NOW + 62), [])
+
+        # The checker resumes before the route or maintenance hold recovers.
+        host, = record(self.cycle(failed, 3, now=NOW + 63, approval=approval)[0])
+        self.assertEqual(watch(NOW + 63), [])
+        heartbeat.write_bytes(self.state.read_bytes())
+        heartbeat_recovered, = watch(NOW + 63)
+        self.assertEqual(watch(NOW + 64), [])
+
+        host_recovered, route_recovered = record(self.cycle(healthy, now=NOW + 65)[0])
+        self.assertEqual(record(self.cycle(healthy, now=NOW + 66)[0]), [])
+        events = [json.loads(line) for line in sink.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(e["subject"], e["phase"], e["reason"]) for e in events], [
+            ("https/public/home", "opened", "https_failed"),
+            ("checker-heartbeat", "opened", "heartbeat_stale"),
+            ("host-health", "opened", "hold_expired"),
+            ("checker-heartbeat", "recovered", "healthy"),
+            ("host-health", "recovered", "healthy"),
+            ("https/public/home", "recovered", "healthy"),
+        ])
+        self.assertEqual(len({event["event_id"] for event in events}), len(events))
+        for opened, recovered in (
+            (route, route_recovered), (stale, heartbeat_recovered), (host, host_recovered),
+        ):
+            self.assertEqual(opened["incident_id"], recovered["incident_id"])
 
     def test_nonzero_one_or_partial_probe_never_passes_a_receipt(self):
         cases = [
