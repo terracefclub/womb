@@ -147,12 +147,26 @@ scans retain their JSON and CycloneDX reports. The summary binds the supplementa
 reports to the lock digest and advisory snapshot, then combines the package
 inventories and findings, keeping the highest severity for duplicate findings.
 
-The summary lists expected, covered and omitted name/version pairs for Cargo
-and npm. Trivy's Cargo inventory has no source field. Coverage uses the source
-in the verified lock and rejects any name/version shared by several lock
-entries. An advisory match does not establish applicability to a particular
-Git commit or demonstrate runtime exposure. Any remaining omission keeps the
-result blocked. Exit 2 indicates incomplete evidence and exit 1 indicates high
-or critical findings. Discard partial results after other errors. A verified
-source revision does not establish that an OCI image was built from that
-revision. Keep reports private.
+The summary counts external Cargo packages by name, version and locked source.
+It checks that each dependency reference resolves to one lock entry. An
+unqualified Cargo inventory entry counts only when its name and version map
+to one entry in the verified lock. npm coverage uses name and version pairs.
+
+When multiple Cargo sources share a name and version, the audit can qualify
+the checksummed crates.io entry with a separate scan. It copies the name,
+version, source and checksum from the verified lock into a deterministic
+`windmill-cargo-crates-io.Cargo.lock` projection for advisory lookup. The
+projection contains no dependency edges. The `cratesIoCargo` evidence binds
+the original lock digest, projection digest, database snapshot and both reports.
+All findings from the source, full-lock and crates.io scans still contribute
+to the result, with the highest severity retained for duplicates.
+
+Trivy matches Cargo advisories by name and version. Other sources in a
+collision remain listed by their full source under `coverage.cargo.omitted`.
+In Windmill 1.910.0, the crates.io copy of `postgres-native-tls` 0.5.3 can be
+scanned separately. The copy pinned to the Windmill Rust Postgres fork needs
+evidence that applies to its exact Git revision. Any remaining omission
+blocks promotion with exit 2. Exit 1 indicates high or critical findings in
+a complete scan. Discard partial results after other errors. Keep reports
+private. Image build provenance and runtime reachability require separate
+evidence. [Trivy Cargo parser](https://github.com/aquasecurity/trivy/blob/v0.77.0/pkg/dependency/parser/rust/cargo/parse.go) · [Trivy advisory lookup](https://github.com/aquasecurity/trivy/blob/v0.77.0/pkg/detector/library/driver.go).

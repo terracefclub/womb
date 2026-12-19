@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -30,6 +31,9 @@ LEVELS = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")
 WINDMILL_FILES = ("backend/Cargo.lock", "backend/Cargo.toml",
                   "frontend/package-lock.json", "frontend/package.json")
 WINDMILL_FILE_LIMIT = 64 * 1024 * 1024
+CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
+CARGO_FULL_REPORT = "windmill-cargo-lock"
+CARGO_REGISTRY_REPORT = "windmill-cargo-crates-io"
 
 
 def bounded_file(path, limit):
@@ -70,31 +74,42 @@ def windmill_sources(source, manifest, manifest_hash, version, revision, candida
             "manifestSha256": manifest_hash, "files": hashes}
 
 
-def windmill_coverage(target, report):
-    cargo = tomllib.loads((target / "backend/Cargo.lock").read_text())["package"]
+def cargo_lock_packages(lock):
+    cargo = tomllib.loads(lock.decode())["package"]
     require(isinstance(cargo, list) and cargo, "invalid Cargo lock")
     require(all(isinstance(p, dict) and isinstance(p.get("name"), str) and p["name"]
                 and isinstance(p.get("version"), str) and p["version"]
                 and ("source" not in p or isinstance(p["source"], str) and p["source"]) for p in cargo),
             "invalid Cargo package")
-    cargo_pairs = {(p["name"], p["version"]) for p in cargo}
-    # Trivy reports Cargo identities by name and version without the source.
-    require(len(cargo_pairs) == len(cargo), "ambiguous Cargo package source")
-    cargo_names = {name for name, _ in cargo_pairs}
+    packages, references = {}, {}
+    for package in cargo:
+        name, version = package["name"], package["version"]
+        source = package.get("source", "")
+        sources = packages.setdefault((name, version), {})
+        require(source not in sources, "duplicate Cargo package identity")
+        sources[source] = package
+        keys = [name, f"{name} {version}"]
+        if source:
+            # Cargo writes Git dependency references without the resolved commit.
+            locator = source.split("#", 1)[0] if source.startswith("git+") else source
+            keys.append(f"{name} {version} ({locator})")
+        for key in keys:
+            references[key] = references.get(key, 0) + 1
     for package in cargo:
         deps = package.get("dependencies", [])
         require(isinstance(deps, list), "invalid Cargo dependencies")
         for dep in deps:
             require(isinstance(dep, str), "invalid Cargo dependency")
-            parts = dep.split()
-            require(parts and parts[0] in cargo_names and
-                    (len(parts) == 1 or (parts[0], parts[1]) in cargo_pairs),
-                    "incomplete Cargo lock graph")
+            require(references.get(dep) == 1, "incomplete or ambiguous Cargo lock graph")
+    return packages
+
+
+def windmill_coverage(target, report, cargo, registry_matches=()):
     tomllib.loads((target / "backend/Cargo.toml").read_text())
     npm = json.loads((target / "frontend/package-lock.json").read_bytes())
     json.loads((target / "frontend/package.json").read_bytes())
     require(npm["lockfileVersion"] in (2, 3) and isinstance(npm["packages"], dict), "unsupported npm lock")
-    expected_cargo = {(p["name"], p["version"]) for p in cargo if p.get("source")}
+    expected_cargo = {(n, v, s) for (n, v), sources in cargo.items() for s in sources if s}
     expected_npm = set()
     for path, package in npm["packages"].items():
         if not path or package.get("link"):
@@ -103,16 +118,28 @@ def windmill_coverage(target, report):
         name = package.get("name") or path.rsplit("node_modules/", 1)[1]
         expected_npm.add((name, package["version"]))
     require(expected_cargo and expected_npm, "empty source lock")
-    coverage = {}
-    for kind, filename, expected in (("cargo", "backend/Cargo.lock", expected_cargo),
-                                     ("npm", "frontend/package-lock.json", expected_npm)):
+
+    def inventory(kind, filename):
         rows = [r for r in report["Results"] if r["Type"] == kind
                 and r["Target"] in (filename, "windmill-source/" + filename)]
-        actual = {(p["Name"], p["Version"]) for r in rows for p in r.get("Packages", [])}
-        omitted = sorted(expected - actual)
-        coverage[kind] = {"expected": len(expected), "covered": len(expected & actual),
-                          "omitted": [{"name": n, "version": v} for n, v in omitted]}
-    return coverage
+        return {(p["Name"], p["Version"]) for r in rows for p in r.get("Packages", [])}
+
+    cargo_matches = inventory("cargo", "backend/Cargo.lock")
+    covered_cargo = {(n, v, s) for n, v, s in expected_cargo
+                     if len(cargo[n, v]) == 1 and (n, v) in cargo_matches}
+    covered_cargo.update((n, v, CRATES_IO) for n, v in registry_matches)
+    omitted_cargo = []
+    for name, version, source in sorted(expected_cargo - covered_cargo):
+        omission = {"name": name, "version": version}
+        if len(cargo[name, version]) > 1:
+            omission["source"] = source
+        omitted_cargo.append(omission)
+    covered_npm = expected_npm & inventory("npm", "frontend/package-lock.json")
+    return {
+        "cargo": {"expected": len(expected_cargo), "covered": len(covered_cargo), "omitted": omitted_cargo},
+        "npm": {"expected": len(expected_npm), "covered": len(covered_npm),
+                "omitted": [{"name": n, "version": v} for n, v in sorted(expected_npm - covered_npm)]},
+    }
 
 
 def require(condition, reason):
@@ -315,7 +342,8 @@ def summarize(part, report):
 
 
 def scan_report(scanner, work, cache, part, output, image=None):
-    mode = ["fs", "--include-dev-deps"] if part in ("source", "windmill-source", "windmill-cargo-lock") else ["rootfs"]
+    source_scopes = ("source", "windmill-source", CARGO_FULL_REPORT, CARGO_REGISTRY_REPORT)
+    mode = ["fs", "--include-dev-deps"] if part in source_scopes else ["rootfs"]
     target = [part]
     if image:
         mode = ["image", "--parallel", "2", "--timeout", "12m"]
@@ -360,48 +388,77 @@ def bound_cargo_lock(target, binding):
     return cargo_lock
 
 
-def merge_windmill_cargo(report, supplemental, cargo_lock):
-    check_report_version(supplemental)
-    row, = supplemental["Results"]
-    require(row["Type"] == "cargo" and row["Target"] in ("Cargo.lock", "windmill-cargo-lock/Cargo.lock"),
+def windmill_cargo_row(report, part, locked):
+    check_report_version(report)
+    row, = report["Results"]
+    require(row["Type"] == "cargo" and row["Target"] in ("Cargo.lock", f"{part}/Cargo.lock"),
             "unexpected supplemental Cargo scope")
-    locked = {(p["name"], p["version"]) for p in tomllib.loads(cargo_lock.decode())["package"]}
-    rows = row.get("Packages", [])
-    packages = {(p["Name"], p["Version"]) for p in rows}
-    require(len(packages) == len(rows) and packages <= locked,
+    packages = Counter((p["Name"], p["Version"]) for p in row.get("Packages", []))
+    require(all(pair in locked and count <= len(locked[pair]) for pair, count in packages.items()),
             "unexpected supplemental Cargo package")
     require(all((v["PkgName"], v["InstalledVersion"]) in packages for v in row.get("Vulnerabilities", [])),
             "supplemental finding does not match inventory")
-    return {**report, "Results": [*report["Results"], {**row, "Target": "backend/Cargo.lock"}]}
+    return {**row, "Target": "backend/Cargo.lock"}
+
+
+def windmill_cargo_scan(scanner, work, cache, output, part, lock_data, locked, snapshot):
+    require(snapshot == database(cache, datetime.now(timezone.utc)),
+            "database changed before supplemental scan")
+    lock = work / part / "Cargo.lock"
+    lock.parent.mkdir()
+    lock.write_bytes(lock_data)
+    extra = output.with_name(part + ".json")
+    report = scan_report(scanner, work, cache, part, extra)
+    evidence = scan_inventory(scanner, work, extra)
+    require(bounded_file(lock, WINDMILL_FILE_LIMIT) == lock_data, "supplemental Cargo lock changed")
+    return windmill_cargo_row(report, part, locked), {"database": snapshot, **evidence}
 
 
 def scan_windmill(scanner, work, cache, output, binding, database_snapshot):
     source = work / "windmill-source"
     cargo_lock = bound_cargo_lock(source, binding)
+    cargo = cargo_lock_packages(cargo_lock)
     report = scan_report(scanner, work, cache, "windmill-source", output)
-    summary = summarize("windmill-source", report)
-    coverage = windmill_coverage(source, report)
+    check_report_version(report)
+    coverage = windmill_coverage(source, report, cargo)
     evidence = scan_inventory(scanner, work, output)
+    lock_hash = binding["files"]["backend/Cargo.lock"]
     if coverage["cargo"]["omitted"]:
         # Trivy 0.77.0 prunes Cargo's build dependencies when Cargo.toml is
         # adjacent. Rescan the already verified lock bytes without that step.
-        require(database_snapshot == database(cache, datetime.now(timezone.utc)),
-                "database changed before supplemental scan")
-        lock = work / "windmill-cargo-lock" / "Cargo.lock"
-        lock.parent.mkdir()
-        lock.write_bytes(cargo_lock)
-        extra = output.with_name("windmill-cargo-lock.json")
-        supplemental = scan_report(scanner, work, cache, "windmill-cargo-lock", extra)
-        evidence["supplementalCargo"] = {
-            "lockSha256": binding["files"]["backend/Cargo.lock"],
-            "database": database_snapshot,
-            **scan_inventory(scanner, work, extra),
-        }
-        require(bounded_file(lock, WINDMILL_FILE_LIMIT) == cargo_lock, "supplemental Cargo lock changed")
-        combined = merge_windmill_cargo(report, supplemental, cargo_lock)
-        summary = summarize("windmill-source", combined)
-        coverage = windmill_coverage(source, combined)
+        row, receipt = windmill_cargo_scan(scanner, work, cache, output, CARGO_FULL_REPORT,
+                                           cargo_lock, cargo, database_snapshot)
+        report["Results"].append(row)
+        evidence["supplementalCargo"] = {"lockSha256": lock_hash, **receipt}
+
+    # Trivy keys Cargo advisories by name and version. Project only the
+    # checksummed crates.io records for colliding pairs into a lock of their own.
+    # Keep other colliding sources as gaps even when Trivy returned their pair.
+    registry, records = {}, []
+    for pair, sources in sorted(cargo.items()):
+        package = sources.get(CRATES_IO, {})
+        checksum = package.get("checksum")
+        if len(sources) > 1 and isinstance(checksum, str) and re.fullmatch(r"[0-9a-f]{64}", checksum):
+            registry[pair] = (CRATES_IO,)
+            fields = ("name", "version", "source", "checksum")
+            records.append("[[package]]\n" + "".join(
+                f"{key} = {json.dumps(package[key], ensure_ascii=False)}\n" for key in fields
+            ))
+    registry_matches = set()
+    if registry:
+        projection = ("version = 4\n\n" + "\n".join(records)).encode()
+        row, receipt = windmill_cargo_scan(scanner, work, cache, output, CARGO_REGISTRY_REPORT,
+                                           projection, registry, database_snapshot)
+        path = output.with_name(CARGO_REGISTRY_REPORT + ".Cargo.lock")
+        path.write_bytes(projection)
+        registry_matches = {(p["Name"], p["Version"]) for p in row.get("Packages", [])}
+        evidence["cratesIoCargo"] = {"lockSha256": lock_hash, "projectionSha256": digest(path),
+                                    **receipt}
+        report["Results"].append(row)
+
     bound_cargo_lock(source, binding)
+    summary = summarize("windmill-source", report)
+    coverage = windmill_coverage(source, report, cargo, registry_matches)
     summary.update(evidence, coverage=coverage)
     if any(item["omitted"] for item in coverage.values()):
         summary["coverageGap"] = "incomplete Windmill source lock coverage"
