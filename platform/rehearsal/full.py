@@ -111,16 +111,16 @@ def purge(path, confirmed=False, failed=False):
     # Validate the whole deletion set BEFORE mutating anything. Symlink roots
     # cannot redirect traversal. Only the run's dedicated directories are owned.
     targets = [run / name for name in ['state', 'retained', 'escrow']]
-    # A run that died without cleanup may leave its driver GC root: only a symlink
-    # named driver-root directly inside the run directory is ever removed.
-    root = run / 'driver-root'
-    if os.path.lexists(root) and not root.is_symlink():
+    # An interrupted build may leave either of its two run-scoped GC roots.
+    roots = [run / name for name in ['driver-root', 'vaultwarden-root']]
+    if any(os.path.lexists(root) and not root.is_symlink() for root in roots):
         raise ValueError()
     for target in targets:
         if target.is_symlink() or not target.is_dir() or target.stat().st_uid != os.getuid() or target.stat().st_mode & 0o077:
             raise ValueError()
-    if root.is_symlink():
-        root.unlink()
+    for root in roots:
+        if root.is_symlink():
+            root.unlink()
     if directory is not None and directory.exists():
         shutil.rmtree(directory)
     for target in targets:
@@ -132,29 +132,17 @@ def purge(path, confirmed=False, failed=False):
     write_json(run / 'receipt.json', receipt)
 
 
-def warm(run, run_id, args, lock):
-    command = [str(HERE.parent / 'run-check'), '--impure', '--file', 'full-check.nix',
-               '--argstr', 'runId', run_id]
-    for key in ['webArchive', 'cmsArchive', 'tfcSource']:
-        command.extend(['--argstr', key, str(Path(getattr(args, key)).resolve(strict=True))])
-    if args.documenso:
-        command.extend(['--arg', 'withDocumenso', 'true'])
-    if args.relay_peers:
-        command.extend(['--arg', 'withRelayPeers', 'true'])
-    if args.documenso_signing:
-        command.extend(['--arg', 'withDocumensoSigning', 'true'])
-    if args.all_services:
-        command.extend(['--arg', 'withApplications', 'true'])
-    command.append('driver')
+def warm_output(run, arguments, lock, *, log_name, root):
+    command = [str(HERE.parent / 'run-check'), *arguments]
+    output_path = run / (log_name + '-output.txt')
+    env = {**os.environ, 'BUILD_LOCK': lock, 'BUILD_LOCK_TIMEOUT': '1200', 'CHECK_TIMEOUT': '1800',
+           'CHECK_BUILD_TIMEOUT': '1200', 'CHECK_STOP_GRACE': '30', 'CHECK_OUT_LINK': str(root)}
     child = None
-    with (run / 'build.log').open('xb') as log, (run / 'build-output.txt').open('xb') as output:
+    with (run / (log_name + '.log')).open('xb') as log, output_path.open('xb') as output:
         try:
-            # The driver and guest closures run after the build, outside its temporary roots:
-            # root them in the private run directory so a host GC cannot delete them mid-run.
-            env = {**os.environ, 'BUILD_LOCK': lock, 'BUILD_LOCK_TIMEOUT': '1200', 'CHECK_TIMEOUT': '1800',
-                   'CHECK_BUILD_TIMEOUT': '1200', 'CHECK_STOP_GRACE': '30', 'CHECK_OUT_LINK': str(run / 'driver-root')}
             child = subprocess.Popen(command, cwd=HERE.parent, env=env, stdin=subprocess.DEVNULL,
                                      stdout=output, stderr=log, start_new_session=True)
+            # Both builds have 3000 seconds total for time queued and building.
             child.wait(timeout=3070)
             if child.returncode != 0:
                 raise RuntimeError()
@@ -166,10 +154,42 @@ def warm(run, run_id, args, lock):
                 except subprocess.TimeoutExpired:
                     child.kill()
                     child.wait(timeout=5)
-    driver = Path((run / 'build-output.txt').read_text().strip()) / 'bin/nixos-test-driver'
-    if not str(driver).startswith(STORE) or not driver.is_file() or (run / 'driver-root').resolve() != driver.parent.parent:
+    store_output = Path(output_path.read_text().strip())
+    if store_output.parent != Path(STORE) or not root.is_symlink() or root.resolve() != store_output:
         raise RuntimeError()
-    return str(driver)
+    return store_output
+
+
+def warm(run, run_id, args, lock):
+    arguments = ['--impure', '--file', 'full-check.nix', '--argstr', 'runId', run_id]
+    for key in ['webArchive', 'cmsArchive', 'tfcSource']:
+        arguments.extend(['--argstr', key, str(Path(getattr(args, key)).resolve(strict=True))])
+    if args.documenso:
+        arguments.extend(['--arg', 'withDocumenso', 'true'])
+    if args.relay_peers:
+        arguments.extend(['--arg', 'withRelayPeers', 'true'])
+    if args.documenso_signing:
+        arguments.extend(['--arg', 'withDocumensoSigning', 'true'])
+    if args.all_services:
+        arguments.extend(['--arg', 'withApplications', 'true'])
+    arguments.append('driver')
+    vaultwarden_root = run / 'vaultwarden-root'
+    try:
+        if args.all_services:
+            server = warm_output(run, ['--warm-vaultwarden'], lock,
+                                 log_name='vaultwarden-build', root=vaultwarden_root)
+            if not (server / 'bin/vaultwarden').is_file():
+                raise RuntimeError()
+        # The driver root keeps the guest closures alive after both builds.
+        output = warm_output(run, arguments, lock, log_name='build', root=run / 'driver-root')
+        driver = output / 'bin/nixos-test-driver'
+        if not driver.is_file():
+            raise RuntimeError()
+        return str(driver)
+    finally:
+        # Keep the one server output GC-rooted across the two lock acquisitions.
+        if vaultwarden_root.is_symlink():
+            vaultwarden_root.unlink()
 
 
 def execute(args):
