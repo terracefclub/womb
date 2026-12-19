@@ -2,6 +2,8 @@
 # Usage: terrace-backup init TARGET | run [TARGET...] | check [TARGET...] | age | metrics | restic TARGET ARGS...
 
 DUMPS=$STATE/dumps
+REHEARSAL_MANIFEST=$STATE/rehearsal-files.json
+REHEARSAL_PENDING=$STATE/.rehearsal-files.pending
 
 usage() {
   cat >&2 <<'USAGE'
@@ -87,6 +89,7 @@ prepare_dumps() {
 }
 
 cleanup_dumps() { rm -rf "$DUMPS"; }
+cleanup_rehearsal() { cleanup_dumps; rm -f "$REHEARSAL_PENDING"; }
 
 # ---- one target -----------------------------------------------------------
 
@@ -135,6 +138,16 @@ cmd_run() {
   flock -w 3600 9 || die "another terrace-backup operation holds the lock"
   local failed=0 t
   trap cleanup_dumps EXIT
+  local capture=0
+  if [[ ${TERRACE_BACKUP_CAPTURE_REHEARSAL:-} == 1 ]]; then capture=1; fi
+  if [[ ${TERRACE_BACKUP_CAPTURE_REHEARSAL:-} != "" && $capture == 0 ]]; then
+    die "invalid rehearsal manifest opt-in"
+  fi
+  # The evidence belongs to this opted-in run only. A failed run must not leave old evidence.
+  if (( capture )); then
+    trap cleanup_rehearsal EXIT
+    rm -f "$REHEARSAL_MANIFEST" "$REHEARSAL_PENDING"
+  fi
   # Staging runs as a separate process so that `set -e` stays active inside it.
   if ! "$0" _stage; then
     log "staging dumps FAILED; no target was updated"
@@ -145,10 +158,24 @@ cmd_run() {
     write_metrics
     exit 1
   fi
+  if (( capture )); then
+    local args=(--root "$DUMPS") fs ex excludes=()
+    for fs in "${!FILESET_ROOT[@]}"; do
+      args+=(--root "${FILESET_ROOT[$fs]}")
+      IFS='|' read -r -a excludes <<<"${FILESET_EXCLUDES[$fs]:-}"
+      for ex in "${excludes[@]}"; do
+        [[ -z $ex ]] || args+=(--exclude "${FILESET_ROOT[$fs]}:$ex")
+      done
+    done
+    python3 "$REHEARSAL_MANIFEST_HELPER" "$REHEARSAL_PENDING" "${args[@]}" || die "rehearsal manifest capture failed"
+  fi
   for t in "${SELECTED[@]}"; do
     backup_target "$t" || failed=1
   done
   write_metrics
+  if (( capture && !failed )); then
+    mv -f "$REHEARSAL_PENDING" "$REHEARSAL_MANIFEST"
+  fi
   exit "$failed"
 }
 
