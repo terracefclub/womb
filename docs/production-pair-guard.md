@@ -10,9 +10,26 @@ approval does not cover a pair.
 Before the first create, the guard checks the workflow start receipt and
 confirms that the run has no previous lease, timer or writer unit. It compares
 the fresh lease baseline, credential and expiry against the approved scope.
-Both timer arm and an independent readiness read must succeed. Use
-`expiry_ready` inside the provider transition lock to repeat the systemd
-checks without reacquiring that lock.
+Both timer arm and an independent readiness read must succeed. The parent
+provider transition keeps `expiry_ready()` for retirement and cleanup. A
+separate preview/apply writer calls `writer_expiry_ready(authority, phase,
+action)` inside its provider transition lock to repeat the checks without
+reacquiring that lock. The writer passes the
+authority object from the independent adapter. Its externally approved plan
+digest, adapter digest, current production-input digest and credential digest
+are checked against the durable lease and current source.
+
+Readiness is reconstructed from the private lease, start receipt, timer receipt
+and current systemd properties. It does not depend on this process having
+armed the timer. The caller must be the `MainPID` in the exact run/phase
+`preview` or `apply` service cgroup, running as the configured non-root builder
+owner with the bounded runtime, control-group kill mode, restrictive umask and `NoNewPrivileges`.
+The pair-specific unit constructor reuses the lease driver's 230-second bounds
+and sets `LimitCORE=0`. Verify that systemd reports zero for both
+`LimitCORE` and `LimitCORESoft`. Only the former is a unit assignment.
+The writer command starts with an absolute, reviewed executable after `--`.
+Other phases, host-boot units and PIDs fail the check. It cannot
+arm or disarm expiry, or authorize provider changes by itself.
 
 The ten potential writer units are the preview and apply of the foundation,
 original pair and replacement pair, plus four host boots. Each name includes
