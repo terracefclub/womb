@@ -58,6 +58,36 @@
     else throw "promotion drill: not verbatim (once) in its document: ${toString missing}";
   names = ["web.terrace.invalid" "cms.terrace.invalid" "identity.terrace.invalid"];
   tool = pkgs.callPackage ./package.nix {};
+  snapshotReader = pkgs.runCommand "terrace-snapshot-reader" {} ''
+    mkdir -p $out
+    cp ${../../infra/cloud/rehearsal_pair_reader.py} $out/rehearsal_pair_reader.py
+    cp ${../../infra/cloud/rehearsal_lease.py} $out/rehearsal_lease.py
+  '';
+  # Generate the actual role-specific SSH probe, without adding a Python runtime to the hosts.
+  holdProbe = pkgs.runCommand "terrace-drill-hold" {nativeBuildInputs = [pkgs.python3];} ''
+    mkdir -p "$out" infra/{cloud,nixos}
+    cp ${../../infra/cloud/rehearsal_pair_hold.py} infra/cloud/rehearsal_pair_hold.py
+    cp ${../../infra/cloud/rehearsal_pair_install.py} infra/cloud/rehearsal_pair_install.py
+    cp ${../../infra/cloud/rehearsal_production_pair.py} infra/cloud/rehearsal_production_pair.py
+    cp ${../../infra/cloud/rehearsal_lease_driver.py} infra/cloud/rehearsal_lease_driver.py
+    cp ${../../infra/cloud/rehearsal_apply.py} infra/cloud/rehearsal_apply.py
+    cp ${../../infra/cloud/rehearsal_sftp.py} infra/cloud/rehearsal_sftp.py
+    cp ${../../infra/cloud/rehearsal_timer.py} infra/cloud/rehearsal_timer.py
+    cp ${../../infra/cloud/rehearsal_lease.py} infra/cloud/rehearsal_lease.py
+    cp ${../../infra/nixos/lease_host_steps.py} infra/nixos/lease_host_steps.py
+    cp ${../../infra/nixos/lease_install_plan.py} infra/nixos/lease_install_plan.py
+    cp ${../../infra/nixos/rescue_install.py} infra/nixos/rescue_install.py
+    cp ${../../infra/nixos/stock_kexec.py} infra/nixos/stock_kexec.py
+    PYTHONPATH=$PWD/infra/cloud python3 -B - "$out" <<'PY'
+    import shlex, sys
+    from pathlib import Path
+    import rehearsal_pair_hold as hold
+    for role in ("app", "relay"):
+        units = hold.units_for(role)
+        prefix = 'set -- "$1" "$2" ' + shlex.join([role, *units]) + "\n"
+        (Path(sys.argv[1]) / role).write_text(prefix + hold.READ_HOLD)
+    PY
+  '';
   # Synthetic CA, as in test.nix: every consumer references this path, never a copy.
   ca = pkgs.runCommand "terrace-promotion-drill-ca" {nativeBuildInputs = [pkgs.openssl];} ''
     mkdir $out
@@ -93,9 +123,11 @@
   # rehearsal/* secret, so the store holds only production names and the
   # document's `check` and `push` commands run without `--rehearsal`.
   appHarness = {
+    environment.etc."terrace-drill-hold".source = "${holdProbe}/app";
     imports = [./rehearsal-stage.nix];
     terrace.production.rehearsalHarness = true;
     terrace.production.tls.trustAnchorFile = trust;
+    systemd.services.terrace-backup.environment.TERRACE_BACKUP_CAPTURE_REHEARSAL = "1";
     systemd.services = {
       terrace-cms.environment.NODE_EXTRA_CA_CERTS = trust;
       terrace-cms-migrate.environment.NODE_EXTRA_CA_CERTS = trust;
@@ -106,8 +138,10 @@
     environment.systemPackages = [pkgs.curl pkgs.jq];
   };
   relayHarness = {
+    environment.etc."terrace-drill-hold".source = "${holdProbe}/relay";
     imports = [./rehearsal-relay.nix];
     terrace.production.tls.trustAnchorFile = trust;
+    systemd.services.terrace-backup.environment.TERRACE_BACKUP_CAPTURE_REHEARSAL = "1";
   };
 in {
   name = "terrace-production-promotion-drill";
@@ -118,7 +152,7 @@ in {
         memorySize = 2048;
         cores = 1;
       };
-      environment.systemPackages = [tool pkgs.sops pkgs.age pkgs.ssh-to-age pkgs.openssl pkgs.jq pkgs.restic];
+      environment.systemPackages = [tool pkgs.sops pkgs.age pkgs.ssh-to-age pkgs.openssl pkgs.jq pkgs.restic pkgs.python3];
       services.openssh = {
         enable = true;
         hostKeys = [
@@ -368,6 +402,46 @@ in {
     def repository_password(host, path):
         op(f"umask 077; sops decrypt --output-type json {STORE}/hosts/{host}/secrets.sops.json | jq -j '.[\"backup/primary/repository-password\"] // .backup.primary[\"repository-password\"]' >{path}")
 
+    def exercise_hold(machine, role):
+        boot = machine.succeed("cat /proc/sys/kernel/random/boot_id").strip()
+        system = machine.succeed("readlink -e /run/current-system").strip()
+        probe = shlex.join(["timeout", "--kill-after=5", "15", "bash", "/etc/terrace-drill-hold", boot, system])
+        ok_refused(machine, probe, role + ": active target prevents a retirement witness")
+        timers = BACKUP_HELD + (["terrace-identity-health.timer"] if role == "app" else [])
+        stop = ["terrace-production.target", *timers]
+        if role == "relay":
+            stop.extend(["headscale.service", "nginx.service"])
+        machine.succeed(shlex.join(["systemctl", "stop", *stop]))
+        # Stopping a timer does not cancel its already-running oneshot.
+        for timer in timers:
+            service = timer.removesuffix(".timer") + ".service"
+            machine.wait_until_succeeds(f'test "$(systemctl show {service} -p ActiveState --value)" = inactive', timeout=90)
+        first = ok_run(machine, probe, role + ": quiesced writer check")
+        second = ok_run(machine, probe, role + ": repeated quiesced writer check")
+        ok(first.startswith("terrace-held-v1 " + boot + "\n") and first == second,
+           role + ": hold evidence stable across observations")
+
+    def capture_expected(role, repository, snapshot):
+        # Independent of the repository export: fetch the source hashes over pinned SSH.
+        evidence = f"/root/{role}-evidence"
+        operator.succeed(
+            f"set -euo pipefail; umask 077; mkdir {evidence}; "
+            f"key=$(cut -d' ' -f1,2 {STORE}/hosts/{role}/ssh_host_ed25519_key.pub); "
+            f'test -n "$key"; echo {role} "$key" >{evidence}/known')
+        operator.succeed(
+            f"umask 077; ssh -F /dev/null -i {IDENTITY} -o IdentitiesOnly=yes -o BatchMode=yes "
+            f"-o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o UserKnownHostsFile={evidence}/known "
+            f"operator@{role} sudo -n cat /var/lib/terrace-backup/rehearsal-files.json >{evidence}/files", timeout=30)
+        password = f"{evidence}/password"
+        repository_password(role, password)
+        operator.succeed(
+            f"set -euo pipefail; umask 077; test -s {password}; "
+            f"jq -e -c --arg role {role} --arg id {snapshot} "
+            f"--arg config $(sha256sum /home/restic/{repository}/config | cut -d' ' -f1) "
+            f"--arg escrow $(sha256sum {password} | cut -d' ' -f1) "
+            "'{schema:1,host:$role,tag:\"terrace\",snapshotId:$id,configSha256:$config,escrowSha256:$escrow,files:.}' "
+            f"{evidence}/files >{evidence}/expected.json")
+
     def operator_snapshots(repository, host):
         # The operator's own view of a repository (the off-host side), with the store's current password.
         repository_password(host, "/dev/shm/repo-pass")
@@ -496,10 +570,12 @@ in {
             ok_run(app, text("step02-age", "app"), "step 2 worked: terrace-backup age exits 0")
             ours = sorted(terrace_group(listed, "app"), key=lambda s: s["time"])
             keep["final snapshot"] = ours[-1]["id"]
+            capture_expected("app", "repository", keep["final snapshot"])
             ok(len(ours) == 2, f"two snapshots of app in the group before the restore ({len(ours)})")
             app.succeed(step2[4])
         ok(state(app, "postgresql.service", "ActiveState") == "inactive", "step 2: PostgreSQL stopped")
         records["signature keys"] = sorted(before)
+        exercise_hold(app, "app")
 
     with subtest("app, step 3: fence the original (power off; the disk is moved aside, kept for D6)"):
         # A VM cannot act at a provider: shutdown is the power-off, moving the image aside the isolation.
@@ -516,6 +592,7 @@ in {
         ok(state(relay, "headscale.service", "ActiveState") == "active", "item 11: Headscale running during the backup")
         relay.succeed("systemctl start terrace-backup.service", timeout=300)
         keep["relay snapshot"] = max(terrace_group(raw_snapshots(relay), "relay"), key=lambda s: s["time"])["id"]
+        capture_expected("relay", "relay-repository", keep["relay snapshot"])
         decisions["D1 relay"] = "drill: original lost, no final backup (synthetic; not the owner's decision)"
         # Lost: the VM is cut off without a shutdown and its disk deleted, the nearest a VM has to a host that is gone.
         relay.crash()
@@ -535,14 +612,18 @@ in {
                    [s["id"] for s in listed if s["id"] == snapshot] == [snapshot],
                    role + ": exact terrace snapshot found from escrow")
                 fingerprint_before = repository_fingerprint(repository)
-                password = "/dev/shm/drill-recovery-password"
-                target = "/root/drill-recovery"
-                reader = f"RESTIC_PASSWORD_FILE={password} restic --no-cache --no-lock -r /home/restic/{repository}"
-                operator.succeed(f"test ! -e {password} && mkdir -m 0700 {target}")
+                evidence = f"/root/{role}-evidence"
+                target = f"{evidence}/restored"
+                export = f"{evidence}/repository"
                 try:
-                    repository_password(role, password)
-                    operator.succeed(f"{reader} check --read-data >/dev/null 2>&1", timeout=600)
-                    operator.succeed(f"{reader} restore --verify {snapshot} --target {target} >/dev/null 2>&1", timeout=600)
+                    operator.succeed(f"umask 077; cp -R /home/restic/{repository} {export} && chmod -R go-rwx {export}")
+                    operator.succeed(
+                        f"python3 -B ${snapshotReader}/rehearsal_pair_reader.py --repository {export} "
+                        f"--password-file {evidence}/password --expected {evidence}/expected.json "
+                        f"--output {target} >{evidence}/result.json", timeout=600)
+                    ok(operator.succeed(f"jq -r .status {evidence}/result.json").strip() == "verified",
+                       role + ": independent restore matches the complete writer manifest")
+                    records[role + " verified files"] = int(operator.succeed(f"jq .files {evidence}/result.json").strip())
                     if role == "app":
                         operator.succeed(f"test -s {target}{dumps}/postgresql/terrace_cms.dump && test -s {target}{dumps}/postgresql/keycloak.dump")
                         for name, root in [("media", MEDIA), ("outbox", OUTBOX)]:
@@ -554,7 +635,7 @@ in {
                         keys = operator.succeed(f"cd {target}/var/lib/headscale && sha256sum noise_private.key derp_server_private.key").strip()
                         ok(keys == keep["relay keys"], "operator restored both original Headscale keys")
                 finally:
-                    operator.succeed(f"rm -f {password} && rm -rf {target}")
+                    operator.succeed(f"rm -rf {evidence}")
                 ok(repository_fingerprint(repository) == fingerprint_before, role + ": operator left repository bytes unchanged")
 
     with subtest("app, step 4: new host key and re-key of the store from escrow; same values"):
@@ -871,6 +952,7 @@ in {
         relay.wait_until_succeeds("systemctl is-active terrace-production.target", timeout=300)
         ok(relay.succeed(d5[1]).split() == ["active"] * 3, "relay after a reboot: the armed timers stay armed")
         decisions["D5 relay"] = "drill: declared (synthetic; not the owner's decision)"
+        exercise_hold(relay, "relay")
         relay.shutdown()
 
     # ---------------- Fencing: the original app comes back (item 6) ----------------

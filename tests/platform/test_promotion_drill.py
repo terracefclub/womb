@@ -18,8 +18,11 @@ procedure's entries in this order.
 """
 
 import json
+import shlex
+import textwrap
 import re
 import unittest
+from unittest.mock import Mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -111,6 +114,36 @@ class PromotionDrillCommands(unittest.TestCase):
         for entry in ENTRIES:
             with self.subTest(name=entry["name"]):
                 self.assertIn(entry["name"], used)
+
+    def test_hold_probe_waits_for_outstanding_oneshots_and_rejects_timeout(self):
+        start = DRILL.index("    def exercise_hold(")
+        probe = textwrap.dedent(DRILL[start:DRILL.index("    def capture_expected(", start)])
+        timers = ["terrace-backup.timer", "terrace-backup-check.timer", "terrace-backup-freshness.timer"]
+        for role in ("app", "relay"):
+            machine = Mock()
+            machine.succeed.side_effect = ["boot", "/system", ""]
+            order = []
+            machine.wait_until_succeeds.side_effect = lambda cmd, timeout: order.append((cmd, timeout))
+            def positive(*_):
+                order.append("read")
+                return "terrace-held-v1 boot\n"
+            harness = dict(shlex=shlex, ok_refused=Mock(), ok_run=positive, ok=self.assertTrue, BACKUP_HELD=timers)
+            exec(probe, harness)
+            harness["exercise_hold"](machine, role)
+            services = ["terrace-backup", "terrace-backup-check", "terrace-backup-freshness"]
+            if role == "app":
+                services.append("terrace-identity-health")
+            self.assertEqual(len(order), len(services) + 2)
+            for service, (cmd, bound) in zip(services, order[:-2], strict=True):
+                self.assertIn(service + ".service", cmd)
+                self.assertEqual(bound, 90)
+            self.assertEqual(order[-2:], ["read", "read"])
+            order.clear()
+            machine.succeed.side_effect = ["boot", "/system", ""]
+            machine.wait_until_succeeds.side_effect = TimeoutError()
+            with self.assertRaises(TimeoutError):
+                harness["exercise_hold"](machine, role)
+            self.assertEqual(order, [])
 
     def test_a_changed_or_moved_command_is_caught(self):
         # Controls: the same checks reject a block that differs by one character, and a wrong order.
