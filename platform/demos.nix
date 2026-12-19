@@ -317,6 +317,7 @@ in {
               previousAttrs.postPatch
               + ''
                 ${pkgs.buildPackages.python3.interpreter} ${./frigate-shared-memory.py}
+                ${pkgs.buildPackages.python3.interpreter} ${./frigate-onvif-shutdown.py}
               '';
             passthru =
               previousAttrs.passthru

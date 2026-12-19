@@ -235,16 +235,25 @@ in {
         """, timeout=120)
         server.wait_until_succeeds(f"test ! -e {events} || grep -qx 'populated 0' {events}", timeout=30)
         server.succeed("journalctl --sync")
-        shutdown, tracker, logging = map(int, server.succeed(
+        shutdown, tracker, logging, pending, onvif_errors = map(int, server.succeed(
             f"journalctl --quiet --no-pager -o cat _SYSTEMD_INVOCATION_ID={invocation} | "
             """awk 'index($0, "Stopping...") {shutdown++}
                      index($0, "/multiprocessing/resource_tracker.py") {tracker++}
                      index($0, "--- Logging error ---") {logging++}
-                     END {print shutdown+0, tracker+0, logging+0}'"""
+                     index($0, "Task was destroyed but it is pending") {pending++}
+                     index($0, "Timed out shutting down ONVIF controller") ||
+                     index($0, "Timed out stopping ONVIF event loop") ||
+                     index($0, "ONVIF controller shutdown failed") ||
+                     index($0, "ONVIF task failed during shutdown") {onvif_errors++}
+                     END {print shutdown+0, tracker+0, logging+0, pending+0, onvif_errors+0}'"""
         ).split())
-        server.log(f"Frigate shutdown: {shutdown} stopping messages, {tracker} tracker traceback lines, {logging} logging errors")
+        server.log(f"Frigate shutdown: {shutdown} stopping messages, {tracker} tracker traceback lines, "
+                   f"{logging} logging errors, {pending} pending tasks, {onvif_errors} ONVIF shutdown errors")
         assert shutdown > 0, "missing Frigate shutdown journal"
         assert tracker == 0, "Frigate emitted resource tracker tracebacks"
+        assert logging == 0, "Frigate emitted Python logging errors"
+        assert pending == 0, "Frigate destroyed a pending asyncio task"
+        assert onvif_errors == 0, "Frigate ONVIF shutdown failed or timed out"
         server.succeed("systemctl start frigate.service")
         wait_for_camera()
         check_black_frame()
