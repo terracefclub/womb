@@ -1,5 +1,6 @@
 """Exercise the locked provider adapter through real Workflow receipts and tool code."""
 
+import base64
 from dataclasses import replace
 import fcntl
 import json
@@ -15,7 +16,7 @@ import rehearsal_lease as lease
 import rehearsal_production_pair as pair
 import rehearsal_production_transition as transition
 from rehearsal_production_provider import ProductionProvider
-from test_rehearsal_apply import create_host, digest, saved_plan
+from test_rehearsal_apply import FOUNDATION, create_foundation, create_host, digest, saved_plan
 from test_rehearsal_lease import FakeApi
 from test_rehearsal_production_pair import LocalPair, RUN, file_hash, inventory
 
@@ -42,6 +43,9 @@ class MemoryTransport(FakeApi):
         if self.fixture.fault == "delete-failure" and self.delete_attempts == [("servers", 10), ("servers", 12)]:
             raise OSError("synthetic lost delete response")
         super().delete(kind, rid)
+        if kind == "servers":
+            for firewall in self.data["firewalls"]:
+                firewall["applied_to"] = [entry for entry in firewall["applied_to"] if entry["server"]["id"] != rid]
         if self.fixture.fault == "interrupt-retirement" and rid == 10:
             self.fixture.cancelled = True
         return 1000 + rid
@@ -50,14 +54,16 @@ class MemoryTransport(FakeApi):
         self.actions.append(aid)
         return "success"
 
-    def add_replacement(self, role, server_id):
+    def add_cohort_host(self, phase, role, server_id):
         create_host(self.data, role)
         server = self.data["servers"][-1]
         primary = self.data["primary_ips"][-1]
-        name = server["name"].replace("-original-", "-replacement-")
+        name = server["name"].replace("-original-", f"-{phase}-")
+        address = f"8.8.4.{server_id + 1}"
         server.update(name=name, id=server_id)
-        server["public_net"]["ipv4"]["id"] = server_id + 1
-        primary.update(name=name + "-ip", id=server_id + 1, assignee_id=server_id)
+        server["public_net"]["ipv4"].update(id=server_id + 1, ip=address)
+        primary.update(name=name + "-ip", id=server_id + 1, assignee_id=server_id, ip=address)
+        self.data["firewalls"][-1]["applied_to"].append({"type": "server", "server": {"id": server_id}})
 
     def pulumi(self, project, env, args, *, seconds, output=False, failure_receipt=None, targets=(), needles=()):
         self.expect_lock()
@@ -66,36 +72,54 @@ class MemoryTransport(FakeApi):
         self.commands.append((args, seconds))
         if args[:2] == ["stack", "init"]:
             return None
-        scope = apply.phase_targets("replacement", RUN)
+        phase = args[args.index("--stack") + 1]
+        scope = apply.phase_targets(phase, RUN)
         server_urns = [urn for urn, (kind, _) in scope.items() if kind == "servers"]
-        if needles != (b"PRIVATE KEY-----",):
-            raise RuntimeError("production path skipped the bootstrap artifact checks")
+        expected = (b"PRIVATE KEY-----",) if server_urns else ()
+        if needles != expected:
+            raise RuntimeError("production path skipped the expected bootstrap artifact checks")
         secret = {**apply.PULUMI_SECRET_SIGNATURE, "ciphertext": "fixture ciphertext"}
         if args[0] == "preview":
-            plan = saved_plan("replacement")
+            plan = saved_plan(phase)
             for urn in server_urns:
                 plan["resourcePlans"][urn]["goal"] = {"inputDiff": {"adds": {"userData": secret}}}
             lease.write_private(Path(args[-1]), plan)
-            return digest("replacement")
+            return digest(phase)
         if args[0] == "up":
-            if not (self.fixture.directory / transition.REPLACEMENT).exists():
+            authorization = transition.INITIAL_AUTHORIZATION[phase] if phase != "replacement" else transition.REPLACEMENT
+            if not (self.fixture.directory / authorization).exists():
                 raise RuntimeError("Pulumi mutation ran without a durable reservation")
-            if not (self.fixture.directory / "replacement-dispatched.json").exists():
+            if not (self.fixture.directory / f"{phase}-dispatched.json").exists():
                 raise RuntimeError("Pulumi mutation ran without a durable dispatch receipt")
-            if "--json" in args or args[-2:] != ["--plan", self.commands[1][0][-1]]:
+            reviewed = self.fixture.directory / phase / "plan.json"
+            if ("--json" in args) != (not server_urns) or args[-2:] != ["--plan", str(reviewed)]:
                 raise RuntimeError("Pulumi did not receive the exact protected saved plan")
-            self.add_replacement("app", 20)
-            if self.fixture.fault == "lost-create":
-                raise OSError("synthetic response lost after partial provider create")
-            self.add_replacement("relay", 22)
-            checkpoint = self.fixture.directory / "replacement/backend/.pulumi/stacks" / apply.PROJECT / "replacement.json"
+            if phase == "foundation":
+                create_foundation(self.data)
+                config = pair.private_json(self.fixture.directory, "foundation-input.json")
+                self.data["ssh_keys"][-1]["public_key"] = config["sshPublicKey"]
+                self.data["firewalls"][-1]["rules"][0]["source_ips"] = config["sshCidrs"]
+                if self.fixture.fault == "lost-foundation":
+                    self.data["firewalls"].pop()
+                    raise OSError("synthetic response lost after partial foundation create")
+                return None
+            start = 10 if phase == "original" else 20
+            self.add_cohort_host(phase, "app", start)
+            if self.fixture.fault == ("lost-original" if phase == "original" else "lost-create"):
+                raise OSError("synthetic response lost after partial pair create")
+            self.add_cohort_host(phase, "relay", start + 2)
+            checkpoint = self.fixture.directory / phase / "backend/.pulumi/stacks" / apply.PROJECT / f"{phase}.json"
             checkpoint.parent.mkdir(parents=True)
             lease.write_private(checkpoint, {"checkpoint": {"latest": {"resources": [
                 {"urn": urn, "inputs": {"userData": secret}} for urn in server_urns
             ]}}})
             return None
         if args[:2] == ["stack", "output"]:
-            return {"servers": [20, 22], "primary_ips": [21, 23], "firewalls": [], "ssh_keys": []}
+            if phase == "foundation":
+                return {"servers": [], "primary_ips": [], "firewalls": [8], "ssh_keys": [9]}
+            start = 10 if phase == "original" else 20
+            return {"servers": [start, start + 2], "primary_ips": [start + 1, start + 3],
+                    "firewalls": [], "ssh_keys": []}
         raise RuntimeError("unexpected Pulumi command")
 
 
@@ -207,13 +231,85 @@ class Adapter(LocalPair):
             raise RuntimeError("production workflow reached legacy retirement")
 
     def _op_cleanup(self, _call):
-        if self.fault == "lost-create":
+        if any((self.directory / f"{phase}-dispatched.json").exists()
+               and not (self.directory / f"{phase}-created.json").exists() for phase in apply.PHASES):
             self.at += 301  # past the real journal's unresolved dispatch quiet period
         try:
             return self.provider.cleanup(self.directory)
         finally:
             for path in self.disks.iterdir():
                 shutil.rmtree(path)
+
+
+class FullAdapter(Adapter):
+    operator = "ssh-ed25519 " + base64.b64encode(transition.ED25519_WIRE_PREFIX + b"F" * 32).decode("ascii")
+
+    def phase_input(self, phase, config):
+        return dict(super().phase_input(phase, config), bootstrapOperatorPublicKey=self.operator)
+
+    def _op_create(self, call, phase):
+        if phase != "original":
+            return super()._op_create(call, phase)
+        foundation = {"phase": "foundation", "run": RUN, "sshPublicKey": self.operator,
+                      "sshCidrs": ["192.0.2.4/32"]}
+        if self.fault == "wide-ssh":
+            foundation["sshCidrs"] = ["0.0.0.0/0"]
+        lease.write_private(self.directory / "foundation-input.json", foundation)
+        kwargs = {"cancelled": call.interrupted}
+        if self.fault == "legacy-foundation":
+            self._legacy("foundation")
+        approval = self.provider.preview_foundation(self.directory, **kwargs)
+        if self.fault == "source-drift":
+            with (self.directory / "project/rehearsal-create/input.ts").open("a") as stream:
+                stream.write(" ")
+        if self.fault == "expiry-not-ready":
+            self.provider.authority = replace(self.provider.authority, expiry_ready=lambda: False)
+        if self.fault == "wrong-foundation-approval":
+            approval = "f" * 64
+        result = self.provider.create_foundation(self.directory, approval, **kwargs)
+        if self.fault == "unreviewed-foundation":
+            (self.directory / transition.INITIAL_AUTHORIZATION["foundation"]).unlink()
+        original = self.phase_input(phase, {"run": RUN, "sshKeyId": result["ssh_keys"][0],
+                                            "firewallId": result["firewalls"][0], "location": "nbg1",
+                                            "image": "debian-13", "appType": "cpx42", "relayType": "cpx22"})
+        if self.fault == "one-role":
+            original["roles"] = ["app"]
+        if self.fault == "wrong-cpu":
+            original["relayType"] = "cax21"
+        if self.fault == "wrong-foundation-id":
+            original["firewallId"] = 1
+        lease.write_private(self.directory / "original-input.json", original)
+        if self.fault == "legacy-foundation":
+            self._legacy("original")
+        approval = self.provider.preview_original(self.directory, **kwargs)
+        if self.fault == "invalid-saved-plan":
+            plan_path = self.directory / "original/plan.json"
+            plan = apply.read_json(plan_path)
+            next(iter(plan["resourcePlans"].values()))["steps"] = ["delete"]
+            plan_path.write_text(json.dumps(plan))
+            review_path = self.directory / "original/review.json"
+            review = apply.read_json(review_path)
+            review["planSha256"] = file_hash(plan_path)
+            review_path.write_text(json.dumps(review))
+            approval = file_hash(review_path)
+        cohort = self.provider.create_original(self.directory, approval, **kwargs)
+        if self.fault == "legacy-foundation":
+            try:
+                self.provider.create_original(self.directory, approval, **kwargs)
+            except lease.Rejected:
+                pass
+            else:
+                raise RuntimeError("guarded original dispatch could be repeated")
+        return cohort
+
+    def _legacy(self, phase):
+        for action in ("preview", "create"):
+            with patch.object(lease, "Api", side_effect=AssertionError("legacy attempted a transport")):
+                try:
+                    apply.operate(action, self.directory, self.manifest, b"", phase, None, None, None)
+                except lease.Rejected:
+                    continue
+                raise RuntimeError("production pair reached a legacy initial dispatch")
 
 
 class ProductionProviderTest(unittest.TestCase):
@@ -225,7 +321,11 @@ class ProductionProviderTest(unittest.TestCase):
     def test_a_different_transport_credential_cannot_enter_any_phase(self):
         fixture = self.fixture()
         fixture.api.credential_sha256 = pair.digest("different project")
-        for operation, args in ((fixture.provider.preview_replacement, ()),
+        for operation, args in ((fixture.provider.preview_foundation, ()),
+                                (fixture.provider.create_foundation, ("f" * 64,)),
+                                (fixture.provider.preview_original, ()),
+                                (fixture.provider.create_original, ("f" * 64,)),
+                                (fixture.provider.preview_replacement, ()),
                                 (fixture.provider.create_replacement, ("f" * 64,)),
                                 (fixture.provider.retire, (None,)), (fixture.provider.cleanup, ())):
             with self.subTest(operation=operation.__name__):
@@ -293,6 +393,88 @@ class ProductionProviderTest(unittest.TestCase):
         self.assertEqual(fixture.api.inventory(), inventory())
         self.assertTrue(fixture.armed)
         self.assertNotIn("disarm-expiry", fixture.calls)
+
+
+class ProductionStartTest(unittest.TestCase):
+    def fixture(self, fault=None):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        return FullAdapter(Path(temp.name).resolve(), fault)
+
+    def test_complete_foundation_original_and_replacement(self):
+        fixture = self.fixture("legacy-foundation")
+        result = fixture.execute()
+        self.assertEqual(result["status"], "passed", result)
+        commands = fixture.api.commands
+        self.assertEqual([args[0] for args, _ in commands], ["stack", "preview", "up", "stack"] * 3)
+        self.assertEqual([seconds for _, seconds in commands], [25, 120, 170, 15] * 3)
+        for phase, group in zip(("foundation", "original", "replacement"), (commands[:4], commands[4:8], commands[8:])):
+            for args, _ in group[1:3]:
+                self.assertEqual([args[i + 1] for i, arg in enumerate(args) if arg == "--target"],
+                                 list(apply.phase_targets(phase, RUN)))
+        foundation = pair.private_json(fixture.directory, transition.INITIAL_AUTHORIZATION["foundation"])
+        original = pair.private_json(fixture.directory, transition.INITIAL_AUTHORIZATION["original"])
+        self.assertIsNone(foundation["foundationBindingSha256"])
+        self.assertTrue(pair.is_digest(original["foundationBindingSha256"]))
+        self.assertEqual(fixture.api.inventory(), inventory())
+        self.assertFalse(fixture.armed)
+
+    def test_unsafe_inputs_stop_before_their_preview(self):
+        for fault, stages in (("wide-ssh", 0), ("one-role", 1), ("wrong-cpu", 1), ("wrong-foundation-id", 1),
+                              ("unreviewed-foundation", 1)):
+            with self.subTest(fault=fault):
+                fixture = self.fixture(fault)
+                result = fixture.execute()
+                self.assertEqual((result["status"], result["failedStep"]), ("failed", "create-original"), result)
+                self.assertEqual([args[0] for args, _ in fixture.api.commands], ["stack", "preview", "up", "stack"] * stages)
+                self.assertEqual(fixture.api.inventory(), inventory())
+                self.assertFalse(fixture.armed)
+
+    def test_expiry_source_and_review_drift_stop_initial_dispatch(self):
+        for fault, up in (("source-drift", 0), ("expiry-not-ready", 0), ("wrong-foundation-approval", 0),
+                          ("invalid-saved-plan", 1)):
+            with self.subTest(fault=fault):
+                fixture = self.fixture(fault)
+                result = fixture.execute()
+                self.assertEqual((result["status"], result["failedStep"]), ("failed", "create-original"), result)
+                self.assertEqual(sum(args[0] == "up" for args, _ in fixture.api.commands), up)
+                self.assertFalse((fixture.directory / "original-dispatched.json").exists())
+                self.assertEqual(fixture.api.inventory(), inventory())
+
+    def test_foundation_attachment_checks_require_exact_direct_ids(self):
+        fixture = self.fixture()
+        data = fixture.api.data
+        create_foundation(data)
+        fixture.api.add_cohort_host("original", "app", 10)
+        fixture.api.add_cohort_host("original", "relay", 12)
+        owned, _ = lease.select_owned(RUN, fixture.manifest["baseline"], data, "final")
+        firewall, = owned["firewalls"]
+        apply.verify_foundation(owned, FOUNDATION, attached=True)
+        with self.assertRaises(lease.Rejected):
+            apply.verify_foundation(owned, FOUNDATION)
+        for attachments in ([{"type": "label_selector", "label_selector": {"selector": "fixture"}}],
+                            [{"type": "server", "server": {"id": rid}} for rid in (10, 10)],
+                            [{"type": "server", "server": {"id": rid}} for rid in (10, 12, 99)]):
+            with self.subTest(attachments=attachments):
+                firewall["applied_to"] = attachments
+                with self.assertRaises(lease.Rejected):
+                    apply.verify_foundation(owned, FOUNDATION, attached=True)
+
+    def test_lost_initial_responses_are_cleaned_and_keep_expiry_armed(self):
+        for fault, phase, deleted in (("lost-foundation", "foundation", [("ssh_keys", 9)]),
+                                      ("lost-original", "original", [("servers", 10), ("primary_ips", 11),
+                                                                    ("firewalls", 8), ("ssh_keys", 9)])):
+            with self.subTest(phase=phase):
+                fixture = self.fixture(fault)
+                result = fixture.execute()
+                self.assertEqual((result["status"], result["failedStep"]), ("teardown-unverified", "create-original"))
+                self.assertTrue((fixture.directory / f"{phase}-dispatched.json").is_file())
+                self.assertFalse((fixture.directory / f"{phase}-created.json").exists())
+                final, = fixture.directory.glob("final-absence-*.json")
+                self.assertEqual(pair.private_json(fixture.directory, final.name)["unresolvedDispatches"], [phase])
+                self.assertEqual(fixture.api.deleted, deleted)
+                self.assertEqual(fixture.api.inventory(), inventory())
+                self.assertTrue(fixture.armed)
 
 
 if __name__ == "__main__":

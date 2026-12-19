@@ -34,6 +34,26 @@ class ProductionProvider:
         self.now_ns = now_ns
         self.cleanup_delay = cleanup_delay
 
+    def preview_foundation(self, directory, *, cancelled=None):
+        with self._locked(directory) as gate:
+            return self._operate("preview", gate, "foundation", cancelled=cancelled)
+
+    def create_foundation(self, directory, approved_review_sha256, *, cancelled=None):
+        with self._locked(directory) as gate:
+            self._operate("create", gate, "foundation", approved_review_sha256, cancelled=cancelled)
+            return gate.check_foundation_created(self._provider_version(gate))
+
+    def preview_original(self, directory, *, cancelled=None):
+        with self._locked(directory) as gate:
+            return self._operate("preview", gate, "original", cancelled=cancelled)
+
+    def create_original(self, directory, approved_review_sha256, *, cancelled=None):
+        with self._locked(directory) as gate:
+            self._operate("create", gate, "original", approved_review_sha256, cancelled=cancelled)
+            cohort = self._cohort(gate, "original")
+            hosts = gate.check_original_created(cohort, approved_review_sha256, self._provider_version(gate))
+            return pair.Cohort(hosts, cohort.inventory)
+
     def retire(self, directory, confirm_held, *, cancelled=None):
         with self._locked(directory) as gate:
             if cancelled is not None and cancelled():
@@ -44,24 +64,33 @@ class ProductionProvider:
 
     def preview_replacement(self, directory, *, cancelled=None):
         with self._locked(directory) as gate:
-            return self._replacement("preview", gate, cancelled=cancelled)
+            return self._operate("preview", gate, "replacement", cancelled=cancelled)
 
     def create_replacement(self, directory, approved_review_sha256, *, cancelled=None):
         with self._locked(directory) as gate:
-            self._replacement("create", gate, approved_review_sha256, cancelled=cancelled)
-            inventory = self.transport.inventory()
-            manifest = gate.manifest()
-            owned, collision = lease.select_owned(manifest["run"], manifest["baseline"], inventory, "final")
-            if collision:
-                raise lease.Rejected("replacement identity collision")
-            servers = {row["name"]: row for row in owned["servers"]}
-            hosts = []
-            for role in lease.ROLES:
-                server = servers[f"terrace-r-{manifest['run']}-replacement-{role}"]
-                hosts.append(pair.Host("replacement", role, server["id"], server["public_net"]["ipv4"]["id"]))
-            provider_version = apply.read_json(gate.directory / "project/package.json")["dependencies"]["@pulumi/hcloud"]
-            verified = gate.check_replacement_created(tuple(hosts), provider_version)
-            return pair.Cohort(verified, inventory)
+            self._operate("create", gate, "replacement", approved_review_sha256, cancelled=cancelled)
+            cohort = self._cohort(gate, "replacement")
+            verified = gate.check_replacement_created(cohort.hosts, self._provider_version(gate))
+            return pair.Cohort(verified, cohort.inventory)
+
+    def _cohort(self, gate, phase):
+        inventory = self.transport.inventory()
+        manifest = gate.manifest()
+        owned, collision = lease.select_owned(manifest["run"], manifest["baseline"], inventory, "final")
+        if collision:
+            raise lease.Rejected("production cohort identity collision")
+        servers = {row["name"]: row for row in owned["servers"]}
+        hosts = []
+        for role in lease.ROLES:
+            name = f"terrace-r-{manifest['run']}-{phase}-{role}"
+            if name not in servers:
+                raise lease.Rejected("verified production cohort identity missing")
+            server = servers[name]
+            hosts.append(pair.Host(phase, role, server["id"], server["public_net"]["ipv4"]["id"]))
+        return pair.Cohort(tuple(hosts), inventory)
+
+    def _provider_version(self, gate):
+        return apply.read_json(gate.directory / "project/package.json")["dependencies"]["@pulumi/hcloud"]
 
     def cleanup(self, directory):
         with self._locked(directory) as gate:
@@ -73,7 +102,7 @@ class ProductionProvider:
             raise lease.Rejected("provider transport does not match the approved credential")
         return transition.locked(directory, self.authority, now=self.now)
 
-    def _replacement(self, action, gate, approved_review=None, *, cancelled=None):
-        return apply._operate_locked(action, gate.directory, gate.manifest(), "replacement", approved_review,
+    def _operate(self, action, gate, phase, approved_review=None, *, cancelled=None):
+        return apply._operate_locked(action, gate.directory, gate.manifest(), phase, approved_review,
                                      gate.plan.creator_sha256, api=self.transport, run_pulumi=self.transport.pulumi,
                                      production=gate, now=self.now, cancelled=cancelled)

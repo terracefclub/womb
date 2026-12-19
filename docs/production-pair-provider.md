@@ -1,16 +1,37 @@
 # Production pair provider adapter
 
-`infra/cloud/rehearsal_production_provider.py` supplies the retirement,
-replacement, and provider cleanup methods for the production pair workflow. It
-requires a [trusted transition authority](production-pair-transition.md) and an
+`infra/cloud/rehearsal_production_provider.py` supplies foundation and original
+creation, retirement, replacement, and provider cleanup for the production pair
+workflow. It requires a [trusted transition authority](production-pair-transition.md) and an
 explicit transport for one provider project. The transport reports the digest of
 its credential, which must match the approved authority and the lease. The
-module has no CLI or default transport. The existing lease and apply CLIs refuse production-pair retirement
-and dispatch, and retain final cleanup for expiry and operator recovery.
+module has no CLI or default transport. The existing lease and apply CLIs refuse
+production-pair retirement and dispatch, and retain final cleanup for expiry and
+operator recovery.
 
-The adapter acquires the existing lease lock around each operation. `retire`
-checks the saved recovery proof against fresh provider inventory and a current
-host write hold. It passes only the authorized original IDs to the shared
+The adapter acquires the existing lease lock around each operation.
+
+1. Stage the reviewed Pulumi project and private `foundation-input.json` in
+   the armed run. The foundation input holds the run ID, phase, Ed25519 stock
+   operator public key and unique IPv4 /32 SSH sources. `preview_foundation`
+   returns the digest of its create-only review. Pass the independently approved
+   digest to `create_foundation`. It verifies the created firewall and key
+   against fresh inventory and returns their numeric IDs.
+2. Prepare private `original-input.json` with those foundation IDs, the
+   reviewed stock image and placement, both server types, the stock operator
+   key and both bootstrap proof digests. Stage the corresponding separate
+   role nonce files. `preview_original` checks the guarded foundation's receipts
+   and reads the current inventory. `create_original` takes the independently
+   approved review digest and returns the freshly verified two-role cohort.
+3. Each create binds the approval, staged creator, input bytes, saved plan and
+   stack configuration. The original reservation also binds the guarded
+   foundation's receipt chain. The adapter writes the reservation and dispatch
+   receipt before applying the saved plan. The firewall must be unattached
+   before either cohort is created. Cohort readback rejects
+   firewall attachments outside the exact app and relay IDs.
+
+`retire` checks the saved recovery proof against fresh provider inventory and
+a current host write hold. It passes only the authorized original IDs to the shared
 journaled DELETE loop and returns the resulting three-read absence receipt.
 `preview_replacement` then checks that the originals are absent and uses the
 shared Pulumi engine to save an exact create-only preview. It returns the review
@@ -34,7 +55,8 @@ direnv exec . python3 -B infra/cloud/test_rehearsal_production_provider.py -v
 ```
 
 The test drives the real workflow, lease lock, Pulumi command builder, review
-and bootstrap artifact checks, cleanup journal, and scoped deletion loop. Only
-the provider and Pulumi responses and the existing local host fixture are
-synthetic. Live credential configuration, bounded production transport,
-provider acceptance, and a fresh lease approval remain separate work.
+and bootstrap artifact checks, cleanup journal, and scoped deletion loop. It
+exercises both cohorts, input and approval drift, and cleanup after a lost
+create response. The provider and Pulumi responses and the local host fixture
+are synthetic. A live rehearsal still requires configured credentials, a
+bounded production transport, and a fresh lease approval.
