@@ -397,7 +397,30 @@ def observe_server(api, directory, manifest, phase, role):
 
 
 def operate(action, directory, manifest, token, phase, credential, approval, approved_source):
+    lease.refuse_production_pair(directory)
     require_run_unit(manifest["run"], phase, action)
+    token_text = token.decode("ascii")
+    result = _operate_locked(action, directory, manifest, phase, approval, approved_source,
+                             api=lease.Api(token_text), run_pulumi=pulumi, provider_token=token_text,
+                             check_ready=lambda: timer.check_ready(directory, manifest, credential))
+    if action == "preview":
+        print("Accepted create-only preview", result)
+    else:
+        print("Cloud rehearsal phase creation verified.")
+
+
+def _operate_locked(action, directory, manifest, phase, approval, approved_source, *, api, run_pulumi,
+                    provider_token=None, check_ready=None, production=None, now=time.time, cancelled=None):
+    """Shared Pulumi preview and apply engine. The caller holds the existing lease lock."""
+    if production is None:
+        lease.refuse_production_pair(directory)
+    elif phase != "replacement":
+        raise lease.Rejected("production transition is for replacement only")
+    def check_cancelled():
+        if cancelled is not None and cancelled():
+            raise InterruptedError
+
+    check_cancelled()
     config_path = directory / f"{phase}-input.json"
     config_data = lease.read_private(config_path, 65536)
     config = parse_json(config_data)
@@ -421,8 +444,10 @@ def operate(action, directory, manifest, token, phase, credential, approval, app
     source = source_sha(project)
     if not re.fullmatch(r"[a-f0-9]{64}", approved_source or "") or source != approved_source:
         raise lease.Rejected("staged source does not match reviewed Git bytes")
-    api = lease.Api(token.decode("ascii"))
-    before = expected_before(api, manifest, directory, phase, config)
+    if production is None:
+        before = expected_before(api, manifest, directory, phase, config)
+    elif action == "preview":
+        production.check_replacement_preview(config)
     stage = directory / phase
     backend = stage / "backend"
     password = stage / "passphrase.json"
@@ -440,15 +465,19 @@ def operate(action, directory, manifest, token, phase, credential, approval, app
         raise lease.Rejected("phase directory rejected")
     # Do not inherit provider endpoints, HTTP proxies, debug logs or Node overrides.
     env = {key: os.environ[key] for key in ("PATH", "HOME", "USER", "LOGNAME") if key in os.environ}
-    env.update(HCLOUD_TOKEN=token.decode("ascii"), PULUMI_EXPERIMENTAL="true",
+    if provider_token is not None:
+        env["HCLOUD_TOKEN"] = provider_token
+    env.update(PULUMI_EXPERIMENTAL="true",
                PULUMI_HOME=str(stage / "pulumi-home"), PULUMI_BACKEND_URL=backend.as_uri(),
                PULUMI_CONFIG_PASSPHRASE=read_json(password)["value"], PULUMI_SKIP_UPDATE_CHECK="true",
                TERRACE_REHEARSAL_INPUT=str(config_path))
     targets = [flag for urn in scope for flag in ("--target", urn)]
     fixed = ["--stack", phase, "--non-interactive", "--suppress-outputs", "--suppress-permalink", *targets]
     if action == "preview":
-        pulumi(project, env, ["stack", "init", phase, "--non-interactive"], seconds=25, needles=needles)
-        digest = pulumi(project, env, ["preview", *fixed, "--json", "--show-secrets=false", "--save-plan", str(plan)],
+        check_cancelled()
+        run_pulumi(project, env, ["stack", "init", phase, "--non-interactive"], seconds=25, needles=needles)
+        check_cancelled()
+        digest = run_pulumi(project, env, ["preview", *fixed, "--json", "--show-secrets=false", "--save-plan", str(plan)],
                         seconds=120, output=True, needles=needles)
         report = validate_preview(digest, phase, manifest["run"], version, **shape)
         plan_data = lease.read_private(plan, 4 * 1024 * 1024)
@@ -462,9 +491,9 @@ def operate(action, directory, manifest, token, phase, credential, approval, app
                       planSha256=hashlib.sha256(plan_data).hexdigest(),
                       stackConfigSha256=optional_sha(stack_config))
         lease.write_private(review_path, report)
-        print("Accepted create-only preview", hashlib.sha256(lease.read_private(review_path, 65536)).hexdigest())
-        return
-    timer.check_ready(directory, manifest, credential)
+        return hashlib.sha256(lease.read_private(review_path, 65536)).hexdigest()
+    if check_ready is not None:
+        check_ready()
     review_data = lease.read_private(review_path, 65536)
     report = parse_json(review_data)
     plan_data = lease.read_private(plan, PULUMI_OUTPUT_LIMIT)
@@ -482,13 +511,18 @@ def operate(action, directory, manifest, token, phase, credential, approval, app
         reject_plaintext(plan_data, needles)
         check_secret_plan(parse_json(plan_data), server_urns)
         check_pulumi_artifacts(stage, needles)
+    check_cancelled()
+    if production is not None:
+        before = production.authorize_replacement(approval, version)
+    check_cancelled()
     lease.write_private(directory / f"{phase}-dispatched.json", {"run": manifest["run"], "reviewSha256": approval,
-                                                                "dispatchedAt": int(time.time())})
+                                                                "dispatchedAt": int(now())})
     # Pulumi 3.268's update JSON includes raw values in engine events even
     # with show-secrets disabled. Its text renderer redacts them.
     display = [] if needles else ["--json"]
+    check_cancelled()
     try:
-        pulumi(project, env, ["up", *fixed, "--yes", "--skip-preview", *display, "--show-secrets=false",
+        run_pulumi(project, env, ["up", *fixed, "--yes", "--skip-preview", *display, "--show-secrets=false",
                               "--plan", str(plan)], seconds=170,
                failure_receipt=directory / f"{phase}-apply-failure.json", targets=scope, needles=needles)
     finally:
@@ -496,7 +530,7 @@ def operate(action, directory, manifest, token, phase, credential, approval, app
             check_pulumi_artifacts(stage, needles)
     if needles:
         check_secret_checkpoint(stage, phase, server_urns)
-    result = pulumi(project, env, ["stack", "output", "owned", "--stack", phase, "--json", "--non-interactive"],
+    result = run_pulumi(project, env, ["stack", "output", "owned", "--stack", phase, "--json", "--non-interactive"],
                     seconds=15, output=True, needles=needles)
     counts = Counter(kind for kind, _ in scope.values())
     inventory = api.inventory()
@@ -519,7 +553,7 @@ def operate(action, directory, manifest, token, phase, credential, approval, app
     else:
         verify_cohort(owned, inventory, config, result)
     lease.write_private(directory / f"{phase}-created.json", result)
-    print("Cloud rehearsal phase creation verified.")
+    return result
 
 
 def build_parser():
