@@ -38,9 +38,9 @@ BOUNDS = {
 RESERVE = TEARDOWN_RESERVE + MARGIN
 TEARDOWN = ("stop-local-writers", "cleanup", "audit", "verify-local", "disarm-expiry", "verify-expiry-inactive")
 MIN_LEASE_SECONDS = RESERVE + sum(bound for step, bound in BOUNDS.items() if step not in TEARDOWN)
-STARTED = "production-pair-started.json"
+STARTED = lease.PRODUCTION_PAIR_STARTED
 RESULT = "production-pair-result.json"
-RECOVERY_PROOF = "production-pair-recovery-verified.json"
+RECOVERY_PROOF = lease.PRODUCTION_PAIR_PROOF
 SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 

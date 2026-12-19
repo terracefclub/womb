@@ -76,17 +76,33 @@ class _Transition:
         self.now = now
         self._lock = lock
 
-    def _scope(self, step):
+    def _require_lock(self):
         require(not self._lock.closed, "production transition requires the lease lock")
         fd = self._lock.fileno()
         current = (self.directory / "lock").lstat()
         held = os.fstat(fd)
         require((held.st_dev, held.st_ino) == (current.st_dev, current.st_ino), "lease lock was replaced")
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def manifest(self):
+        """Return the scoped lease even if normal work has stopped or expired."""
+        self._require_lock()
         auth, plan = self.authority, self.plan
         require(type(plan) is pair.Plan and plan.run == self.directory.name, "production plan scope rejected")
         lease.expected_names(plan.run)
-        require(all(map(pair.is_digest, (auth.credential_sha256, plan.baseline_sha256, plan.creator_sha256,
+        manifest, _ = protected(self.directory, "lease.json", 4 * 1024 * 1024)
+        require(type(manifest["schema"]) is int and manifest["schema"] == 1 and manifest["run"] == plan.run
+                and manifest["expires"] == plan.expires_at and pair.is_digest(auth.credential_sha256)
+                and manifest["credentialSha256"] == auth.credential_sha256
+                and set(manifest["baseline"]) == set(lease.INVENTORY)
+                and pair.digest(manifest["baseline"]) == plan.baseline_sha256,
+                "production lease, credential or baseline rejected")
+        return manifest
+
+    def _scope(self, step):
+        manifest = self.manifest()
+        auth, plan = self.authority, self.plan
+        require(all(map(pair.is_digest, (plan.creator_sha256,
                                         plan.adapter_sha256, plan.production_inputs_sha256, plan.builder_scope,
                                         plan.storage_scope, plan.reader_scope)))
                 and len({plan.builder_scope, plan.storage_scope, plan.reader_scope}) == 3
@@ -99,14 +115,9 @@ class _Transition:
         require(type(plan.expires_at) is int and now + pair.RESERVE + pair.BOUNDS[step] <= plan.expires_at <= now + 21600,
                 "production transition outside the approved lease budget")
         plan.check_window(now)
-        manifest, _ = protected(self.directory, "lease.json", 4 * 1024 * 1024)
         started, _ = protected(self.directory, pair.STARTED)
-        require(type(manifest["schema"]) is int and manifest["schema"] == 1 and manifest["run"] == plan.run
-                and manifest["expires"] == plan.expires_at and manifest["credentialSha256"] == auth.credential_sha256
-                and set(manifest["baseline"]) == set(lease.INVENTORY)
-                and pair.digest(manifest["baseline"]) == plan.baseline_sha256
-                and started == {"run": plan.run, "approvedSha256": auth.approved_sha256}
-                and auth.expiry_ready() is True, "live lease, start receipt, credential or expiry guard rejected")
+        require(started == {"run": plan.run, "approvedSha256": auth.approved_sha256} and auth.expiry_ready() is True,
+                "production start receipt or expiry guard rejected")
         return manifest["baseline"]
 
     def _original(self, baseline):
@@ -215,15 +226,16 @@ class _Transition:
         apply.bootstrap_material(self.directory, "replacement", config, probe_only=False)
         return config
 
-    def authorize_replacement(self, approved_review_sha256, provider_version):
-        """Reserve replacement once after exact retirement and independent re-listing."""
+    def _before_replacement(self, config):
+        require(config["run"] == self.plan.run and config["phase"] == "replacement"
+                and lease.cohort_roles(config, "replacement") == lease.ROLES,
+                "replacement input is outside the reviewed pair scope")
         baseline = self._scope("create-replacement")
         _, _, ids, proof_sha = self._original(baseline)
         absence_sha = self._absence(ids, proof_sha)
         require(not any(os.path.lexists(self.directory / path) for path in (
             REPLACEMENT, "replacement-dispatched.json", "replacement-created.json",
         )), "replacement has already been reserved or dispatched")
-        config = self._replacement_review(approved_review_sha256, provider_version)
         inventory = self.authority.inventory()
         owned, collision = lease.select_owned(self.plan.run, baseline, inventory, "final")
         foundation = pair.private_json(self.directory, "foundation-created.json")
@@ -234,6 +246,16 @@ class _Transition:
                 and all(not set(removed).intersection(row["id"] for row in inventory[kind]) for kind, removed in ids.items()),
                 "original resources remain or the foundation/baseline drifted")
         apply.verify_foundation(owned, pair.private_json(self.directory, "foundation-input.json"))
+        return baseline, ids, proof_sha, absence_sha, expected
+
+    def check_replacement_preview(self, config):
+        """Permit a create-only preview after the original provider resources are absent."""
+        self._before_replacement(config)
+
+    def authorize_replacement(self, approved_review_sha256, provider_version):
+        """Reserve replacement once after exact retirement and independent re-listing."""
+        config = self._replacement_review(approved_review_sha256, provider_version)
+        baseline, ids, proof_sha, absence_sha, expected = self._before_replacement(config)
         self._scope("create-replacement")
         self._replacement_review(approved_review_sha256, provider_version)
         require(self._original(baseline)[-1] == proof_sha and self._absence(ids, proof_sha) == absence_sha,

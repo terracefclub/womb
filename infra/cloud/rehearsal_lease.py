@@ -24,6 +24,8 @@ INVENTORY = (*DELETION_ORDER, "volumes", "networks", "floating_ips", "load_balan
              "placement_groups", "certificates", "snapshots", "backups")
 PHASES = ("original", "replacement")
 ROLES = ("app", "relay")
+PRODUCTION_PAIR_STARTED = "production-pair-started.json"
+PRODUCTION_PAIR_PROOF = "production-pair-recovery-verified.json"
 ERROR_BODY_LIMIT = 8 * 1024
 ERROR_BODY_SECONDS = 3.0
 LOCATION_PATTERN = r"[a-z]{3}[0-9]{0,2}"
@@ -385,7 +387,7 @@ class Api:
         return action["status"]
 
 
-def delete_owned(api, kind, row, all_owned, inventory):
+def delete_owned(api, kind, row, all_owned, inventory, *, cancelled=None):
     fresh = api.get(kind, row["id"])
     if fresh is None:
         return None
@@ -397,15 +399,19 @@ def delete_owned(api, kind, row, all_owned, inventory):
         raise Rejected("IP is still assigned")
     if kind == "firewalls" and fresh["applied_to"] != []:
         raise Rejected("firewall is still applied")
+    if cancelled is not None and cancelled():
+        raise InterruptedError
     return api.delete(kind, fresh["id"])
 
 
 def clean(api, manifest, phase, known, *, deadline, delay, pending=(),
-          record_action=lambda _: None, record_owned=lambda _kind, _rid: None, quiet_after=0):
+          record_action=lambda _: None, record_owned=lambda _kind, _rid: None, quiet_after=0, now=time.time, cancelled=None):
     observed = {kind: set(known.get(kind, ())) for kind in DELETION_ORDER}
     actions = dict.fromkeys(pending, "running")
     stable = 0
     while time.monotonic() < deadline:
+        if cancelled is not None and cancelled():
+            raise InterruptedError
         try:
             for aid, status in actions.items():
                 if status == "running":
@@ -437,7 +443,7 @@ def clean(api, manifest, phase, known, *, deadline, delay, pending=(),
             if active:
                 stable = 0
                 for row in owned[active]:
-                    aid = delete_owned(api, active, row, all_owned, inventory)
+                    aid = delete_owned(api, active, row, all_owned, inventory, cancelled=cancelled)
                     if aid is not None:
                         actions[aid] = "running"
                         record_action(aid)
@@ -451,7 +457,7 @@ def clean(api, manifest, phase, known, *, deadline, delay, pending=(),
                         expected[kind].update({str(r["id"]): baseline_identity(r) for r in all_owned[kind]})
                 if current != expected:
                     raise Rejected("inventory does not match expected baseline")
-                if time.time() >= quiet_after:
+                if now() >= quiet_after:
                     stable += 1
                 if stable == 3:
                     return {"phase": phase, "verifiedAbsent": {k: sorted(v) for k, v in observed.items()},
@@ -519,8 +525,14 @@ def require_restore_fields(backup):
         seen.add(tuple(row[:2]))
 
 
+def refuse_production_pair(directory):
+    if any(os.path.lexists(directory / name) for name in (PRODUCTION_PAIR_STARTED, PRODUCTION_PAIR_PROOF)):
+        raise Rejected("production pair operations require the trusted in-process adapter")
+
+
 def require_retirement_scope(directory, manifest):
     """Require both originals and their recovery evidence before switching cohorts."""
+    refuse_production_pair(directory)
     config, _ = reviewed_phase_input(directory, "original")
     if config["run"] != manifest["run"] or cohort_roles(config, "original") != ROLES:
         raise Rejected("retire-original requires the reviewed two-role cohort")
@@ -554,6 +566,61 @@ def require_retirement_scope(directory, manifest):
         raise Rejected("off-host snapshot or escrow evidence rejected")
     require_restore_fields(backup)
     return original
+
+
+def cleanup_locked(api, manifest, directory, phase, *, retiring=None, delay=10, now=time.time, now_ns=time.time_ns,
+                   cancelled=None):
+    """Consume approved original IDs or clean the entire lease, with its lock held."""
+    if phase not in ("original", "final") or (phase == "original") != (retiring is not None):
+        raise Rejected("cleanup phase and retirement scope disagree")
+    if phase == "final" and not (directory / "closed.json").exists():
+        write_private(directory / "closed.json", {"closedAt": int(now())})
+    # Recorded numeric IDs survive a lost label or changed provider name.
+    known = {kind: set() for kind in DELETION_ORDER}
+    phases = ("foundation", "original", "replacement") if phase == "final" else ("original",)
+    quiet_after = 0
+    unresolved = []
+    for cohort in phases:
+        path = directory / f"{cohort}-created.json"
+        if retiring is not None or path.exists():
+            created = retiring if retiring is not None else json.loads(read_private(path, 16384))
+            for kind, ids in created.items():
+                known[kind].update(positive_id(rid) for rid in ids)
+        elif (dispatch := directory / f"{cohort}-dispatched.json").exists():
+            attempt = json.loads(read_private(dispatch, 1024))
+            if attempt["run"] != manifest["run"]:
+                raise Rejected("create journal rejected")
+            # A failed apply may have lost its provider response. Allow the
+            # bounded writer and an additional minute before counting absence.
+            quiet_after = max(quiet_after, positive_id(attempt["dispatchedAt"]) + 300)
+            unresolved.append(cohort)
+    journal_phases = ("original", "final") if phase == "final" else ("original",)
+    for journal_phase in journal_phases:
+        for path in directory.glob(f"{journal_phase}-owned-*.json"):
+            entry = json.loads(read_private(path, 1024))
+            if retiring is not None and positive_id(entry["id"]) not in retiring[entry["kind"]]:
+                raise Rejected("unexpected original identity in cleanup journal")
+            known[entry["kind"]].add(positive_id(entry["id"]))
+
+    def record_action(aid):
+        path = directory / f"{phase}-action-{aid}.json"
+        if not path.exists():
+            write_private(path, {"id": aid})
+
+    def record_owned(kind, rid):
+        write_private(directory / f"{phase}-owned-{kind}-{rid}.json", {"kind": kind, "id": rid})
+
+    pending = {positive_id(json.loads(read_private(path, 1024))["id"])
+               for journal_phase in journal_phases for path in directory.glob(f"{journal_phase}-action-*.json")}
+    receipt = clean(api, manifest, phase, known, deadline=time.monotonic() + 370, delay=delay,
+                    pending=pending, record_action=record_action, record_owned=record_owned,
+                    quiet_after=quiet_after, now=now, cancelled=cancelled)
+    receipt["run"] = manifest["run"]
+    receipt["unresolvedDispatches"] = unresolved
+    write_private(directory / f"{phase}-absence-{now_ns()}.json", receipt)
+    if unresolved:
+        raise Rejected("provider dispatch remains unresolved")
+    return receipt
 
 
 def build_parser():
@@ -611,52 +678,7 @@ def main():
                 raise Rejected("credential does not match the lease")
             phase = "original" if args.action == "retire-original" else "final"
             retiring = require_retirement_scope(directory, manifest) if phase == "original" else None
-            if phase == "final" and not (directory / "closed.json").exists():
-                write_private(directory / "closed.json", {"closedAt": int(time.time())})
-            # Recorded numeric IDs survive a lost label or changed provider name.
-            known = {kind: set() for kind in DELETION_ORDER}
-            phases = ("foundation", "original", "replacement") if phase == "final" else ("original",)
-            quiet_after = 0
-            unresolved = []
-            for cohort in phases:
-                path = directory / f"{cohort}-created.json"
-                if retiring is not None or path.exists():
-                    created = retiring if retiring is not None else json.loads(read_private(path, 16384))
-                    for kind, ids in created.items():
-                        known[kind].update(positive_id(rid) for rid in ids)
-                elif (dispatch := directory / f"{cohort}-dispatched.json").exists():
-                    attempt = json.loads(read_private(dispatch, 1024))
-                    if attempt["run"] != manifest["run"]:
-                        raise Rejected("create journal rejected")
-                    # A failed apply may have lost its provider response. Allow the
-                    # bounded writer and an additional minute before counting absence.
-                    quiet_after = max(quiet_after, positive_id(attempt["dispatchedAt"]) + 300)
-                    unresolved.append(cohort)
-            journal_phases = ("original", "final") if phase == "final" else ("original",)
-            for journal_phase in journal_phases:
-                for path in directory.glob(f"{journal_phase}-owned-*.json"):
-                    entry = json.loads(read_private(path, 1024))
-                    if retiring is not None and positive_id(entry["id"]) not in retiring[entry["kind"]]:
-                        raise Rejected("unexpected original identity in cleanup journal")
-                    known[entry["kind"]].add(positive_id(entry["id"]))
-            def record_action(aid):
-                path = directory / f"{phase}-action-{aid}.json"
-                if not path.exists():
-                    write_private(path, {"id": aid})
-
-            def record_owned(kind, rid):
-                write_private(directory / f"{phase}-owned-{kind}-{rid}.json", {"kind": kind, "id": rid})
-
-            pending = {positive_id(json.loads(read_private(path, 1024))["id"])
-                       for journal_phase in journal_phases for path in directory.glob(f"{journal_phase}-action-*.json")}
-            receipt = clean(api, manifest, phase, known, deadline=time.monotonic() + 370, delay=10,
-                            pending=pending, record_action=record_action, record_owned=record_owned,
-                            quiet_after=quiet_after)
-            receipt["run"] = manifest["run"]
-            receipt["unresolvedDispatches"] = unresolved
-            write_private(directory / f"{phase}-absence-{time.time_ns()}.json", receipt)
-            if unresolved:
-                raise Rejected("provider dispatch remains unresolved")
+            cleanup_locked(api, manifest, directory, phase, retiring=retiring)
             print("Cloud rehearsal cleanup verified.")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         print("Cloud rehearsal lease or cleanup failed. Inspect the protected run state.", file=sys.stderr)
