@@ -335,8 +335,8 @@ The fixture command is the executable entry point for this change. There is no
 live pair adapter or CLI. Each future adapter method needs to enforce the bound
 and cancellation at the process boundary (the workflow supplies `Call.run_child`
 for the existing lease supervisor). Live retirement and replacement creation
-must also independently consume the production recovery proof under the lease
-lock. The existing old-profile retirement gate requires PVC and deployment state,
+must use the [locked production transition checks](production-pair-transition.md)
+to consume the production recovery proof. The existing old-profile retirement gate requires PVC and deployment state,
 which does not apply to the production pair. The live adapter still needs the
 production-profile host operations, isolated real checks of restored application
 and peer access, pinned off-site storage credentials and independent reader,
