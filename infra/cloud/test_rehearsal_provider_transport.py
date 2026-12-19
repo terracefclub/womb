@@ -56,7 +56,8 @@ elif marker == "wait":
         child.wait(timeout=2)
         sys.exit(1)
     signal.signal(signal.SIGTERM, stop)
-    Path("pids").write_text(f"{os.getpid()} {child.pid}")
+    Path("pids.tmp").write_text(f"{os.getpid()} {child.pid}")
+    Path("pids.tmp").replace("pids")
     time.sleep(8)
 """
 
@@ -234,14 +235,25 @@ class TestTransport(unittest.TestCase):
     def test_pulumi_cancellation_and_timeout_reap_group(self):
         self.mode("wait")
         markers = self.project / "pids"
-        with patch.object(transport.apply, "require_run_unit"):
-            for seconds, stop, exception in ((0.75, lambda: False, transport.lease.Rejected),
-                                             (4, markers.exists, InterruptedError)):
+        read_pipe = transport.read_pipe
+
+        def after_start(fd, poll, deadline, cancelled, limit):
+            # Start the test deadline only once both real PIDs and the TERM handler exist.
+            while not markers.exists():
+                self.assertIsNone(poll())
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+            return read_pipe(fd, poll, time.monotonic() + 0.2, cancelled, limit)
+
+        with patch.object(transport.apply, "require_run_unit"), patch.object(transport, "read_pipe", after_start):
+            for stop, exception in ((lambda: False, transport.lease.Rejected), (markers.exists, InterruptedError)):
                 with self.subTest(exception=exception):
                     markers.unlink(missing_ok=True)
                     adapter = self.adapter(stop)
-                    with self.assertRaises(exception):
-                        adapter.pulumi(self.project, self.env, self.preview, seconds=seconds, output=True)
+                    with self.assertRaises(exception) as raised:
+                        adapter.pulumi(self.project, self.env, self.preview, seconds=6, output=True)
+                    if exception is transport.lease.Rejected:
+                        self.assertIn("exceeded its deadline", str(raised.exception))
                     for pid in map(int, markers.read_text().split()):
                         with self.assertRaises(ProcessLookupError):
                             os.kill(pid, 0)

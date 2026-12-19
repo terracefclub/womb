@@ -2,12 +2,14 @@
 
 import hashlib
 import os
+from pathlib import Path
+import pwd
 import time
 
 import rehearsal_lease as lease
 import rehearsal_lease_driver as driver
 import rehearsal_timer as timer
-from rehearsal_production_pair import STARTED, digest, is_digest, private_json, require
+from rehearsal_production_pair import Refused, STARTED, digest, is_digest, private_json, require
 
 
 def writer_units(run):
@@ -18,6 +20,51 @@ def writer_units(run):
           for action in ("preview", "apply")),
         *(f"{prefix}-{phase}-{role}-apply.service" for phase in lease.PHASES for role in lease.ROLES),
     ]
+
+
+def _writer_unit(run, phase, action):
+    lease.expected_names(run)
+    require(phase in ("foundation", *lease.PHASES) and action in ("preview", "apply"),
+            "writer phase or action rejected")
+    return f"terrace-cloud-{run}-{phase}-{action}.service"
+
+
+def bounded_writer_unit(cfg, phase, action, argv):
+    """Build a pair preview/apply unit from the existing lease-driver bounds."""
+    unit = _writer_unit(cfg.run, phase, action)
+    uid = os.getuid()
+    owner = pwd.getpwuid(uid).pw_name
+    require(uid != 0 and cfg.user == owner and owner != "root", "writer unit owner rejected")
+    require(bool(argv) and isinstance(argv[0], str) and Path(argv[0]).is_absolute(),
+            "absolute reviewed writer executable required")
+    command = driver.bounded_unit(cfg, unit, argv)
+    required = ("--service-type=exec", "--property=KillMode=control-group",
+                "--property=RuntimeMaxSec=230", "--property=TimeoutStopSec=10s",
+                "--property=UMask=0077", "--property=NoNewPrivileges=yes",
+                "--unit=" + unit, "--uid=" + cfg.user)
+    require(all(item in command for item in required), "base writer unit bounds changed")
+    path_index = next((index for index, item in enumerate(command) if item.startswith("--setenv=PATH=")), None)
+    require(path_index is not None and command[path_index + 1:] == list(argv), "base writer command shape changed")
+    return command[:path_index + 1] + ["--property=LimitCORE=0", "--"] + command[path_index + 1:]
+
+
+def verify_writer_identity(run, phase, action, *, user=None, pid=None, cgroup=None, read_properties=timer.read_properties):
+    """Require this process to be the main process of one exact bounded preview/apply unit."""
+    unit = _writer_unit(run, phase, action)
+    uid = os.getuid()
+    owner = pwd.getpwuid(uid).pw_name
+    require(uid != 0 and owner != "root" and user == owner, "writer unit owner mismatch or root process")
+    pid = os.getpid() if pid is None else pid
+    cgroup = Path("/proc/self/cgroup").read_text() if cgroup is None else cgroup
+    require(type(pid) is int and pid > 1 and any(line.rpartition(":")[2] == "/system.slice/" + unit
+                                                  for line in cgroup.splitlines()),
+            "not running in the exact approved writer unit")
+    expected = {"Id": unit, "MainPID": str(pid), "ControlPID": "0", "User": user,
+                "KillMode": "control-group", "Type": "exec",
+                "RuntimeMaxUSec": "3min 50s", "TimeoutStopUSec": "10s", "UMask": "0077",
+                "NoNewPrivileges": "yes", "LimitCORE": "0", "LimitCORESoft": "0"}
+    require(read_properties(unit, expected) == expected, "writer unit identity or bounds rejected")
+    return unit
 
 
 class PairGuard:
@@ -117,11 +164,33 @@ class PairGuard:
         self.armed = True
         return True
 
+    def _external_authority(self, authority):
+        from rehearsal_production_transition import Authority
+        require(type(authority) is Authority and authority.plan == self.plan
+                and authority.approved_sha256 == self.plan.approval_sha256()
+                and authority.adapter_sha256 == self.plan.adapter_sha256
+                and authority.credential_sha256 == self.credential
+                and authority.current_production_inputs_sha256() == self.plan.production_inputs_sha256,
+                "external production approval or identity rejected")
+        self._inputs()
+        manifest = self._manifest()
+        require(private_json(self.cfg.run_directory, STARTED) == {
+            "run": self.plan.run, "approvedSha256": authority.approved_sha256,
+        }, "durable production approval receipt rejected")
+        timer.check_ready(self.cfg.run_directory, manifest, self.cfg.credential_file)
+
     def expiry_ready(self):
-        # The provider transition already holds the lease lock. Never reenter the CLI here.
+        """Parent transition readiness for retirement and cleanup, not a writer-unit check."""
         require(self.armed, "expiry has not been armed")
         self._inputs()
         timer.check_ready(self.cfg.run_directory, self._manifest(), self.cfg.credential_file)
+        return True
+
+    def writer_expiry_ready(self, authority, phase, action):
+        """Read expiry authority from an external plan while in its exact bounded writer unit."""
+        require(verify_writer_identity(self.plan.run, phase, action, user=self.cfg.user)
+                in self.writers, "writer unit is outside the claimed run scope")
+        self._external_authority(authority)
         return True
 
     def stop_local_writers(self, call):
