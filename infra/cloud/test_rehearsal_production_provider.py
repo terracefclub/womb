@@ -8,6 +8,9 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+import sys
+import time
+import rehearsal_provider_transport as transport
 import unittest
 from unittest.mock import patch
 
@@ -28,6 +31,16 @@ class MemoryTransport(FakeApi):
         self.commands = []
         self.actions = []
         self.delete_attempts = []
+        self.writer = None
+
+    def bind_writer(self, phase, action):
+        self.expect_lock()
+        self.writer = (phase, action)
+
+    def check_create_budget(self, phase):
+        self.expect_lock()
+        if self.writer != (phase, "create"):
+            raise AssertionError("budget check outside a bound create")
 
     def expect_lock(self):
         with (self.fixture.directory / "lock").open("r+b") as handle:
@@ -65,10 +78,13 @@ class MemoryTransport(FakeApi):
         primary.update(name=name + "-ip", id=server_id + 1, assignee_id=server_id, ip=address)
         self.data["firewalls"][-1]["applied_to"].append({"type": "server", "server": {"id": server_id}})
 
-    def pulumi(self, project, env, args, *, seconds, output=False, failure_receipt=None, targets=(), needles=()):
+    def pulumi(self, project, env, args, *, seconds, output=False, failure_receipt=None, targets=(),
+               needles=(), dispatch=None):
         self.expect_lock()
         if "HCLOUD_TOKEN" in env or project != self.fixture.directory / "project/rehearsal-create":
             raise RuntimeError("fixture received real transport material or a different staged project")
+        if args[0] == "up":
+            dispatch()
         self.commands.append((args, seconds))
         if args[:2] == ["stack", "init"]:
             return None
@@ -400,6 +416,39 @@ class ProductionStartTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         return FullAdapter(Path(temp.name).resolve(), fault)
+
+    def test_slow_pre_create_inventory_stops_before_dispatch(self):
+        fixture = self.fixture()
+        clock = [1000.0]
+        def bind(phase, action):
+            fixture.api.expect_lock()
+            fixture.api.writer = (phase, action)
+            fixture.writer = transport.ProviderTransport(
+                fixture.directory, fixture.directory / "unused", fixture.api.credential_sha256,
+                pulumi_binary=sys.executable, tool_path="/usr/bin", deadline=clock[0] + 480,
+                cancelled=lambda: False)
+            fixture.writer.bind_writer(phase, action)
+
+        observed = fixture.api.inventory
+        def slow_inventory():
+            if fixture.api.writer == ("foundation", "create"):
+                clock[0] += 75
+            return observed()
+
+        fixture.api.bind_writer = bind
+        fixture.api.check_create_budget = lambda phase: fixture.writer.check_create_budget(phase)
+        fixture.provider.authority = replace(fixture.provider.authority, inventory=slow_inventory)
+        with patch.object(transport.guard, "verify_writer_identity", return_value="fixture.service"), \
+                patch.object(transport.guard.timer, "read_property", return_value="1000000000"), \
+                patch.object(time, "monotonic", side_effect=lambda: clock[0]):
+            result = fixture.execute()
+        self.assertNotEqual(result["status"], "passed")
+        self.assertGreaterEqual(clock[0], 1075)
+        self.assertTrue((fixture.directory / transition.INITIAL_AUTHORIZATION["foundation"]).exists())
+        self.assertFalse((fixture.directory / "foundation-dispatched.json").exists())
+        self.assertEqual([cmd[0][0] for cmd in fixture.api.commands], ["stack", "preview"])
+        self.assertEqual(observed(), inventory())
+        self.assertFalse(fixture.armed)
 
     def test_complete_foundation_original_and_replacement(self):
         fixture = self.fixture("legacy-foundation")

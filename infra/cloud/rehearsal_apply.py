@@ -532,9 +532,17 @@ def _operate_locked(action, directory, manifest, phase, approval, approved_sourc
     if production is not None:
         before = (production.authorize_replacement(approval, version) if phase == "replacement"
                   else production.authorize_initial(phase, approval, version))
-    check_cancelled()
-    lease.write_private(directory / f"{phase}-dispatched.json", {"run": manifest["run"], "reviewSha256": approval,
-                                                                "dispatchedAt": int(now())})
+        # Inventory can consume much of the unit lifetime. Refuse before recording a dispatch.
+        api.check_create_budget(phase)
+
+    def dispatch():
+        check_cancelled()
+        lease.write_private(directory / f"{phase}-dispatched.json", {
+            "run": manifest["run"], "reviewSha256": approval, "dispatchedAt": int(now())})
+
+    if production is None:
+        dispatch()
+
     # Pulumi 3.268's update JSON includes raw values in engine events even
     # with show-secrets disabled. Its text renderer redacts them.
     display = [] if needles else ["--json"]
@@ -542,7 +550,8 @@ def _operate_locked(action, directory, manifest, phase, approval, approved_sourc
     try:
         run_pulumi(project, env, ["up", *fixed, "--yes", "--skip-preview", *display, "--show-secrets=false",
                               "--plan", str(plan)], seconds=170,
-                   failure_receipt=directory / f"{phase}-apply-failure.json", targets=scope, needles=needles)
+                   failure_receipt=directory / f"{phase}-apply-failure.json", targets=scope, needles=needles,
+                   **({"dispatch": dispatch} if production is not None else {}))
     finally:
         if needles:
             check_pulumi_artifacts(stage, needles)

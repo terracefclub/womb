@@ -178,9 +178,77 @@ class TestTransport(unittest.TestCase):
                     with self.assertRaises(ProcessLookupError):
                         os.kill(int(marker.read_text()), 0)
 
+    def bound(self, action, cancelled=lambda: False):
+        adapter = self.adapter(cancelled, seconds=480)
+        with patch.object(transport.guard, "verify_writer_identity", return_value="fixture.service"), \
+                patch.object(transport.guard.timer, "read_property", return_value=str(int(time.monotonic() * 1000000))):
+            adapter.bind_writer("foundation", action)
+        return adapter
+
+    def test_writer_deadline_clamps_and_rejects_late_or_unbound_mutations(self):
+        with patch.object(transport.time, "monotonic", return_value=1000):
+            adapter = self.bound("create")
+            self.assertEqual(adapter.deadline, 1222)
+            adapter.check_create_budget("foundation")
+            with self.assertRaises(transport.lease.Rejected):
+                adapter.check_create_budget("replacement")
+            with self.assertRaises(transport.lease.Rejected):
+                self.adapter().check_create_budget("foundation")
+            with self.assertRaises(transport.lease.Rejected):
+                adapter.bind_writer("foundation", "create")
+        with patch.object(transport.time, "monotonic", return_value=1075):
+            with self.assertRaisesRegex(transport.lease.Rejected, "deadline"):
+                adapter.check_create_budget("foundation")
+        with patch.object(transport.guard, "verify_writer_identity", return_value="fixture.service"):
+            for stamp in ("", "0", "-1", "never", "999999999999999999"):
+                with patch.object(transport.guard.timer, "read_property", return_value=stamp):
+                    with self.assertRaises(transport.lease.Rejected):
+                        self.adapter().bind_writer("foundation", "create")
+
+    def test_update_leaves_time_to_read_output_inventory_and_record_receipt(self):
+        adapter = self.bound("create")
+        with patch.object(transport, "read_pipe", return_value=b"") as read, \
+                patch.object(transport.subprocess, "Popen") as child, patch.object(adapter.runner, "stop", return_value=True):
+            launches = []
+            child.side_effect = lambda *a, **kw: launches.append("launch") or child.return_value
+            adapter._pulumi_child(self.project, self.up, {}, 170, lambda: launches.append("dispatch"))
+            self.assertEqual(launches, ["dispatch", "launch"])
+            cutoff = read.call_args.args[2]
+            self.assertLessEqual(cutoff + 25 + 15 + 5 + 15 + 25 + 75 + 2, adapter.deadline)
+            child.return_value.stdout.close.assert_called_once()
+
+    def test_final_unit_check_consuming_budget_leaves_no_dispatch(self):
+        clock = [1000.0]
+        def slow_unit(*args):
+            clock[0] += 2
+
+        with patch.object(transport.time, "monotonic", side_effect=lambda: clock[0]), \
+                patch.object(transport.apply, "require_run_unit", side_effect=slow_unit), \
+                patch.object(transport.subprocess, "Popen") as child:
+            adapter = self.bound("create")
+            clock[0] += 14
+            adapter.check_create_budget("foundation")
+            journal = []
+            with self.assertRaisesRegex(transport.lease.Rejected, "deadline"):
+                adapter.pulumi(self.project, self.env, self.up, seconds=170, failure_receipt=self.failure,
+                               targets=self.targets, dispatch=lambda: journal.append("dispatched"))
+            self.assertEqual(journal, [])
+            child.assert_not_called()
+
+    def test_updates_require_a_successful_journal_before_launch(self):
+        def reject():
+            raise OSError("write failed")
+
+        with patch.object(transport.apply, "require_run_unit"), patch.object(transport.subprocess, "Popen") as child:
+            for callback, error in ((None, transport.lease.Rejected), (reject, OSError)):
+                with self.assertRaises(error):
+                    self.bound("create").pulumi(self.project, self.env, self.up, seconds=170,
+                                                failure_receipt=self.failure, targets=self.targets, dispatch=callback)
+            child.assert_not_called()
+
     def test_pulumi_uses_exact_unit_scoped_arguments_and_minimal_environment(self):
         self.mode("preview")
-        adapter = self.adapter()
+        adapter = self.bound("preview")
         with patch.object(transport.apply, "require_run_unit") as unit:
             result = adapter.pulumi(self.project, self.env, self.preview, seconds=4, output=True)
             self.assertEqual(result, {"preview": True, "localBackend": True})
@@ -198,10 +266,10 @@ class TestTransport(unittest.TestCase):
 
     def test_pulumi_local_stack_commands_receive_no_token(self):
         self.mode("local-stack")
-        adapter = self.adapter()
+        adapter = self.bound("preview")
         with patch.object(transport.apply, "require_run_unit") as unit:
             adapter.pulumi(self.project, self.env, ["stack", "init", "foundation", "--non-interactive"], seconds=4)
-            result = adapter.pulumi(self.project, self.env, ["stack", "output", "owned", "--stack", "foundation",
+            result = self.bound("create").pulumi(self.project, self.env, ["stack", "output", "owned", "--stack", "foundation",
                                                             "--json", "--non-interactive"], seconds=4, output=True)
             self.assertEqual(result, {"localOutput": True})
             self.assertEqual([entry.args for entry in unit.call_args_list],
@@ -209,26 +277,27 @@ class TestTransport(unittest.TestCase):
 
     def test_pulumi_failure_receipt_has_only_scoped_diagnostics(self):
         self.mode("failure")
-        adapter = self.adapter()
+        adapter = self.bound("create")
         with patch.object(transport.apply, "require_run_unit") as unit:
             with self.assertRaisesRegex(transport.lease.Rejected, "Pulumi command failed"):
                 adapter.pulumi(self.project, self.env, self.up, seconds=4, failure_receipt=self.failure,
-                               targets=self.targets)
+                               targets=self.targets, dispatch=lambda: None)
             unit.assert_called_once_with(RUN, "foundation", "create")
         self.assertEqual(json.loads(self.failure.read_text()), {"exitStatus": 10, "outputExceeded": False,
                                                                "errors": [{"resource": "key",
                                                                            "code": "resource_unavailable"}]})
 
     def test_emitted_credential_never_enters_failure_receipt_or_return_value(self):
-        adapter = self.adapter()
+        adapter = self.bound("create")
         with patch.object(transport.apply, "require_run_unit"):
             self.mode("credential")
             with self.assertRaisesRegex(transport.lease.Rejected, "unencrypted") as caught:
                 adapter.pulumi(self.project, self.env, self.up, seconds=4, failure_receipt=self.failure,
-                               targets=self.targets)
+                               targets=self.targets, dispatch=lambda: None)
             self.assertNotIn(TOKEN.decode(), str(caught.exception))
             self.assertFalse(self.failure.exists())
             self.mode("bad-artifact")
+            adapter = self.bound("preview")
             with self.assertRaisesRegex(transport.lease.Rejected, "unencrypted"):
                 adapter.pulumi(self.project, self.env, self.preview, seconds=4, output=True)
 
@@ -249,7 +318,7 @@ class TestTransport(unittest.TestCase):
             for stop, exception in ((lambda: False, transport.lease.Rejected), (markers.exists, InterruptedError)):
                 with self.subTest(exception=exception):
                     markers.unlink(missing_ok=True)
-                    adapter = self.adapter(stop)
+                    adapter = self.bound("preview", stop)
                     with self.assertRaises(exception) as raised:
                         adapter.pulumi(self.project, self.env, self.preview, seconds=6, output=True)
                     if exception is transport.lease.Rejected:
