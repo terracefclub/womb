@@ -79,8 +79,16 @@ class HostFixture(Fixture):
         elif body == hosts.ACTIVE_HOLDS:
             assert self.state[role] == "active"
             return Outcome(0, b"released\n" if self.fault == "released" else b"terrace-active-holds-v1\n")
+        elif body == hosts.VERIFY_IDENTITY:
+            assert role == "app" and self.state[role] == "active"
+            assert self.remote[-2][1].endswith(hosts.QUIESCE)
+            assert "terrace-identity-health.timer" in self.remote[-2][2]
+            if self.fault == "identity-failure":
+                return Outcome(1, b"", None, True)
         elif body == hosts.QUIESCE:
             if "nginx.service" in args:
+                if role == "app":
+                    assert not set(args).intersection({"postgresql.target", "postgresql-setup.service", "postgresql.service"})
                 self.state[role] = "quiesced-except-pg" if role == "app" else "held"
             if tuple(args) == hosts.PG:
                 assert role == "app"
@@ -209,6 +217,15 @@ class PairHostsTest(unittest.TestCase):
         self.assertEqual((record["source"], record["line"]), ("guest", 17))
         self.assertNotIn("protected failure", json.dumps(record))
 
+    def test_failed_fresh_identity_check_blocks_capture(self):
+        f = self.fixture()
+        f.adapter.seed_and_check(f.call("seed-and-check"), f.hosts)
+        f.fault = "identity-failure"
+        with self.assertRaises(pair.Refused):
+            f.adapter.hold_original(f.call("hold-original"), f.hosts)
+        self.assertFalse(f.published)
+        self.assertFalse((f.directory / hosts.CAPTURE).exists())
+
     def test_app_backup_failure_stops_postgresql_and_never_publishes_capture(self):
         f = self.fixture()
         f.adapter.seed_and_check(f.call("seed-and-check"), f.hosts)
@@ -325,6 +342,30 @@ terrace-production() (
                 self.assertEqual(result.returncode == 0, expected, result.stderr)
             if path:
                 path.unlink()
+
+    def test_backup_only_adjusts_private_root_owned_state_for_postgres(self):
+        f = self.fixture()
+        prelude = r"""
+role=app
+systemctl() { return 0; }
+stat() { printf '%s\n' "$OWNER_MODE"; }
+chmod() { [[ $1 == 0711 && $2 == "$STATE" ]]; }
+terrace-backup() { [[ $* == 'run primary' ]]; }
+"""
+        state = f.directory / "state"
+        state.mkdir()
+        script = prelude + hosts.BACKUP_PRIMARY.replace("state=/var/lib/terrace-backup", 'state="$STATE"')
+        for mode in ("0:0:700", "0:0:711", "0:0:777", "1:0:700", "0:1:711"):
+            env = {**os.environ, "OWNER_MODE": mode, "STATE": str(state)}
+            result = subprocess.run(["bash", "-euo", "pipefail", "-c", script], env=env, timeout=3,
+                                    capture_output=True, check=False)
+            self.assertEqual(result.returncode == 0, mode in ("0:0:700", "0:0:711"))
+        link = f.directory / "untrusted"
+        link.symlink_to(state)
+        result = subprocess.run(["bash", "-euo", "pipefail", "-c", script], timeout=3,
+                                env={**env, "OWNER_MODE": "0:0:700", "STATE": str(link)},
+                                capture_output=True, check=False)
+        self.assertNotEqual(result.returncode, 0)
 
     def test_shell_programs_parse_with_bash(self):
         for name in ("NEW", "MIGRATE", "QUIESCE", "BACKUP_PRIMARY", "LIST_SNAPSHOTS", "READ_MANIFEST",

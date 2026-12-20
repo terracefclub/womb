@@ -38,7 +38,8 @@ REQUIRED_FILES = {
               "/var/lib/headscale/derp_server_private.key"),
 }
 SWEEP_MARKER = "/var/lib/terrace-production/service-timers-held"
-PG = ("postgresql.target", "postgresql.service")
+# Stopping the setup unit also stops PostgreSQL through systemd dependencies.
+PG = ("postgresql.target", "postgresql-setup.service", "postgresql.service")
 
 # Every SSH action checks the installed boot and closure before touching state.
 INSTALLED = r"""
@@ -82,6 +83,14 @@ systemctl is-active --quiet terrace-cms.service
 systemctl is-active --quiet terrace-web.service
 """
 
+VERIFY_IDENTITY = r"""
+[[ $role == app ]]
+# The scheduled check can run while the synthetic bootstrap admin restarts Keycloak.
+# Prove recovery before shutting it down, retaining any fresh failure.
+systemctl start terrace-identity-health.service
+[[ $(systemctl show -p Result --value terrace-identity-health.service) == success ]]
+"""
+
 QUIESCE = r"""
 systemctl stop "$@"
 """
@@ -93,8 +102,13 @@ terrace-backup restic primary snapshots --json --host "$role" --tag terrace
 BACKUP_PRIMARY = r"""
 if [[ $role == app ]]; then
     systemctl is-active --quiet postgresql.service
+    # A direct Restic init can leave a private parent before the first scheduled unit.
+    # Match the unit's StateDirectoryMode so postgres can reach its own dump directory.
+    state=/var/lib/terrace-backup
+    [[ -d $state && ! -L $state && $(stat -c '%u:%g:%a' "$state") =~ ^0:0:(700|711)$ ]]
+    chmod 0711 "$state"
     # Even if the SSH client goes away, the guest timeout sends TERM and this queues the stop.
-    trap 'systemctl --no-block stop postgresql.target postgresql.service' EXIT
+    trap 'systemctl --no-block stop postgresql.target postgresql-setup.service postgresql.service' EXIT
 fi
 TERRACE_BACKUP_CAPTURE_REHEARSAL=1 terrace-backup run primary >/dev/null
 """
@@ -461,6 +475,8 @@ fi
             timers = tuple(unit for unit in units if unit.endswith(".timer"))
             services = tuple(unit for unit in units if unit not in timers)
             self._ssh(call, endpoint, QUIESCE, timers, seconds=20)
+            if role == "app":
+                self._ssh(call, endpoint, VERIFY_IDENTITY, seconds=15)
             self._ssh(call, endpoint, QUIESCE, services, seconds=35)
             self._read_hold(call, endpoint, units=units)
         quiesced_at = int(self.now())
