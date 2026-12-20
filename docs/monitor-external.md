@@ -1,0 +1,134 @@
+# External monitoring deployment
+
+This runbook connects the repository's one-shot HTTPS probe to its incident
+evaluator and protected delivery path. It describes the deployable monitoring
+layer; it does not install a scheduler or leave a service running. The external
+observer must be separately hosted and supervised by its operator.
+
+## Prepare a probe inventory
+
+Create a private, reviewed JSON inventory on the observer. Use the
+[HTTPS probe contract](https-probe.md): independent checks may cover the public
+route and an explicit origin address; private checks belong on a trusted
+network. Include harmless expected-success paths and exact denial statuses for
+selected protected routes. Never put credentials in a check. Keep private
+inventory and receipts on the trusted vantage. Review DNS, destination address,
+TLS trust and expected status before the first run.
+
+Run the full local cycle as the service account with private state and config:
+
+```sh
+install -d -m 0700 /var/lib/terrace-monitor
+python3 -B tools/monitor_collect.py \
+  --monitor public-edge --scope independent \
+  --config /etc/terrace-monitor/https-checks.json \
+  --state /var/lib/terrace-monitor/incidents.json
+```
+
+For a trusted private vantage, use `--scope private` and its separate config.
+The collector makes one bounded probe cycle, captures host health, passes a
+complete fresh receipt to the incident evaluator, and emits one JSON result.
+Exit 0 means the cycle was evaluated; exit 2 means it could not be evaluated.
+Probe failures are represented as incident events in the JSON output. The
+caller must preserve ordering, apply a timeout, and treat a missing or malformed
+result as a monitoring failure.
+
+## External observer duties
+
+Run from a failure domain independent of the checked host. Choose a cadence
+that allows the probe's 45-second overall limit plus health/evaluation time.
+Serialize cycles for a state path. Send the resulting event envelope through
+the [delivery sender](monitor-delivery.md) to an independently protected
+receiver, and require its durable receipt before considering delivery complete.
+Retry the same event IDs after ambiguous transport outcomes. Monitor the
+observer's own heartbeat separately; a host cannot report that its external
+observer is down.
+
+Provision no credentials in the probe inventory. Delivery credentials and
+receiver state must be private, scoped to the monitor and source, and rotated
+through the operator's secret-management process. Keep an auditable, bounded
+retention policy for incident state and receiver records. Route actionable
+events to a named responder using the [operator response table](monitor-operator-response.md).
+
+## Checker heartbeat across hosts
+
+Use the heartbeat transport to verify that a synthetic checker can reach a
+separate observer. Provision an observer server certificate with a DNS SAN
+matching its private endpoint and a checker certificate with the clientAuth
+extended key usage. Give the observer a client CA dedicated to the checker
+for this monitor and run. Every client certificate issued by that CA with the
+appropriate usage can submit to the configured scope. Give the checker the
+observer's server CA. Keep private keys on their respective hosts with
+service-account-only access. Allow the listener port from the checker on the
+private network and synchronize both clocks before the run.
+
+Choose a monitor label, a run ID of 32 lowercase hexadecimal characters, and
+a short active window in Unix seconds. Use a fresh state filename for each
+run. On the observer, create a canonical absolute directory owned by the
+listener account with mode 0700. Start the listener under the operator's
+supervisor with the selected variables set:
+
+```sh
+python3 -B tools/monitor_heartbeat_transport.py receive \
+  --bind "$OBSERVER_IPV4" --port "$HEARTBEAT_PORT" \
+  --ca "$CHECKER_CA" --cert "$OBSERVER_CERT" --key "$OBSERVER_KEY" \
+  --state "$HEARTBEAT_STATE" --monitor "$MONITOR" --pair-run "$PAIR_RUN" \
+  --not-before "$NOT_BEFORE" --expires-at "$EXPIRES_AT"
+```
+
+On the checker, write a private JSON payload containing exactly `schema`
+(integer 1), `monitor`, `pair_run`, `sequence` (strictly increasing positive
+integer), and `observed_at` (current Unix seconds). Persist the sequence across
+checker restarts for the active run. The sender rejects malformed payloads before opening a connection. Submit the
+payload after the checker activity it represents completes:
+
+```sh
+python3 -B tools/monitor_heartbeat_transport.py send \
+  --url "https://${OBSERVER_DNS}:${HEARTBEAT_PORT}/v1/heartbeat" \
+  --ca "$OBSERVER_CA" --cert "$CHECKER_CERT" --key "$CHECKER_KEY" \
+  --payload "$HEARTBEAT_PAYLOAD"
+```
+
+Exit 0 and the matching accepted sequence acknowledge durable observer state.
+After an ambiguous send outcome, continue with a new sequence. Repeating a
+sequence is rejected even if a previous receipt was lost. Use the observer's
+local `monitor_heartbeat.evaluate_heartbeat` against that state with the same
+scope and window. Set `max_age` above the checker cadence plus the expected
+clock skew and delivery time. Treat missing, invalid, future, and stale state
+during the active window as failures. The listener exits when the active window expires.
+Stop the supervised listener if the exercise ends earlier and retire the synthetic
+certificates through the operator's credential process.
+
+## Verification boundary
+
+The loopback heartbeat test exercises mutual TLS, observer hostname verification,
+replay and scope rejection, and freshness transitions over durable state.
+The loopback HTTPS probe integration test uses an ephemeral certificate and server;
+it verifies TLS, SNI/Host, status handling and that redirects are not followed.
+It does not verify public DNS, CDN behavior, private routing, a production
+certificate, a live schedule, alert delivery, or a staffed response. Those
+remain explicit deployment acceptance items for [Womb #106](https://github.com/terracefclub/womb/issues/106).
+
+From a clean checkout, run both focused integration tests:
+
+```sh
+direnv exec . python3 -B tests/platform/test_https_probe.py -v
+direnv exec . python3 -B tests/platform/test_monitor_heartbeat_transport.py -v
+```
+
+### Two-host VM proof
+
+From the repository root on the configured Linux build host, run the standalone
+check through the shared build queue:
+
+```sh
+nix build --impure --no-link --file platform/monitor-heartbeat-check.nix
+```
+
+The proof generates synthetic TLS credentials at runtime. It requires a verified
+mTLS connection to the observer with TLS 1.3 and the client restricted to
+`X25519MLKEM768`, verifies the negotiated group, then powers off the checker VM
+and observes the heartbeat become stale. After the checker restarts, a higher
+sequence restores freshness. The test stops the listener, checks that its port
+has closed, removes the guest fixture directories, and lets the test driver
+tear down the disposable guests.

@@ -86,6 +86,7 @@ jobs:
           python3 -B tests/platform/test_monitor_receive.py -v
           python3 -B tests/platform/test_monitor_pair_sessions.py -v
           python3 -B tests/platform/test_monitor_heartbeat.py -v
+          python3 -B tests/platform/test_monitor_heartbeat_transport.py -v
           python3 -B tests/platform/test_monitor_maintenance.py -v
           python3 -B tests/platform/test_monitor_maintenance_signals.py -v
           python3 -B tests/platform/test_monitor_drill.py -v
