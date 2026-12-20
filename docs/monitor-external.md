@@ -5,6 +5,35 @@ evaluator and protected delivery path. It describes the deployable monitoring
 layer; it does not install a scheduler or leave a service running. The external
 observer must be separately hosted and supervised by its operator.
 
+## Acceptance before activation
+
+The [two-host VM proof](#two-host-vm-proof) passed on 2026-12-20 with
+synthetic endpoints. Keep the live schedule off until the operator records
+these checks for the intended deployment.
+
+- [ ] Name the service owner, primary responder and backup. Place the checker
+  outside the service's failure domain. Assign a separate heartbeat watcher,
+  an owner for the receiver, a supervision window and a shutdown time.
+- [ ] Record the reviewed inventory revision, destinations, expected status
+  codes and certificate trust. Keep private checks on a trusted network.
+- [ ] Provision a dedicated credential for each monitor and event source.
+  Verify the receiver's TLS identity, retry with the same event IDs and check
+  the durable ledger. Agree on rotation, incident retention and escalation.
+  The [receipt tool](monitor-delivery.md) needs a separately operated HTTPS
+  server and a route to a named responder.
+- [ ] Use the [foreground command](#external-observer-duties) with `--once`
+  on an approved synthetic route. Keep the same private state, inventory
+  and absolute expiry for all four cycles. Start healthy, serve two
+  consecutive unexpected statuses, then restore the expected response.
+  Verify a single opening and a single recovery reached the responder's
+  test destination. Verify the pending queue drained.
+- [ ] Exercise [checker loss](#checker-heartbeat-across-hosts) inside the
+  same active window. Require one stale opening and one recovery after
+  restart. Confirm the responder can follow the [response procedure](monitor-operator-response.md).
+- [ ] Stop the exercise, verify its ports and processes have closed and
+  retire test credentials and synthetic state according to the agreed
+  retention policy. Record failures before repeating acceptance.
+
 ## Prepare a probe inventory
 
 Create a private, reviewed JSON inventory on the observer. Use the
