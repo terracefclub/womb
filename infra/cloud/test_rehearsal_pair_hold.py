@@ -86,7 +86,8 @@ class Fixture:
                 self.inventory_read_with_lock = True
         return self.model.api.inventory()
 
-    def run(self, argv, timeout, *, label, cwd, env, grace, interrupted):
+    def run(self, argv, timeout, *, label, cwd, env, grace, interrupted, stdout_only):
+        assert stdout_only
         self.calls.append((argv, timeout))
         command = shlex.split(argv[-1])
         boot, system, role, *units = command[9:]

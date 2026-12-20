@@ -38,13 +38,15 @@ REQUIRED_FILES = {
               "/var/lib/headscale/derp_server_private.key"),
 }
 SWEEP_MARKER = "/var/lib/terrace-production/service-timers-held"
-PG = ("postgresql.target", "postgresql.service")
+# Stopping the setup unit also stops PostgreSQL through systemd dependencies.
+PG = ("postgresql.target", "postgresql-setup.service", "postgresql.service")
 
 # Every SSH action checks the installed boot and closure before touching state.
 INSTALLED = r"""
 set -euo pipefail
 umask 077
 exec 2>/dev/null
+trap 'printf "terrace-guest-line %d\n" "$LINENO"' ERR
 expected_boot=$1 expected_system=$2 role=$3
 shift 3
 [[ $(cat /proc/sys/kernel/random/boot_id) == "$expected_boot" && $(hostname) == "$role" ]]
@@ -55,7 +57,9 @@ done
 
 UNADOPTED = r"""
 status=$(terrace-production status)
-[[ $status == $'not adopted: no writer starts at boot\ninactive' ]]
+[[ ${status%%$'\n'*} == 'not adopted: no writer starts at boot' ]]
+target_status=${status#*$'\n'}
+[[ ${target_status%%$'\n'*} == inactive ]]
 [[ ! -e /var/lib/terrace-production/adopting && ! -L /var/lib/terrace-production/adopting ]]
 """
 
@@ -79,6 +83,14 @@ systemctl is-active --quiet terrace-cms.service
 systemctl is-active --quiet terrace-web.service
 """
 
+VERIFY_IDENTITY = r"""
+[[ $role == app ]]
+# The scheduled check can run while the synthetic bootstrap admin restarts Keycloak.
+# Prove recovery before shutting it down, retaining any fresh failure.
+systemctl start terrace-identity-health.service
+[[ $(systemctl show -p Result --value terrace-identity-health.service) == success ]]
+"""
+
 QUIESCE = r"""
 systemctl stop "$@"
 """
@@ -90,8 +102,13 @@ terrace-backup restic primary snapshots --json --host "$role" --tag terrace
 BACKUP_PRIMARY = r"""
 if [[ $role == app ]]; then
     systemctl is-active --quiet postgresql.service
+    # A direct Restic init can leave a private parent before the first scheduled unit.
+    # Match the unit's StateDirectoryMode so postgres can reach its own dump directory.
+    state=/var/lib/terrace-backup
+    [[ -d $state && ! -L $state && $(stat -c '%u:%g:%a' "$state") =~ ^0:0:(700|711)$ ]]
+    chmod 0711 "$state"
     # Even if the SSH client goes away, the guest timeout sends TERM and this queues the stop.
-    trap 'systemctl --no-block stop postgresql.target postgresql.service' EXIT
+    trap 'systemctl --no-block stop postgresql.target postgresql-setup.service postgresql.service' EXIT
 fi
 TERRACE_BACKUP_CAPTURE_REHEARSAL=1 terrace-backup run primary >/dev/null
 """
@@ -195,7 +212,8 @@ for unit in "${services[@]}"; do
     [[ $(systemctl show "$unit" -p MainPID --value) == 0 ]]
     [[ $(systemctl show "$unit" -p ControlPID --value) == 0 ]]
 done
-[[ -z $(systemctl list-jobs --no-legend --plain "${timers[@]}" "${services[@]}") ]]
+jobs=$(systemctl list-jobs --no-legend --plain "${timers[@]}" "${services[@]}")
+[[ -z $jobs ]]
 printf 'terrace-active-holds-v1\n'
 """
 
@@ -356,10 +374,16 @@ class PairHosts:
         if input_file is not None:
             argv = private_stdin(argv, *input_file, python=self.cfg.python)
         outcome = self.runner.run(argv, remote + 16, label="production host SSH", cwd=call.directory,
-                                  env=self.cfg.child_env(), grace=5, interrupted=call.interrupted)
+                                  env=self.cfg.child_env(), grace=5, interrupted=call.interrupted, stdout_only=True)
         if outcome.reason == "interrupted":
             raise InterruptedError
         self._remaining(call)
+        if outcome.code != 0:
+            # Never persist SSH output. Only retain a line reported by our fixed shell or app probe.
+            line = re.search(rb"(?:^|\n)terrace-(guest|probe)-line ([1-9][0-9]{0,3})\n$", outcome.output)
+            if line:
+                self._journal(call, f"production-pair-{host.phase}-{host.role}-{call.step}-failure.json",
+                              {"source": line[1].decode("ascii"), "line": int(line[2])})
         pair.require(outcome.code == 0 and outcome.reason is None and outcome.gone
                      and self._installed(call, host, endpoint.address) == before, "production host SSH failed")
         return outcome.output
@@ -451,6 +475,8 @@ fi
             timers = tuple(unit for unit in units if unit.endswith(".timer"))
             services = tuple(unit for unit in units if unit not in timers)
             self._ssh(call, endpoint, QUIESCE, timers, seconds=20)
+            if role == "app":
+                self._ssh(call, endpoint, VERIFY_IDENTITY, seconds=15)
             self._ssh(call, endpoint, QUIESCE, services, seconds=35)
             self._read_hold(call, endpoint, units=units)
         quiesced_at = int(self.now())

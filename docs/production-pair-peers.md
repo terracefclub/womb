@@ -27,8 +27,12 @@ private Linux network namespace. Each daemon has its own state, LocalAPI
 socket and SOCKS proxy. The bridge sends TLS unchanged to the relay and
 each daemon validates it against the reviewed CA. Only the synthetic
 relay hostname resolves through the temporary hosts file mounted inside
-the unit. The isolated clients install no builder-wide routes or DNS
-settings.
+the unit. The unit hides the host name-service cache and checks that only
+loopback is present before starting the clients. The test-only Tailscale
+network-up flag allows control login in that isolated namespace. The CLI
+and daemon use their distinct executable names even when Nix packages
+them as links to one binary. The clients install no builder-wide routes
+or DNS settings.
 
 On the original relay, the adapter enrolls three disposable tagged peers
 with individually scoped, short-lived enrollment keys. Those keys stay

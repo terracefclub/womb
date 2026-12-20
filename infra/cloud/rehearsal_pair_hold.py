@@ -151,7 +151,7 @@ class PairHoldVerifier:
         budget = min(SSH_SECONDS, call.deadline - call.monotonic() - STOP_ALLOWANCE)
         pair.require(budget > 0, "original hold SSH budget exhausted")
         result = self.runner.run(argv, budget, label="read original writer hold", cwd=call.directory,
-                                 env=self.cfg.child_env(), grace=5, interrupted=call.interrupted)
+                                 env=self.cfg.child_env(), grace=5, interrupted=call.interrupted, stdout_only=True)
         if result.reason == "interrupted" or call.interrupted():
             raise InterruptedError
         pair.require(result.code == 0 and result.reason is None and result.gone

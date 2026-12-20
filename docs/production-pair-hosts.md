@@ -31,7 +31,9 @@ operation. The replacement witness must read the restored content and
 exercise the same memberships and peer identity using the fresh endpoints.
 
 The adapter stops the original timers, ingress and writers through systemd
-and checks their stopped states. PostgreSQL remains available for the app's
+and checks their stopped states. After stopping the timers it runs a final
+Keycloak readiness check. A failure blocks capture even if the earlier
+synthetic sign-in succeeded. PostgreSQL and its setup unit stay up for the app's
 read-only final dump, with the app-facing writers held. Its native
 `terrace-backup run primary` is bounded over SSH. The controller stops
 PostgreSQL before publishing the hold. The relay's final backup runs with

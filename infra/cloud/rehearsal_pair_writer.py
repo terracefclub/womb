@@ -317,6 +317,7 @@ def main(argv=None):
         nonlocal interrupted
         interrupted = True
 
+    args = None
     try:
         args, extra = parser.parse_known_args(argv)
         require(not extra and sys.platform == "linux", "writer arguments or operating system rejected")
@@ -324,7 +325,13 @@ def main(argv=None):
             signal.signal(sig, stop)
         writer = PairWriter(args.config_path, args.config_sha256, driver.Runner())
         writer._child(args.phase, args.action, args.deadline, args.review_sha256, lambda: interrupted)
-    except (Exception, KeyboardInterrupt):
+    except (Exception, KeyboardInterrupt) as exc:
+        if args is not None:
+            try:
+                directory = lease.private_directory(Path(args.config_path).parent)
+                lease.write_private(directory / f"{args.phase}-{args.action}-failure.json", pair.failure_site(exc))
+            except (OSError, ValueError):
+                pass
         print("Production pair writer failed. Inspect protected evidence and retain expiry.", file=sys.stderr)
         return 1
     return 0

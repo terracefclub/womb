@@ -7,6 +7,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import sys
+import rehearsal_lease_driver as driver
 import time
 import unittest
 from types import SimpleNamespace
@@ -86,6 +88,21 @@ class RepositoryTest(unittest.TestCase):
         self.adapter=repository.PairRepository(self.endpoint, self.credentials, self.runner, Path("/nix/bin/restic"))
 
     def tearDown(self): self.temp.cleanup()
+
+    def test_restic_json_uses_only_stdout_and_still_requires_success(self):
+        program = self.root / "restic"
+        adapter = repository.PairRepository(self.endpoint, self.credentials, driver.Runner(), program)
+        call = pair.Call(SimpleNamespace(run=self.run, pair_run=self.pairrun), self.endpoint_dir,
+                         "initialize-storage", 20, lambda: False, time.monotonic() + 20, time.monotonic)
+        for code in (0, 1):
+            program.write_text(f"#!{sys.executable}\nimport sys\nprint('diagnostic', file=sys.stderr)\n"
+                               f"print('[]')\nsys.exit({code})\n")
+            program.chmod(0o700)
+            if code:
+                with self.assertRaises(pair.Refused):
+                    adapter._restic(call, self.credentials[0], ["snapshots", "--json"])
+            else:
+                self.assertEqual(adapter._restic(call, self.credentials[0], ["snapshots", "--json"]), b"[]\n")
 
     def test_init_empty_role_repos_and_bind_configs_to_snapshot(self):
         pairdir=self.root/self.pairrun; pairdir.mkdir(mode=0o700)

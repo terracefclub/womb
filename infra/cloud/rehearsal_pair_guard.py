@@ -107,14 +107,14 @@ class PairGuard:
                 and digest(manifest["baseline"]) == self.plan.baseline_sha256, "pair lease scope drift")
         return manifest
 
-    def _command(self, call, argv, *, stopping=False):
+    def _command(self, call, argv, *, stopping=False, foreground=True):
         if call.interrupted():
             raise InterruptedError
         # Reserve time for the supervisor to terminate and reap the child group.
         remaining = call.deadline - call.monotonic() - 25
         require(remaining > 0, "insufficient pair command budget")
         result = self.runner.run(argv, remaining, label=call.step, cwd=call.directory, env=self.cfg.child_env(),
-                                 grace=5, interrupted=call.interrupted)
+                                 grace=5, interrupted=call.interrupted, foreground=foreground)
         if result.reason == "interrupted":
             raise InterruptedError
         # A --collect unit can disappear between the status read and stop.

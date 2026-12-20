@@ -278,6 +278,18 @@ class ProductionPairTest(unittest.TestCase):
         self.assertFalse(fixture.helper.exists())
         self.assertEqual(fixture.unrelated.read_text(), "retain")
 
+    def test_failure_site_keeps_protected_cause_locations_without_values(self):
+        try:
+            try:
+                pair.require(False, "private cause")
+            except pair.Refused:
+                raise pair.Refused("private wrapper") from None
+        except pair.Refused as exc:
+            exc.__context__.__context__ = exc
+            self.assertEqual(pair.failure_site(exc), [
+                ["rehearsal_production_pair.py", pair.require.__code__.co_firstlineno + 2],
+            ])
+
     def test_happy_path_recovers_real_fixture_and_retains_snapshots(self):
         fixture = self.fixture()
         result = fixture.execute()

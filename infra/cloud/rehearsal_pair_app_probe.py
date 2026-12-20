@@ -309,7 +309,7 @@ def private_listeners():
         address, _, port = fields[3].rpartition(":")
         if port.isdecimal() and int(port) in listeners:
             listeners[int(port)].append(address.strip("[]"))
-    return all(addresses and all(address in ("127.0.0.1", "::1") for address in addresses)
+    return all(addresses and all(address in ("127.0.0.1", "::1", "::ffff:127.0.0.1") for address in addresses)
                for addresses in listeners.values())
 
 
@@ -345,7 +345,8 @@ def run(mode):
                                         json.dumps(event_document("Denied synthetic edit", SLUG + "-denied")).encode(),
                                         {"Content-Type": "application/json", "Origin": "https://wrong.terrace.invalid"})
     no_store(headers)
-    require(status == 403 and private_listeners())
+    require(status == 403)
+    require(private_listeners())
     member_id = psql("select u.id from user_entity u join realm r on r.id=u.realm_id "
                      "where r.name='terrace' and u.username='local-member' and u.email_verified and u.enabled")
     require(re.fullmatch(r"[0-9a-f-]{36}", member_id))
@@ -362,6 +363,14 @@ if __name__ == "__main__":
         signal.signal(name, interrupted)
     try:
         print(json.dumps(run(sys.argv[1]), sort_keys=True))
-    except BaseException:
-        # Requests, responses, handoff paths and command errors are private.
+    except BaseException as error:
+        # Only report a location within this probe. Requests and command output are private.
+        frame = error.__traceback__
+        location = None
+        while frame is not None:
+            if frame.tb_frame.f_globals is globals() and frame.tb_frame.f_code is not require.__code__:
+                location = frame.tb_lineno
+            frame = frame.tb_next
+        if location:
+            print(f"terrace-probe-line {location}")
         raise SystemExit("Synthetic app witness failed") from None

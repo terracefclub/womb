@@ -30,7 +30,7 @@ from rehearsal_lease import (  # noqa: E402
 NIX_SHA = "0c3960a9792331a22081c3c7a5d8465db9b17c50b3acdf18587fa4c6f2cb1158"
 NIX_STORE = "/nix/store/irfrbndi76zhkvqsfhmsn4a99iafck29-nix-2.35.2/bin/nix-store"
 NIX_SERVE = "/run/terrace-rescue-nix-serve"
-TARGET_COPY_SECONDS = {"app": 1800, "relay": 420}
+TARGET_COPY_SECONDS = {"app": 1800, "relay": 720}
 MAX_FACTS = 65536
 DISK = re.compile(r"/dev/(?:sd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme[0-9]+n[0-9]+)")
 BY_ID = re.compile(r"/dev/disk/by-id/[A-Za-z0-9][A-Za-z0-9_.:+-]{0,220}")

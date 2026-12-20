@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -17,6 +18,7 @@ from unittest.mock import patch
 import rehearsal_apply as apply
 import rehearsal_lease as lease
 import rehearsal_lease_driver as driver
+import rehearsal_pair_install as installer
 import rehearsal_pair_storage_lease as storage
 import rehearsal_production_pair as pair
 from test_rehearsal_apply import create_foundation, create_host, digest, saved_plan, HOSTS
@@ -212,6 +214,17 @@ class StorageLeaseTests(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         return Fixture(Path(scratch.name).resolve())
 
+    def test_storage_writer_entrypoint_registers_signals_before_preview(self):
+        previous = os.umask(0o077)
+        self.addCleanup(os.umask, previous)
+        with (patch.object(storage.sys, "platform", "linux"), patch("signal.signal") as register,
+              patch.object(storage, "StorageLease") as constructor):
+            code = storage.main(["/test/config.json", "a" * 64, "foundation", "preview", "900"])
+            self.assertEqual(code, 0)
+            self.assertEqual([row.args[0] for row in register.call_args_list], list(pair.SIGNALS))
+            constructor.return_value._writer.assert_called_once()
+            self.assertEqual(constructor.return_value._writer.call_args.args[:4], ("foundation", "preview", 900, None))
+
     def test_signed_storage_acquisition_and_exact_cleanup(self):
         fixture = self.fixture()
         with fixture.isolated():
@@ -235,6 +248,92 @@ class StorageLeaseTests(unittest.TestCase):
                                                        "firewalls": [8], "ssh_keys": [9]})
             self.assertFalse(fixture.armed)
             self.assertEqual(fixture.api.inventory(), inventory())
+
+    def test_stock_proof_can_cross_initial_binding_age(self):
+        fixture = self.fixture()
+        run = fixture.run
+        wall = START
+        refreshed = threading.Event()
+        stop_refresh = threading.Event()
+
+        def slow_stock(argv, budget, **kwargs):
+            nonlocal wall
+            if "refresh-binding" in argv:
+                self.assertFalse(kwargs["foreground"])
+                config, sha, phase, action, deadline = argv[-5:]
+                self.assertEqual((config, sha, phase, action),
+                                 (str(fixture.path), fixture.lease.sha, "original", "refresh-binding"))
+                self.assertLessEqual(budget, storage.BINDING_OBSERVATION_SECONDS)
+                if refreshed.is_set():
+                    self.assertTrue(stop_refresh.wait(2))
+                    return driver.Outcome(0, b"")
+                wall = START + 100
+                child = storage.StorageLease(config, sha, fixture)
+                child._refresh_binding(child._call("start", float(deadline), kwargs["interrupted"]))
+                refreshed.set()
+                return driver.Outcome(0, b"")
+            if "--pin-proof" in argv:
+                self.assertGreater(budget, storage.rescue.BINDING_MAX_AGE)
+                self.assertLessEqual(budget, storage.STOCK_PROOF_SECONDS)
+                self.assertTrue(refreshed.wait(2))
+                wall = START + storage.rescue.BINDING_MAX_AGE + 10
+                stop_refresh.set()
+            return run(argv, budget, **kwargs)
+
+        with (fixture.isolated(), patch.object(storage.time, "time", lambda: wall),
+              patch.object(fixture, "run", slow_stock), patch.object(installer, "REFRESH_SECONDS", 0.05)):
+            endpoint = fixture.lease.start(time.monotonic() + 1600, lambda: False, fixture.review)
+            self.assertEqual(endpoint.server_id, 6)
+            observations = sorted(storage.rescue.read_json(path)[0]["observedAt"]
+                                  for path in fixture.directory.glob("original-relay-binding-*.json"))
+            self.assertEqual(observations, [START, START + 100, wall])
+
+    def test_stock_refresh_failure_cancels_proof_and_cleans_exact_lease(self):
+        fixture = self.fixture()
+        run = fixture.run
+        observe = storage.apply.observe_server
+
+        def drift(api, directory, manifest, phase, role):
+            binding = observe(api, directory, manifest, phase, role)
+            if list(directory.glob("original-relay-binding-*.json")):
+                binding["ipv4"] = "8.8.4.4"
+            return binding
+
+        def failing_stock(argv, budget, **kwargs):
+            if "refresh-binding" in argv:
+                config, sha, _, _, deadline = argv[-5:]
+                child = storage.StorageLease(config, sha, fixture)
+                with self.assertRaisesRegex(pair.Refused, "binding changed"):
+                    child._refresh_binding(child._call("start", float(deadline), kwargs["interrupted"]))
+                return driver.Outcome(1, b"")
+            if "--pin-proof" in argv:
+                limit = time.monotonic() + 2
+                while not kwargs["interrupted"]() and time.monotonic() < limit:
+                    time.sleep(0.01)
+                self.assertTrue(kwargs["interrupted"]())
+                return driver.Outcome(1, b"", reason="interrupted")
+            return run(argv, budget, **kwargs)
+
+        with (fixture.isolated(), patch.object(storage.apply, "observe_server", drift),
+              patch.object(fixture, "run", failing_stock), patch.object(installer, "REFRESH_SECONDS", 0.05)):
+            with self.assertRaisesRegex(pair.Refused, "provider binding refresh failed"):
+                fixture.lease.start(time.monotonic() + 1600, lambda: False, fixture.review)
+            self.assertEqual(len(list(fixture.directory.glob("original-relay-binding-*.json"))), 1)
+            self.assertFalse((fixture.directory / storage.EXPOSED).exists())
+            self.assertEqual(fixture.api.inventory(), inventory())
+            self.assertFalse(fixture.armed)
+
+    def test_stale_binding_cannot_be_renewed_after_freshness_lapses(self):
+        fixture = self.fixture()
+        with fixture.isolated():
+            fixture.lease.start(time.monotonic() + 1600, lambda: False, fixture.review)
+            prefix = "original-relay-binding-*.json"
+            before = set(fixture.directory.glob(prefix))
+            stale = START + storage.rescue.BINDING_MAX_AGE + 1
+            with (patch.object(storage.time, "time", return_value=stale),
+                  self.assertRaisesRegex(storage.rescue.Rejected, "expired or stale")):
+                fixture.lease._refresh_binding(fixture.lease._call("start", time.monotonic() + 60, lambda: False))
+            self.assertEqual(set(fixture.directory.glob(prefix)), before)
 
     def test_foreign_signature_and_lost_ack_both_fail_closed(self):
         for lost in (False, True):

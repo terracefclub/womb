@@ -14,7 +14,7 @@ from rehearsal_pair_storage_lease import CLEANUP_BUDGET, START_BUDGET, StorageEn
 
 RESULT = "production-pair-session-result.json"
 SFTP_SETUP_SECONDS = 150
-COMPOSE_SECONDS = 120
+COMPOSE_SECONDS = 1200
 MIN_COMPOSE_SECONDS = 60
 PURGE_SECONDS = 110
 AUDIT_SECONDS = 80
@@ -150,11 +150,13 @@ class PairSession:
                             observed = sftp.purge(call, witness, synthetic_only=True)
                             self._witness(endpoint, observed, pin_sha, purged=True)
                             result["filePurgeVerified"] = True
-                        except (Exception, KeyboardInterrupt, SystemExit):
+                        except (Exception, KeyboardInterrupt, SystemExit) as exc:
+                            result.setdefault("failedSites", {})["purge-storage"] = pair.failure_site(exc)
                             result["storagePurgeFailed"] = True
                     self.storage.cleanup(deadline, self._interrupted, purge_verified=result["filePurgeVerified"],
                                          discard_synthetic_host=endpoint is not None)
-                except (Exception, KeyboardInterrupt, SystemExit):
+                except (Exception, KeyboardInterrupt, SystemExit) as exc:
+                    result.setdefault("failedSites", {})["cleanup-storage"] = pair.failure_site(exc)
                     cleanup_failures.append("cleanup-storage")
             else:
                 cleanup_failures.append("storage-manifest-unavailable")
@@ -162,7 +164,8 @@ class PairSession:
         try:
             self.storage.audit_initial(self.monotonic() + AUDIT_SECONDS, self._interrupted)
             result["initialBaselineVerified"] = True
-        except (Exception, KeyboardInterrupt, SystemExit):
+        except (Exception, KeyboardInterrupt, SystemExit) as exc:
+            result.setdefault("failedSites", {})["audit-initial-baseline"] = pair.failure_site(exc)
             cleanup_failures.append("audit-initial-baseline")
 
     def run(self):
@@ -203,7 +206,8 @@ class PairSession:
             except (KeyboardInterrupt, InterruptedError):
                 self.cancelled = True
                 result["failedStep"] = step
-            except (Exception, SystemExit):
+            except (Exception, SystemExit) as exc:
+                result.setdefault("failedSites", {})[step] = pair.failure_site(exc)
                 result["failedStep"] = step
             finally:
                 self.cleaning = True

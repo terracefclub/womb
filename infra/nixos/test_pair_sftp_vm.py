@@ -1,10 +1,12 @@
-"""Exercise the actual pair storage admin and key-level SFTP on isolated stock Debian."""
+"""Exercise production repository initialization and key-level SFTP on isolated stock Debian."""
 
 import argparse
 from functools import partial
 import hashlib
+import json
 import os
 from pathlib import Path
+import re
 import secrets
 import signal
 import subprocess
@@ -22,6 +24,60 @@ LOOPBACK = "127.0.0.1"
 PROBE = "terrace-pair-test"
 REPO_FILE = "storage-probe.bin"
 SHELL_TOKEN = "pair-sftp-shell-command-ran"
+
+
+class RepositoryRunner:
+    """Route the production child commands to the isolated guest's SSH port."""
+
+    def __init__(self, args, run, runner, facts):
+        self.args = args
+        self.run_prefix = run[:8]
+        self.runner = runner
+        self.facts = facts
+
+    def run(self, argv, timeout, **kwargs):
+        argv = list(argv)
+        alias = f"-oHostKeyAlias={LOOPBACK}"
+        account = rf"tr-(app|relay)-w-{self.run_prefix}@127\.0\.0\.1"
+        if argv[0] == self.args.restic:
+            repo_arg = argv.index("--repo") + 1
+            ssh_arg = argv.index("--option") + 1
+            match = re.fullmatch(rf"sftp://{account}:22/repository/\1", argv[repo_arg])
+            install.require(match is not None and argv[ssh_arg].startswith("sftp.args="),
+                            "unexpected production Restic transport")
+            role = match[1]
+            operation = argv[repo_arg + 1]
+            install.require(operation in ("init", "snapshots"), "unexpected production Restic command")
+            argv[repo_arg] = argv[repo_arg].replace(f"{LOOPBACK}:22/", f"{LOOPBACK}:{self.args.port}/", 1)
+            argv[ssh_arg] += " " + alias
+        else:
+            install.require(argv[0] == self.args.sftp and "-b" in argv, "unexpected production SFTP command")
+            match = re.fullmatch(account, argv[-1])
+            install.require(match is not None, "unexpected production SFTP endpoint")
+            role = match[1]
+            batch = Path(argv[argv.index("-b") + 1]).read_text()
+            if batch == f"@cd /repository/{role}\n@ls -1a\n":
+                operation = "list"
+            else:
+                install.require(batch.startswith(f"get /repository/{role}/config "),
+                                "unexpected production SFTP batch")
+                operation = "read-config"
+            argv[1:1] = ["-P", str(self.args.port), alias]
+        summary = {"role": role, "operation": operation}
+        self.facts["repositoryCommand"] = summary
+        result = self.runner.run(argv, timeout, **kwargs)
+        summary.update(status=result.code, stopReason=result.reason, reaped=result.gone)
+        if operation == "snapshots":
+            try:
+                body = json.loads(result.output)
+            except (UnicodeDecodeError, ValueError):
+                summary["stdoutShape"] = "invalid-json"
+            else:
+                summary["stdoutShape"] = "array" if type(body) is list else "non-array-json"
+            diagnostic = getattr(result, "stderr", b"") or b""
+            summary["stderrPresent"] = bool(diagnostic)
+            summary["sshDiagnostic"] = b"subprocess ssh:" in diagnostic
+        return result
 
 
 def helper_from(path, sha256):
@@ -97,6 +153,44 @@ def verify_role(args, directory, role, writer, reader):
                     "denied reader operation changed repository state")
 
 
+def initialize_repositories(args, directory, run, expires, pin, writers, readers, facts):
+    from rehearsal_lease_driver import Runner
+    from rehearsal_pair_repository import PairRepository, RECEIPT, RoleCredential
+    import rehearsal_production_pair as pair
+
+    workspace = directory / run
+    workspace.mkdir(mode=0o700)
+    known_hosts = workspace / "known-hosts"
+    stock.private_text(known_hosts, pin)
+    endpoint = SimpleNamespace(run=run, host=LOOPBACK, expires_at=expires, known_hosts=known_hosts)
+    credentials = []
+    for role in ROLES:
+        username = f"tr-{role}-w-{run[:8]}"
+        password = workspace / f"{role}-repository-password"
+        stock.private_text(password, secrets.token_hex(32) + "\n")
+        credentials.append(RoleCredential(role, username, run, LOOPBACK, writers[role], password,
+                                          known_hosts, f"repository/{role}"))
+    adapter = PairRepository(endpoint, credentials, RepositoryRunner(args, run, Runner(), facts),
+                             args.restic, sftp=args.sftp)
+    plan = SimpleNamespace(run=run, pair_run="a2" * 16)
+    call = pair.Call(plan, workspace, "initialize-storage", 135, lambda: False,
+                     time.monotonic() + 135, time.monotonic)
+    configs = adapter.initialize(call)
+    receipt = pair.private_json(workspace, RECEIPT)
+    install.require(set(configs) == set(ROLES) and len(set(configs.values())) == 2
+                    and receipt["pairRun"] == plan.pair_run and receipt["storageRun"] == run
+                    and receipt["host"] == LOOPBACK and receipt["hostPinSha256"] == hashlib.sha256(pin.encode()).hexdigest()
+                    and receipt["repositoryConfigSha256"] == configs, "production repository receipt differs")
+    facts["repositoriesInitialized"] = True
+    for role in ROLES:
+        target = f"{role}-reader-restic-config"
+        sftp(args, directory, readers[role], f"tr-{role}-w-{run[:8]}",
+             f"get /repository/{role}/config {target}", allowed=True)
+        install.require(hashlib.sha256((directory / target).read_bytes()).hexdigest() == configs[role],
+                        "reader Restic configuration differs from initialization receipt")
+    facts["readerConfigsMatch"] = True
+
+
 def exercise(args, directory, module, facts):
     nonce = secrets.token_hex(32)
     stock.private_text(directory / f"{stock.PREFIX}-bootstrap-nonce", nonce + "\n")
@@ -131,8 +225,9 @@ def exercise(args, directory, module, facts):
         facts["stockPinned"] = True
         run = stock.FIXTURE_RUN
         expires = int(time.time()) + 600
+        pin = f"{LOOPBACK} ssh-ed25519 {public}\n"
         endpoint = SimpleNamespace(run=run, host=LOOPBACK, expires_at=expires, admin_identity=operator,
-                                   known_hosts=f"{LOOPBACK} ssh-ed25519 {public}\n".encode())
+                                   known_hosts=pin.encode())
         call = SimpleNamespace(plan=SimpleNamespace(run=run, expires_at=expires), deadline=time.monotonic() + 180,
                                monotonic=time.monotonic, interrupted=lambda: False)
         bound = partial(module._ssh_execute, port=args.port)
@@ -142,6 +237,8 @@ def exercise(args, directory, module, facts):
         witness = storage.prepare(call)
         facts["prepared"] = True
         try:
+            facts["stage"] = "initialize-repositories"
+            initialize_repositories(args, directory, run, expires, pin, writers, readers, facts)
             stock.private_text(directory / "shared-probe", "synthetic cross-role containment probe\n")
             for role in ROLES:
                 facts["stage"] = f"role-{role}"
@@ -192,7 +289,7 @@ def main():
     parser.add_argument("--helper", required=True, type=Path)
     parser.add_argument("--helper-sha256", required=True)
     parser.add_argument("--port", required=True, type=int)
-    for name in ("qemu", "qemu-img", "mkfs-vfat", "mcopy", "ovmf-code", "ovmf-vars", "ssh", "sftp"):
+    for name in ("qemu", "qemu-img", "mkfs-vfat", "mcopy", "ovmf-code", "ovmf-vars", "ssh", "sftp", "restic"):
         parser.add_argument("--" + name, required=True)
     args = parser.parse_args()
     facts = {"stage": "inputs"}
@@ -211,7 +308,7 @@ def main():
                 install.require(facts["baseUnchanged"], "base image changed")
         facts["stage"] = "complete"
         install.write_private(output / "pair-sftp-vm.json", facts)
-        print("Stock Debian SFTP role authorization and purge verified. The isolated guest is off.")
+        print("Stock Debian Restic initialization, SFTP role authorization and purge verified. The isolated guest is off.")
         return 0
     except (Exception, KeyboardInterrupt):
         import traceback

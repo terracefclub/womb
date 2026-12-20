@@ -83,6 +83,13 @@ class PeerTests(unittest.TestCase):
                     with self.assertRaisesRegex(pair.Refused, "unauthorized peer"):
                         peers.access_checks("100.64.0.2")
 
+    def test_headscale_only_accepts_unambiguous_positive_integer_ids(self):
+        self.assertEqual(peers.headscale_id("42"), 42)
+        self.assertEqual(peers.headscale_id(42), 42)
+        for invalid in (None, True, 1.0, -1, 0, "0", "01", "+1", "1.0", " 1", 2**64, str(2**64)):
+            with self.assertRaises(pair.Refused):
+                peers.headscale_id(invalid)
+
     def test_offline_nodes_unexpected_tags_key_and_address_fail_closed(self):
         local, rows = peer_observation()
         self.assertEqual(set(peers.qualify_nodes(rows, local)), set(peers.NAMES))
@@ -115,7 +122,7 @@ class PeerTests(unittest.TestCase):
                 adapter._unit(call, "original-clients", [sys.executable, "fixture", str(directory / "hosts")],
                               private=True)
                 invocation = run.call_args.args[1]
-                for option in ("--property=PrivateNetwork=yes", "--property=RuntimeMaxSec=180",
+                for option in ("--property=InaccessiblePaths=-/run/nscd", "--property=PrivateNetwork=yes", "--property=RuntimeMaxSec=180",
                                "--property=KillMode=control-group", "--property=LimitCORE=0",
                                "--property=CapabilityBoundingSet=CAP_NET_BIND_SERVICE"):
                     self.assertIn(option, invocation)
@@ -149,9 +156,11 @@ class PeerTests(unittest.TestCase):
                     return controls[0]
                 if "nodes list" in command:
                     node_read_count += 1
+                    if node_read_count == 2:
+                        return json.dumps([{**row, "online": False} for row in rows]).encode()
                     return b"[]" if node_read_count == 1 else json.dumps(rows).encode()
                 if "preauthkeys create" in command:
-                    row = {"id": len(keys) + 1, "key": "k" * 36}
+                    row = {"id": str(len(keys) + 1), "key": "k" * 36}
                     keys.append(row)
                     return json.dumps(row).encode()
                 if "preauthkeys list" in command:

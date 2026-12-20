@@ -99,6 +99,37 @@ STOP_ALLOWANCE = 25
 REFRESH_SECONDS = 40
 
 
+@contextmanager
+def refresh_binding(interrupted, refresh):
+    """Maintain provider authority alongside one bounded installer or proof child."""
+    stopping = threading.Event()
+    failed = threading.Event()
+
+    def abort():
+        return failed.is_set() or interrupted()
+
+    def worker():
+        try:
+            while not stopping.wait(REFRESH_SECONDS):
+                refresh(lambda: stopping.is_set() or abort())
+        except Exception:
+            if not stopping.is_set() and not interrupted():
+                failed.set()
+
+    thread = threading.Thread(target=worker, name="pair-binding-refresh")
+    thread.start()
+    try:
+        yield abort
+    except InterruptedError:
+        require(not failed.is_set(), "provider binding refresh failed")
+        raise
+    finally:
+        stopping.set()
+        thread.join(STOP_ALLOWANCE)
+        require(not thread.is_alive(), "provider binding refresher did not stop")
+    require(not failed.is_set(), "provider binding refresh failed")
+
+
 @dataclass(frozen=True)
 class InstallTarget:
     outputs: Path
@@ -209,35 +240,11 @@ class PairInstaller:
                     "provider install binding changed")
         return current
 
-    @contextmanager
     def _refresh(self, call, host, creds):
-        stopping = threading.Event()
-        failed = threading.Event()
+        def refresh(abort):
+            self._fresh_binding(call, host, creds, abort=abort, foreground=False)
 
-        def abort():
-            return failed.is_set() or call.interrupted()
-
-        def refresh():
-            try:
-                while not stopping.wait(REFRESH_SECONDS):
-                    self._fresh_binding(call, host, creds, abort=lambda: stopping.is_set() or abort(),
-                                        foreground=False)
-            except Exception:
-                if not stopping.is_set():
-                    failed.set()
-
-        thread = threading.Thread(target=refresh, name="pair-install-binding")
-        thread.start()
-        try:
-            yield abort
-        except InterruptedError:
-            require(not failed.is_set(), "provider install binding refresh failed")
-            raise
-        finally:
-            stopping.set()
-            thread.join(STOP_ALLOWANCE)
-            require(not thread.is_alive(), "provider install binding refresher did not stop")
-        require(not failed.is_set(), "provider install binding refresh failed")
+        return refresh_binding(call.interrupted, refresh)
 
     def _boot(self, call, host, creds):
         unit = boot_unit(call.plan.run, host.phase, host.role)

@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -162,6 +163,24 @@ class PairInstallTests(unittest.TestCase):
         stock.start()
         self.addCleanup(stock.stop)
         self.f = PairFixture(Path(temp.name))
+
+    def test_install_refresh_receives_its_cancellation_callback(self):
+        tick = threading.Event()
+        host = self.f.hosts[0]
+        call = Call(self.f.plan, self.f.path, "install-original-app", 60, lambda: False,
+                    time.monotonic() + 60, time.monotonic)
+
+        def observed(current, target, creds, *, abort, foreground):
+            self.assertIs(current, call)
+            self.assertIs(target, host)
+            self.assertFalse(abort())
+            self.assertFalse(foreground)
+            tick.set()
+
+        with patch.object(install, "REFRESH_SECONDS", 0.02), patch.object(self.f.adapter, "_fresh_binding", observed):
+            with self.f.adapter._refresh(call, host, []) as cancelled:
+                self.assertTrue(tick.wait(2))
+                self.assertFalse(cancelled())
 
     def test_four_roles_use_real_plan_and_independent_receipts(self):
         proofs = [self.f.dispatch(host) for host in self.f.hosts]

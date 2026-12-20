@@ -439,8 +439,9 @@ class Runner:
         self.leftovers = []
 
     def run(self, argv, timeout, *, label, foreground=True, grace=CHILD_GRACE, cwd=None, env=None,
-            interrupted=None):
-        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            interrupted=None, stdout_only=False):
+        errors = subprocess.DEVNULL if stdout_only else subprocess.STDOUT
+        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
                                    start_new_session=True, cwd=cwd, env=env)
         if foreground:
             with self.lock:
@@ -620,7 +621,7 @@ def timer_units(run):
     return [f"terrace-cloud-{run}.timer", f"terrace-cloud-{run}.service"]
 
 
-# Commands the tools run by bare name: `sudo` (rehearsal_timer.py), `ssh` and `ssh-keygen` (rescue_install.py,
+# Child PATH preflight retains `sudo` for compatibility. Guest tools need `ssh` and `ssh-keygen` (rescue_install.py,
 # stock_kexec.py, lease_install_plan.py), `nix` (rescue_install.py's `nix copy`), `bash` (the deploy tool) and `curl`
 # (the host steps' default, used only when no absolute --curl is given: nothing else calls it by name). Each must
 # resolve, as an executable file, on the children's whole PATH, which is --child-path. The bounded units get
