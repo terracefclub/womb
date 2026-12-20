@@ -15,19 +15,20 @@ selected protected routes. Never put credentials in a check. Keep private
 inventory and receipts on the trusted vantage. Review DNS, destination address,
 TLS trust and expected status before the first run.
 
-Run the full local cycle as the service account with private state and config:
+On a standalone external observer, run a probe-only cycle as the service account with private state and config:
 
 ```sh
 install -d -m 0700 /var/lib/terrace-monitor
 python3 -B tools/monitor_collect.py \
-  --monitor public-edge --scope independent \
+  --monitor edge-public --scope independent --probe-only \
   --config /etc/terrace-monitor/https-checks.json \
-  --state /var/lib/terrace-monitor/incidents.json
+  --state /var/lib/terrace-monitor/edge.json
 ```
 
-For a trusted private vantage, use `--scope private` and its separate config.
-The collector makes one bounded probe cycle, captures host health, passes a
-complete fresh receipt to the incident evaluator, and emits one JSON result.
+The standalone collector passes a fresh probe receipt to the incident evaluator
+and emits one JSON result. Host-health checks belong on a Terrace host with
+the health command installed. For a trusted private vantage, omit
+`--probe-only`, use `--scope private` and supply its separate configuration.
 Exit 0 means the cycle was evaluated; exit 2 means it could not be evaluated.
 Probe failures are represented as incident events in the JSON output. The
 caller must preserve ordering, apply a timeout, and treat a missing or malformed
@@ -36,7 +37,11 @@ result as a monitoring failure.
 ## External observer duties
 
 Run from a failure domain independent of the checked host. Choose a cadence
-that allows the probe's 45-second overall limit plus health/evaluation time.
+that exceeds the full cycle budget. The scheduler gives collection up to
+130 seconds, delivery 40 and optional publication 15. Allow time for local
+state operations and process cleanup beyond those 185 seconds. A cycle that
+runs into its next tick delays the next start by a full interval after it
+finishes. The scheduler never runs overlapping or catch-up cycles.
 Serialize cycles for a state path. Send the resulting event envelope through
 the [delivery sender](monitor-delivery.md) to an independently protected
 receiver, and require its durable receipt before considering delivery complete.
@@ -60,7 +65,8 @@ daemonize or install a service. A failed collection or delivery prints a
 generic warning, returns failure at expiry, and leaves queued events pending
 for retry on the next tick. The default cadence is 300 seconds; the shortest
 allowed cadence is 60 seconds. Choose a duration and cadence appropriate to
-the exercise, and interrupt the process if the exercise ends early.
+the exercise, and interrupt the process if the exercise ends early. For one
+immediate complete cycle, add `--once` and still pass `--expires-at`.
 
 ```sh
 python3 -B tools/monitor_schedule.py \
@@ -91,6 +97,41 @@ the watcher accepts only host-mode snapshots. Keep the checker and watcher
 on different hosts and treat an absent or stale snapshot as an outage.
 
 ## Checker heartbeat across hosts
+
+A supervised probe-only schedule can publish the heartbeat automatically.
+Add `--heartbeat-config /etc/terrace-monitor/heartbeat.json` to
+the schedule command above, with an expiry no later than the heartbeat
+pair's expiry. Keep this file, the checker certificate, its private key and
+the observer CA as mode-`0600` regular files in private mode-`0700`
+directories owned by the scheduler account. Use canonical absolute paths
+and the same active Unix window and pair-run ID on the receiving observer.
+
+```json
+{
+  "schema": 1,
+  "url": "https://observer.example:9443/v1/heartbeat",
+  "caFile": "/etc/terrace-monitor/observer-ca.pem",
+  "certFile": "/etc/terrace-monitor/checker.pem",
+  "keyFile": "/etc/terrace-monitor/checker.key",
+  "sequenceFile": "/var/lib/terrace-monitor/edge-heartbeat-sequence.json",
+  "pairRun": "0123456789abcdef0123456789abcdef",
+  "notBefore": 1760000000,
+  "expiresAt": 1760003600
+}
+```
+
+Use values for the actual pair in place of the example window and ID.
+The checker reserves each sequence durably before sending. Keep the
+sequence file and its sibling lock on the persistent checker filesystem
+across restarts, and use a new state file for a new pair. An interrupted
+or ambiguous send can leave a sequence gap. The scheduler advances the
+heartbeat only after fresh probe evaluation and durable delivery have
+completed with no pending events. An observed endpoint incident can
+still be delivered alongside proof that the checker is running.
+The heartbeat sender's subprocess uses the repository's hybrid-only
+OpenSSL profile and requires OpenSSL 3.5 or later. The receiver must
+be operated separately under the corresponding profile.
+
 
 Use the heartbeat transport to verify that a synthetic checker can reach a
 separate observer. Provision an observer server certificate with a DNS SAN
@@ -125,7 +166,7 @@ OPENSSL_CONF="$PWD/tools/monitor-heartbeat-openssl.cnf" \
   --not-before "$NOT_BEFORE" --expires-at "$EXPIRES_AT"
 ```
 
-On the checker, write a private JSON payload containing exactly `schema`
+For a standalone transport check without the scheduler, write a private JSON payload containing exactly `schema`
 (integer 1), `monitor`, `pair_run`, `sequence` (strictly increasing positive
 integer), and `observed_at` (current Unix seconds). Persist the sequence across
 checker restarts for the active run. The sender rejects malformed payloads before opening a connection. Submit the
@@ -143,8 +184,12 @@ Exit 0 and the matching accepted sequence acknowledge durable observer state.
 After an ambiguous send outcome, continue with a new sequence. Repeating a
 sequence is rejected even if a previous receipt was lost. Use the observer's
 local `monitor_heartbeat.evaluate_heartbeat` against that state with the same
-scope and window. Set `max_age` above the checker cadence plus the expected
-clock skew and delivery time. Treat missing, invalid, future, and stale state
+scope and window. For a 300-second cadence allow a 600-second `max_age`
+to cover variation in cycle duration and clock skew. Run the [observer
+CLI](monitor-heartbeat.md) once a minute and deliver its pending watch
+events even on ticks with no transitions. With timely polling, detection
+takes up to the age limit plus one poll interval from the last timestamp.
+Allow additional time for delivery and monitor the receiver independently. Treat missing, invalid, future, and stale state
 during the active window as failures. The listener exits when the active window expires.
 Stop the supervised listener if the exercise ends earlier and retire the synthetic
 certificates through the operator's credential process.
@@ -178,8 +223,18 @@ nix build --impure --no-link --file platform/monitor-heartbeat-check.nix
 The proof generates synthetic TLS credentials at runtime. It requires a verified
 mTLS connection to the observer with TLS 1.3 and the process-local profile on
 both peers. It verifies the negotiated group and both rejection cases, then
-powers off the checker VM and observes the heartbeat become stale. After the checker restarts, a higher
-sequence restores freshness. A classical-only server with the same certificate
+runs the actual scheduler against a TLS fixture. Two successive HTTP 503
+responses and a return to 204 must yield one probe incident and one recovery.
+The checker delivers these over HTTPS with a separate synthetic credential.
+The heartbeat stays fresh throughout the probe failure.
+
+After powering off the checker,
+the observer detects a stale heartbeat, queues one opening and delivers it to a
+loopback HTTPS sink. It repeats the stale observation to test deduplication.
+The checker restarts with the same sequence file. The next scheduled cycle
+restores freshness. The observer delivers one recovery and checks all four events
+in the private SQLite ledger and an empty watch queue. The checker publishes
+only after its own queue drains. A classical-only server with the same certificate
 then confirms that the Python checker refuses the connection during key
 exchange. The test stops the listener, checks that its port
 has closed, removes the guest fixture directories, and lets the test driver

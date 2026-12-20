@@ -36,7 +36,7 @@ def signal_group(pid, signum):
 
 
 def bounded_run(command, *, deadline, wall_deadline, monotonic=time.monotonic,
-                wall=time.time, timeout=MAX_WINDOW, stopped=lambda: False):
+                wall=time.time, timeout=MAX_WINDOW, stopped=lambda: False, env=None):
     limit = min(deadline, monotonic() + timeout)
 
     def budget():
@@ -48,7 +48,7 @@ def bounded_run(command, *, deadline, wall_deadline, monotonic=time.monotonic,
 
     budget()
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, start_new_session=True)
+                               stderr=subprocess.DEVNULL, start_new_session=True, env=env)
     try:
         while True:
             try:
@@ -72,6 +72,7 @@ def cycle(args, *, deadline, wall_deadline, monotonic=time.monotonic, wall=time.
     def invoke(command, timeout):
         return bounded_run(command, deadline=deadline, wall_deadline=wall_deadline,
                            monotonic=monotonic, wall=wall, timeout=timeout, stopped=stopped)
+    started_at = int(wall())
     collect = [sys.executable, "-B", str(COLLECT), "--monitor", args.monitor,
                "--state", str(args.state), "--scope", args.scope, "--config", str(args.probes)]
     if getattr(args, "probe_only", False):
@@ -90,8 +91,20 @@ def cycle(args, *, deadline, wall_deadline, monotonic=time.monotonic, wall=time.
                 "--config", str(args.delivery)]
     try:
         delivered = invoke(delivery, 40)
-        return collected and delivered.returncode == 0
-    except (OSError, subprocess.SubprocessError, TimeoutError):
+        if not collected or delivered.returncode != 0:
+            return False
+        heartbeat = getattr(args, "heartbeat", None)
+        if heartbeat is None:
+            return True
+        check_stop(stopped)
+        from monitor_publish import prepared_send
+
+        with prepared_send(heartbeat, args.monitor, args.state, started_at, wall) as (command, env):
+            result = bounded_run(command, deadline=deadline,
+                                 wall_deadline=min(wall_deadline, heartbeat["expiresAt"]),
+                                 monotonic=monotonic, wall=wall, timeout=15, stopped=stopped, env=env)
+        return result.returncode == 0
+    except (OSError, ValueError, TypeError, RecursionError, subprocess.SubprocessError):
         return False
 
 
@@ -132,7 +145,9 @@ def run_window(args, *, now=None, wall=None, sleep=None):
             if not cycle(args, deadline=deadline, wall_deadline=wall_deadline,
                          monotonic=now, wall=wall, stopped=stopped):
                 failures += 1
-                print("Monitoring cycle or delivery failed; pending events remain queued.", file=sys.stderr, flush=True)
+                print("Monitoring collection, delivery or heartbeat failed.", file=sys.stderr, flush=True)
+            if getattr(args, "once", False):
+                return int(failures != 0)
             next_tick += args.cadence
             if next_tick <= now():
                 next_tick = now() + args.cadence
@@ -152,13 +167,25 @@ def main(argv=None):
     parser.add_argument("--probes", required=True, type=Path)
     parser.add_argument("--delivery", required=True, type=Path)
     parser.add_argument("--ca-file", type=Path)
+    parser.add_argument("--heartbeat-config", type=Path, help="private mTLS publisher config for probe-only mode")
     parser.add_argument("--cadence", type=int, default=300)
+    parser.add_argument("--once", action="store_true", help="run one complete foreground cycle")
     parser.add_argument("--expires-at", type=int, required=True, help="absolute Unix expiry, at most seven days away")
     args = parser.parse_args(argv)
     if not 60 <= args.cadence <= MAX_CADENCE or not 1 <= args.expires_at <= 2**53 - 1:
         parser.error("cadence or expiry is outside its permitted bound")
     if args.probe_only and (args.scope != "independent" or not args.monitor.startswith("edge-")):
         parser.error("probe-only requires independent scope and an edge-* identity")
+    if args.heartbeat_config is not None:
+        if not args.probe_only:
+            parser.error("heartbeat publishing requires probe-only mode")
+        from monitor_publish import load_config
+
+        try:
+            args.heartbeat = load_config(args.heartbeat_config, args.monitor, args.state,
+                                         args.expires_at, int(time.time()))
+        except (OSError, ValueError, TypeError, RecursionError):
+            parser.error("heartbeat publisher configuration rejected")
     try:
         info = args.state.parent.stat()
         canonical = args.state.resolve()

@@ -12,6 +12,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import monitor_incidents
+import monitor_observer
+import monitor_heartbeat
 
 BASE = 1_800_000_000
 MONITOR = "fixture-app"
@@ -457,6 +459,34 @@ class IncidentTest(unittest.TestCase):
         )
         self.assertEqual((run.returncode, run.stderr), (0, ""))
         self.assertEqual(json.loads(run.stdout)["events"][0]["subject"], "host-health")
+
+
+    def test_transient_observer_opens_recovers_and_reopens_once(self):
+        heartbeat = self.scratch.resolve() / "checker.state"
+        incidents = self.scratch.resolve() / "watch.state"
+        args = type("Args", (), {"heartbeat_state": heartbeat, "incidents_state": incidents,
+                                  "monitor": MONITOR, "pair_run": "a" * 32,
+                                  "not_before": BASE, "expires_at": BASE + 100, "max_age": 10})()
+        self.assertEqual(monitor_observer.evaluate(args, now=BASE + 1), {"status": "missing", "events": 1})
+        self.assertEqual(monitor_observer.evaluate(args, now=BASE + 2), {"status": "missing", "events": 0})
+        receipt = {"schema": 1, "monitor": MONITOR, "pair_run": "a" * 32,
+                   "sequence": 1, "observed_at": BASE + 3}
+        monitor_heartbeat.accept_heartbeat(heartbeat, receipt, monitor=MONITOR, pair_run="a" * 32,
+                                           not_before=BASE, expires_at=BASE + 100, now=BASE + 3)
+        self.assertEqual(monitor_observer.evaluate(args, now=BASE + 4), {"status": "fresh", "events": 1})
+        self.assertEqual(monitor_observer.evaluate(args, now=BASE + 14), {"status": "stale", "events": 1})
+        args.pair_run = "b" * 32
+        with self.assertRaises(ValueError):
+            monitor_observer.evaluate(args, now=BASE + 15)
+
+    def test_transient_observer_does_not_page_outside_approved_window(self):
+        args = type("Args", (), {"heartbeat_state": self.scratch.resolve() / "checker.state",
+                                  "incidents_state": self.scratch.resolve() / "watch.state", "monitor": MONITOR,
+                                  "pair_run": "c" * 32, "not_before": BASE + 10,
+                                  "expires_at": BASE + 20, "max_age": 5})()
+        self.assertEqual(monitor_observer.evaluate(args, now=BASE), {"status": "not_started", "events": 0})
+        self.assertEqual(monitor_observer.evaluate(args, now=BASE + 20), {"status": "expired", "events": 0})
+        self.assertFalse(args.incidents_state.exists())
 
 
 if __name__ == "__main__":
