@@ -7,6 +7,7 @@ let
     cp ${../tools/monitor_heartbeat.py} "$out/monitor_heartbeat.py"
     cp ${../tools/monitor_heartbeat_transport.py} "$out/monitor_heartbeat_transport.py"
   '';
+  policy = ../tools/monitor-heartbeat-openssl.cnf;
   python = "${pkgs.python3}/bin/python3";
   transport = "${python} -B ${tools}/monitor_heartbeat_transport.py";
   node = {...}: {
@@ -44,7 +45,7 @@ in
               f"cd {fixture}; "
               f"""printf '{{"schema":1,"monitor":"fixture","pair_run":"{run_id}","sequence":{sequence},"observed_at":%s}}' """
               ' "$(date +%s)" > payload.json; '
-              f"timeout 8 {transport} send --url {endpoint} --ca ca.pem --cert checker.pem "
+              f"OPENSSL_CONF=${policy} timeout 8 {transport} send --url {endpoint} --ca ca.pem --cert checker.pem "
               f"--key checker.key --payload payload.json | grep -Fx '{{\"accepted\": true, \"sequence\": {sequence}}}'"
           )
 
@@ -93,6 +94,7 @@ in
           end = start + 100
           observer.succeed(
               "systemd-run --unit=heartbeat-proof --property=RuntimeMaxSec=110 "
+              "--setenv=OPENSSL_CONF=${policy} "
               f"{transport} receive --bind 0.0.0.0 --port 9443 --ca {fixture}/ca.pem "
               f"--cert {fixture}/observer.pem --key {fixture}/observer.key "
               f"--state {fixture}/heartbeat.json --monitor fixture --pair-run {run_id} "
@@ -101,11 +103,18 @@ in
           observer.wait_until_succeeds("ss -Hltn 'sport = :9443' | grep .", timeout=12)
           checker.succeed(rf"""set -e
               cd {fixture}
-              timeout 8 openssl s_client -connect observer:9443 -servername observer -verify_hostname observer \
-                -verify_return_error -CAfile ca.pem -cert checker.pem -key checker.key \
-                -tls1_3 -groups X25519MLKEM768 -brief </dev/null >tls.log 2>&1
+              probe() {{
+                timeout 8 openssl s_client -connect observer:9443 -servername observer -verify_hostname observer \
+                  -verify_return_error -CAfile ca.pem -cert checker.pem -key checker.key \
+                  -brief "$@" </dev/null
+              }}
+              OPENSSL_CONF=${policy} probe >tls.log 2>&1
               grep -F 'Verification: OK' tls.log
               grep -E '^Negotiated TLS1\.3 group: X25519MLKEM768$' tls.log
+              if probe -tls1_3 -groups X25519 >classical.log 2>&1; then exit 1; fi
+              grep -Fi 'alert handshake failure' classical.log
+              if probe -tls1_2 >legacy.log 2>&1; then exit 1; fi
+              grep -Fi 'alert protocol version' legacy.log
           """)
           send(1)
           observer.succeed(freshness("fresh", 5))
@@ -117,9 +126,27 @@ in
           checker.wait_for_unit("multi-user.target")
           send(2)
           observer.succeed(freshness("fresh", 5))
-      finally:
           observer.succeed("systemctl stop heartbeat-proof")
-          observer.fail("ss -Hltn 'sport = :9443' | grep .")
+          # Same trusted server certificate, but only a classical key share.
+          observer.succeed(
+              "systemd-run --unit=classical-observer --property=RuntimeMaxSec=25 "
+              f"--working-directory={fixture} --property=StandardError=file:{fixture}/classical.log "
+              "${pkgs.openssl}/bin/openssl s_server -accept 9443 -tls1_3 -groups X25519 "
+              "-cert observer.pem -key observer.key -CAfile ca.pem -Verify 1 -verify_return_error "
+              "-quiet -naccept 1"
+          )
+          observer.wait_until_succeeds("ss -Hltn 'sport = :9443' | grep .", timeout=10)
+          checker.fail(
+              f"cd {fixture} && OPENSSL_CONF=${policy} timeout 8 {transport} send --url {endpoint} "
+              "--ca ca.pem --cert checker.pem --key checker.key --payload payload.json"
+          )
+          observer.wait_until_succeeds(
+              f"grep -Fi 'no suitable key share' {fixture}/classical.log", timeout=8
+          )
+          observer.wait_until_succeeds("listeners=$(ss -Hltn 'sport = :9443') && test -z \"$listeners\"", timeout=8)
+      finally:
+          observer.execute("systemctl stop classical-observer heartbeat-proof")
+          observer.succeed("listeners=$(ss -Hltn 'sport = :9443') && test -z \"$listeners\"")
           observer.succeed(f"rm -rf {fixture}")
           checker.start()
           checker.succeed(f"rm -rf {fixture}")
