@@ -56,6 +56,12 @@ archive checker. It requires the set of Nix store objects in the image to
 equal the runtime closure minus the link directory. The receipt includes
 the count and a SHA-256 over sorted store paths, each followed by LF.
 
+The candidate uses the [stable glibc backports in Nixpkgs](https://github.com/NixOS/nixpkgs/blob/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6/pkgs/development/libraries/glibc/2.44-master.patch)
+for CVE-2026-84243, CVE-2026-100290 and CVE-2026-115819. Keep the
+release scanner and SBOM toolchain pins independent so the same executables
+can check both images. A version match may persist after a backport. Keep
+each finding visible and review affected paths before accepting a release.
+
 The [OpenSSL 3.5.10 security update](https://openssl-library.org/news/openssl-3.5-notes/)
 is scoped to Windmill, Python, curl, ngtcp2 and Git. Revisit the override when
 updating Nixpkgs. The archive verifier rejects a second or older OpenSSL,

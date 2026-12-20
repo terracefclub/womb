@@ -3,8 +3,8 @@ let
     type = "github";
     owner = "nixos";
     repo = "nixpkgs";
-    rev = "a349d4b3ce421fa2a68b233bf13609665ebf0884";
-    narHash = "sha256-CiN1yJeCXmymj87irCF6TEvUCqZU7dRwN0C91bQ5t/Y=";
+    rev = "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6";
+    narHash = "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=";
   };
   pkgs = import nixpkgs {
     system = "x86_64-linux";
