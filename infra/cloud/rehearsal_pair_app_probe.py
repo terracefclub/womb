@@ -309,7 +309,7 @@ def private_listeners():
         address, _, port = fields[3].rpartition(":")
         if port.isdecimal() and int(port) in listeners:
             listeners[int(port)].append(address.strip("[]"))
-    return all(addresses and all(address in ("127.0.0.1", "::1") for address in addresses)
+    return all(addresses and all(address in ("127.0.0.1", "::1", "::ffff:127.0.0.1") for address in addresses)
                for addresses in listeners.values())
 
 
@@ -345,7 +345,8 @@ def run(mode):
                                         json.dumps(event_document("Denied synthetic edit", SLUG + "-denied")).encode(),
                                         {"Content-Type": "application/json", "Origin": "https://wrong.terrace.invalid"})
     no_store(headers)
-    require(status == 403 and private_listeners())
+    require(status == 403)
+    require(private_listeners())
     member_id = psql("select u.id from user_entity u join realm r on r.id=u.realm_id "
                      "where r.name='terrace' and u.username='local-member' and u.email_verified and u.enabled")
     require(re.fullmatch(r"[0-9a-f-]{36}", member_id))

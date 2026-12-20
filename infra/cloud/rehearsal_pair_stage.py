@@ -195,7 +195,9 @@ def resolved_tools(root):
         tool = (root / "bin" / binary).resolve(strict=True)
         pair.require(tool.is_relative_to(STORE) and tool.is_file() and os.access(tool, os.X_OK),
                      "reviewed tool is missing from the realized Linux profile")
-        result[name] = str(tool)
+        # Nixpkgs uses a multicall binary. Executing the canonical tailscaled path
+        # in place of its verified tailscale symlink selects the daemon, not the CLI.
+        result[name] = str(root / "bin" / binary if name == "tailscale" else tool)
     return result
 
 

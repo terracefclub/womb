@@ -308,11 +308,12 @@ def child_suite(args):
             and args.deadline > time.monotonic(), "isolated peer client invocation rejected")
     require(lease.private_directory(args.suite) == args.suite.resolve()
             and lease.private_directory(args.state) == args.state.resolve(), "peer working directories rejected")
-    require(current_netns() != args.host_netns,
+    require(current_netns() != args.host_netns and {name for _, name in socket.if_nameindex()} == {"lo"},
             "peer suite requires a private network namespace")
     env = {"PATH": str(Path(args.tailscale).parent), "HOME": str(args.suite), "LANG": "C.UTF-8",
            "SSL_CERT_FILE": str(args.suite / "relay-ca.pem"), "SSL_CERT_DIR": str(args.suite / "empty-certs"),
-           "TS_NO_LOGS_NO_SUPPORT": "true", "GOMAXPROCS": "2", "GOMEMLIMIT": "96MiB"}
+           # The only route is through the local TLS bridge. Tailscale would otherwise pause login.
+           "TS_ASSUME_NETWORK_UP_FOR_TEST": "true", "TS_NO_LOGS_NO_SUPPORT": "true", "GOMAXPROCS": "2", "GOMEMLIMIT": "96MiB"}
     with ExitStack() as stack:
         serve(stack, TLSProxy(("127.0.0.1", 443), proxy_class(args.suite / "relay.sock")))
         serve(stack, ThreadingHTTPServer(("127.0.0.1", BACKEND), Sensor))
@@ -427,6 +428,7 @@ class PairPeers:
         if private:
             command += ["--property=PrivateNetwork=yes", "--property=AmbientCapabilities=CAP_NET_BIND_SERVICE",
                         "--property=CapabilityBoundingSet=CAP_NET_BIND_SERVICE",
+                        "--property=InaccessiblePaths=-/run/nscd",
                         "--property=BindReadOnlyPaths=" + str(child[-1]) + ":/etc/hosts"]
             child = child[:-1]
         self.claimed.add(unit)

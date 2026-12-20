@@ -171,6 +171,23 @@ class StageTest(unittest.TestCase):
         return stage.stage(mode, self.directory, self.spec_path, sha(self.spec_path), pin, sha(pin), self.runner,
                            timeout=120, interrupted=interrupted)
 
+    def test_multicall_tailscale_keeps_cli_argv_zero_and_rejects_external_link(self):
+        root = self.store / "profile"
+        binaries = root / "bin"
+        binaries.mkdir(parents=True)
+        for name in stage.TOOLS.values():
+            (binaries / name).touch(mode=0o700)
+        cli = binaries / "tailscale"
+        cli.unlink()
+        cli.symlink_to("tailscaled")
+        tools = stage.resolved_tools(root)
+        self.assertEqual(tools["tailscale"], str(cli))
+        self.assertEqual(tools["tailscaled"], str(cli.resolve()))
+        cli.unlink()
+        cli.symlink_to(Path("/bin/sh"))
+        with self.assertRaises(pair.Refused):
+            stage.resolved_tools(root)
+
     def test_prewarm_realizes_fixture_and_materialize_rebuilds_only_roles_with_live_pin(self):
         warm = self.invoke("prewarm")
         self.assertFalse(warm["launchable"])

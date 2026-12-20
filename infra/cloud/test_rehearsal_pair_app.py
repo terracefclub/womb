@@ -134,6 +134,9 @@ class ProtocolTest(unittest.TestCase):
 
         values = [(port, "127.0.0.1") for port in probe.PRIVATE_PORTS]
         self.assertTrue(check(values))
+        self.assertTrue(check([(8088, "[::ffff:127.0.0.1]"), *values[1:]]))
+        self.assertFalse(check([(8088, "[::ffff:192.0.2.1]"), *values[1:]]))
+        self.assertFalse(check([*values, (8088, "[::]")]))
         self.assertFalse(check(values[:-1]))
         self.assertFalse(check([(probe.PRIVATE_PORTS[0], "0.0.0.0"), *values[1:]]))
 

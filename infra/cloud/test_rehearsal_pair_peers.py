@@ -122,7 +122,7 @@ class PeerTests(unittest.TestCase):
                 adapter._unit(call, "original-clients", [sys.executable, "fixture", str(directory / "hosts")],
                               private=True)
                 invocation = run.call_args.args[1]
-                for option in ("--property=PrivateNetwork=yes", "--property=RuntimeMaxSec=180",
+                for option in ("--property=InaccessiblePaths=-/run/nscd", "--property=PrivateNetwork=yes", "--property=RuntimeMaxSec=180",
                                "--property=KillMode=control-group", "--property=LimitCORE=0",
                                "--property=CapabilityBoundingSet=CAP_NET_BIND_SERVICE"):
                     self.assertIn(option, invocation)
