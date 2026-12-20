@@ -200,9 +200,11 @@ in
           )
           observer.wait_until_succeeds("listeners=$(ss -Hltn 'sport = :9443') && test -z \"$listeners\"", timeout=8)
       finally:
-          observer.execute("systemctl stop classical-observer heartbeat-proof heartbeat-fixture")
-          observer.succeed("listeners=$(ss -Hltn 'sport = :9443') && test -z \"$listeners\"")
-          observer.succeed("test -z \"$(ss -Hltn 'sport = :9444')\"")
+          # A completed transient unit can disappear. Stop the remaining units independently.
+          for unit in ("classical-observer", "heartbeat-proof", "heartbeat-fixture"):
+              observer.execute(f"systemctl stop {unit}")
+          for port in (9443, 9444):
+              observer.succeed(f"""listeners=$(ss -Hltn 'sport = :{port}') && test -z "$listeners" """)
           observer.succeed(f"rm -rf {fixture}")
           checker.start()
           checker.succeed(f"rm -rf {fixture}")
