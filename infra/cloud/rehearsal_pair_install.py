@@ -29,12 +29,14 @@ COMMON_UNITS = ("nginx.service", "terrace-backup.timer", "terrace-backup-check.t
                 "terrace-backup-freshness.timer")
 ROLE_UNITS = {
     "app": (*COMMON_UNITS, "postgresql.target", "postgresql.service", "keycloak.service",
-            "terrace-cms.service", "terrace-web.service", "terrace-cms-sweep.timer", "terrace-identity-health.timer"),
+            "terrace-cms.service", "terrace-web.service", "terrace-cms-sweep.timer", "terrace-identity-health.timer",
+            "terrace-identity-temporary-admin-check.timer"),
     "relay": (*COMMON_UNITS, "headscale.service"),
 }
 EXTRA_SERVICES = {
     "app": ("keycloakPostgreSQLInit.service", "postgresql-setup.service", "terrace-website-inputs.service",
-            "terrace-cms-migrate.service", "terrace-cms-sweep.service", "terrace-identity-health.service"),
+            "terrace-cms-migrate.service", "terrace-cms-sweep.service", "terrace-identity-health.service",
+            "terrace-identity-temporary-admin-check.service"),
     "relay": (),
 }
 MAINTENANCE = ("terrace-backup.service", "terrace-backup-check.service", "terrace-backup-freshness.service")

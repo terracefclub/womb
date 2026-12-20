@@ -6,6 +6,7 @@
   deployKeys,
   runCa,
   backupRepository,
+  pairStorageRun ? null,
   backupPort,
   backupHostKey,
   wombRevision ? null,
@@ -15,6 +16,7 @@
   pkgs = import platform.inputs.nixpkgs {system = "x86_64-linux";};
   lib = pkgs.lib;
   hostname = "relay.terrace.invalid";
+  paired = pairStorageRun != null;
   # Buildable before the provider allocates an address. Synthetic peers reach
   # Headscale via the private HTTPS path; this DERP address is documentation-only.
   relayIPv4 = "192.0.2.10";
@@ -33,6 +35,13 @@
       terrace.cloudDisk.device = disk;
     };
     localModule = {
+      imports = lib.optional paired ./lease-peer-policy.nix;
+      services.openssh.settings = lib.optionalAttrs paired {
+        AllowTcpForwarding = "yes";
+        GatewayPorts = "no";
+        PermitListen = "127.0.0.1:22433";
+        PermitOpen = "127.0.0.1:443";
+      };
       networking.hostName = "relay";
       networking.hosts."127.0.0.1" = [hostname];
       services.headscale.settings.dns.base_domain = lib.mkForce "nodes.terrace.invalid";
@@ -67,6 +76,7 @@
     installer = build.nixos-install;
   };
 in
+  assert lib.assertMsg (!paired || (builtins.isString pairStorageRun && builtins.match "[a-f0-9]{32}" pairStorageRun != null && backupRepository == "sftp:tr-relay-w-${builtins.substring 0 8 pairStorageRun}@127.0.0.1:repository/relay" && backupPort == 22433)) "Paired relay requires the run-scoped relay account on an unprivileged loopback forward.";
   assert lib.assertMsg (builtins.length deployKeys == 2 && lib.unique deployKeys == deployKeys) "The relay lease requires two distinct deploy public keys.";
   assert lib.assertMsg (repository != null && builtins.stringLength backupRepository <= 512 && builtins.stringLength backupHost <= 253) "The relay backup requires an explicit SFTP user, dotted host and relative path ending in relay.";
   assert lib.assertMsg (builtins.isInt backupPort && (builtins.elem backupPort [22 23] || backupPort >= 1024 && backupPort <= 65535)) "The relay backup port must be 22, 23 or 1024-65535.";

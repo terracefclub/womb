@@ -42,6 +42,14 @@ jobs:
           python3 -B infra/cloud/test_rehearsal_pair_writer.py -v
           python3 -B infra/cloud/test_rehearsal_pair_storage_lease.py -v
           python3 -B infra/cloud/test_rehearsal_pair_session.py -v
+          python3 -B infra/cloud/test_rehearsal_pair_app.py -v
+          python3 -B infra/cloud/test_rehearsal_pair_forward.py -v
+          python3 -B infra/cloud/test_rehearsal_pair_hosts.py -v
+          python3 -B infra/cloud/test_rehearsal_pair_hosts_secrets.py -v
+          python3 -B infra/cloud/test_rehearsal_pair_inputs.py -v
+          python3 -B infra/cloud/test_rehearsal_pair_stage.py -v
+          python3 -B infra/cloud/test_rehearsal_pair_peers.py -v
+          python3 -B infra/cloud/test_rehearsal_pair_repository.py -v
           python3 -B platform/backup/test-rehearsal-files.py -v
           python3 -B infra/nixos/test_lease_install_plan.py -v
           python3 -B infra/nixos/test_lease_host_steps.py -v

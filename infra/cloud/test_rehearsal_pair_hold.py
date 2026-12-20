@@ -249,6 +249,10 @@ class PairHoldTest(unittest.TestCase):
         }
         """
         units = hold.units_for("app")
+        for suffix in ("timer", "service"):
+            name = "terrace-identity-temporary-admin-check." + suffix
+            self.assertIn(name, units)
+            self.assertNotIn(name, hold.units_for("relay"))
         f = self.fixture()
         cgroup_root = f.directory / "cgroup"
         group = cgroup_root / "system.slice/postgresql.service"

@@ -168,3 +168,20 @@ network configuration, operator's real public key, or off-host backups.
 For recovery, use Hetzner Console/Rescue independently of SSH on the installed
 OS; restore the database, token and PVs from tested off-host backups before
 switching traffic. Provider image backups alone do not prove database recovery.
+
+### Disposable app and relay pair
+
+Supply the same fresh 32-hex `pairStorageRun` to both lease expressions.
+The app installs the pinned website and CMS directly. Previous-release
+arguments are invalid in this mode. Each host reaches its own repository on
+the independently pinned storage host through a reverse SSH forward on
+`127.0.0.1:22433`. The relay also permits a local forward to its loopback
+HTTPS listener for the synthetic peer test. The peer policy permits only
+the designated test client to reach port 18444 on the private fixture.
+Neither synthetic membership nor the additional relay policy is enabled
+by ordinary lease builds. Check both expressions on the Linux builder.
+
+```sh
+direnv exec . nix eval --impure --raw --file infra/nixos/production-eval-check.nix
+direnv exec . nix eval --impure --raw --file infra/nixos/lease-relay-eval-check.nix
+```
