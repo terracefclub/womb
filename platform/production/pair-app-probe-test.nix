@@ -1,4 +1,4 @@
-# One isolated VM exercises the production app witness, quiesced backup, and Restic readback.
+# Isolated VMs exercise the production app witness, backup, readback and replacement restore.
 {
   pkgs,
   release,
@@ -12,6 +12,7 @@
   evidence = "/run/terrace-pair-app-backup-proof";
   repository = "${fixture}/jail/repository/app";
   primaryPort = 22433;
+  replacementRepositoryPort = 22434;
   # Disposable trust anchors for this VM only. Guest service secrets are generated at runtime.
   keys =
     pkgs.runCommand "terrace-pair-app-test-keys" {
@@ -35,25 +36,26 @@
     extendedKeyUsage=serverAuth
     subjectAltName=${lib.concatMapStringsSep "," (name: "DNS:${name}") names}
   '';
-  repositorySshd = pkgs.writeText "terrace-pair-app-test-repository-sshd" ''
-    Port ${toString primaryPort}
-    ListenAddress 127.0.0.1
-    HostKey ${fixture}/repository-host
-    PidFile ${fixture}/repository-sshd.pid
-    AllowUsers ${storageUser}
-    AuthenticationMethods publickey
-    PasswordAuthentication no
-    KbdInteractiveAuthentication no
-    PubkeyAuthentication yes
-    PermitRootLogin no
-    DisableForwarding yes
-    PermitTTY no
-    UsePAM yes
-    AuthorizedKeysFile ${fixture}/authorized_keys
-    ForceCommand internal-sftp -d /
-    ChrootDirectory ${fixture}/jail
-    Subsystem sftp internal-sftp
-  '';
+  repositorySshd = port:
+    pkgs.writeText "terrace-pair-app-test-repository-sshd" ''
+      Port ${toString port}
+      ListenAddress 127.0.0.1
+      HostKey ${fixture}/repository-host
+      PidFile ${fixture}/repository-sshd.pid
+      AllowUsers ${storageUser}
+      AuthenticationMethods publickey
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PubkeyAuthentication yes
+      PermitRootLogin no
+      DisableForwarding yes
+      PermitTTY no
+      UsePAM yes
+      AuthorizedKeysFile ${fixture}/authorized_keys
+      ForceCommand internal-sftp -d /
+      ChrootDirectory ${fixture}/jail
+      Subsystem sftp internal-sftp
+    '';
   native =
     pkgs.runCommand "terrace-pair-app-test-native-commands" {
       nativeBuildInputs = [pkgs.python3];
@@ -124,7 +126,7 @@
     import tempfile
 
     sys.path.insert(0, "${native}")
-    from rehearsal_lease import parse_json, read_private
+    from rehearsal_lease import parse_json, read_private, write_private
     from rehearsal_pair_reader import MAX_EXPECTED, readback
 
     snapshot, config, media_digest = sys.argv[1:]
@@ -159,6 +161,7 @@
                     "configSha256": config, "escrowSha256": escrow.decode("ascii").rstrip("\n"), "files": files}
         result = readback(exported, password, expected, stage / "restored", timeout=105)
         assert result["status"] == "verified" and result["snapshotId"] == snapshot and result["files"] == len(files)
+    write_private(workspace / "snapshot.json", expected)
     print("Pair app snapshot and source manifest verified.")
   '';
   probe = ../../infra/cloud/rehearsal_pair_app_probe.py;
@@ -203,9 +206,48 @@
     done
     terrace-backup init primary
   '';
-in {
-  name = "terrace-production-pair-app-backup";
-  nodes.app = {...}: {
+  exportReplacement = pkgs.writeShellScript "terrace-pair-app-export-replacement" ''
+    set -euo pipefail
+    umask 077
+    export SOPS_AGE_KEY_FILE
+    work=$(mktemp -d /dev/shm/terrace-pair-rekey.XXXXXX)
+    trap 'rm -rf -- "$work"' EXIT
+    SOPS_AGE_KEY_FILE="$work/escrow.age"
+    install -m 0600 ${keys}/escrow.age "$SOPS_AGE_KEY_FILE"
+    exchange=$1
+    original_key=$(cut -d ' ' -f1,2 /etc/ssh/ssh_host_ed25519_key.pub)
+    replacement_key=$(cut -d ' ' -f1,2 "$exchange/host.pub")
+    test "$original_key" != "$replacement_key"
+    recipient=$(${pkgs.ssh-to-age}/bin/ssh-to-age <"$exchange/host.pub")
+    ${pkgs.sops}/bin/sops decrypt --input-type json --output-type json /var/lib/terrace-secrets/secrets.sops.json |
+      ${pkgs.sops}/bin/sops encrypt --age "$recipient,${escrowRecipient}" --input-type json --output-type json \
+        --filename-override secrets.sops.json >"$exchange/replacement.sops.json"
+    cp ${fixture}/authorized_keys "$exchange/authorized_keys"
+    cp ${evidence}/snapshot.json ${evidence}/seed.json "$exchange/"
+    systemctl stop pair-app-probe-repository.service
+    tar -C ${repository} -cf "$exchange/repository.tar" .
+  '';
+  importReplacement = pkgs.writeShellScript "terrace-pair-app-import-replacement" ''
+    set -euo pipefail
+    umask 077
+    exchange=$1
+    cmp -s /etc/ssh/ssh_host_ed25519_key.pub "$exchange/host.pub"
+    install -d -m 0755 ${fixture} ${fixture}/jail ${fixture}/jail/repository
+    install -d -m 0700 -o ${storageUser} -g users ${repository}
+    install -m 0600 ${keys}/repository-host ${fixture}/repository-host
+    install -m 0644 "$exchange/authorized_keys" ${fixture}/authorized_keys
+    tar --extract --file "$exchange/repository.tar" --directory ${repository} --no-same-owner
+    chown -R ${storageUser}:users ${repository}
+    install -d -m 0700 ${evidence}
+    install -m 0600 "$exchange/replacement.sops.json" "$exchange/snapshot.json" "$exchange/seed.json" ${evidence}/
+    systemctl start pair-app-probe-repository.service
+    start_deadline=$((SECONDS + 15))
+    until ss -H -ltn 'sport = :${toString replacementRepositoryPort}' | grep -q '127.0.0.1:'; do
+      (( SECONDS < start_deadline ))
+      sleep 0.2
+    done
+  '';
+  appNode = port: {...}: {
     imports = [sopsModule ./app.nix];
     networking.hostName = "app";
     virtualisation = {
@@ -239,7 +281,15 @@ in {
       inherit (release) revision;
     };
     environment.etc."terrace/pair-app-ca.pem".source = ca;
-    environment.systemPackages = [pkgs.iproute2 pkgs.openssl pkgs.python3 pkgs.restic];
+    environment.systemPackages = [pkgs.iproute2 pkgs.openssh pkgs.openssl pkgs.python3 pkgs.restic];
+    services.openssh = lib.mkIf (port == replacementRepositoryPort) {
+      authorizedKeysFiles = lib.mkAfter ["${fixture}/operator.pub"];
+      settings = {
+        AllowTcpForwarding = "remote";
+        GatewayPorts = "no";
+        PermitListen = "127.0.0.1:${toString primaryPort}";
+      };
+    };
     sops.secrets."rehearsal/users-json".mode = "0400";
     users.users.${storageUser} = {
       isNormalUser = true;
@@ -253,35 +303,44 @@ in {
       // {
         pair-app-probe-repository.serviceConfig = {
           Type = "exec";
-          ExecStart = "${pkgs.openssh}/bin/sshd -D -e -f ${repositorySshd}";
+          ExecStart = "${pkgs.openssh}/bin/sshd -D -e -f ${repositorySshd port}";
           StandardOutput = "null";
           StandardError = "null";
           LimitCORE = 0;
         };
       };
   };
+in {
+  name = "terrace-production-pair-app-backup";
+  nodes.app = appNode primaryPort;
+  nodes.replacement = appNode replacementRepositoryPort;
   testScript = ''
     from datetime import datetime
     import json
+    from pathlib import Path
     import re
     import shlex
+    import tempfile
 
-    app.start()
-    app.wait_for_unit("multi-user.target")
-    # Populate only absent install links for the directly booted test closure.
-    app.succeed("""
-      set -eu
-      running=$(readlink -e /run/current-system)
-      if ! test -e /run/booted-system && ! test -L /run/booted-system; then
-        ln -s "$running" /run/booted-system
-      fi
-      profile=/nix/var/nix/profiles/system
-      if ! test -e "$profile" && ! test -L "$profile"; then
-        nix-env -p "$profile" --set "$running"
-      fi
-      test "$(readlink -e /run/booted-system)" = "$running"
-      test "$(readlink -e "$profile")" = "$running"
-    """)
+    def boot_app(machine):
+        machine.start()
+        machine.wait_for_unit("multi-user.target")
+        # Populate only absent install links for the directly booted test closure.
+        machine.succeed("""
+          set -eu
+          running=$(readlink -e /run/current-system)
+          if ! test -e /run/booted-system && ! test -L /run/booted-system; then
+            ln -s "$running" /run/booted-system
+          fi
+          profile=/nix/var/nix/profiles/system
+          if ! test -e "$profile" && ! test -L "$profile"; then
+            nix-env -p "$profile" --set "$running"
+          fi
+          test "$(readlink -e /run/booted-system)" = "$running"
+          test "$(readlink -e "$profile")" = "$running"
+        """)
+
+    boot_app(app)
     boot = app.succeed("cat /proc/sys/kernel/random/boot_id").strip()
     system = app.succeed("readlink -e /run/current-system").strip()
 
@@ -295,8 +354,10 @@ in {
             command = "umask 077; " + command + " >" + shlex.quote(output)
         return app.succeed(command, timeout=seconds + 16)
 
-    def observe(mode, seconds):
+    def observe(mode, seconds, output=None):
         command = "timeout --kill-after=5 " + str(seconds) + ' python3 -I -B -c "$(cat ${probe})" ' + mode
+        if output:
+            command = "umask 077; " + command + " >" + shlex.quote(output) + " && cat " + shlex.quote(output)
         data = json.loads(app.succeed(command, timeout=seconds + 15))
         assert set(data) == {"cmsEdit", "media", "oidcSigningIdentity", "memberIdentity"}
         assert all(re.fullmatch(r"[0-9a-f]{64}", value) for value in data.values())
@@ -316,7 +377,9 @@ in {
         assert guard("active-holds").strip() == "terrace-active-holds-v1"
 
     with subtest("real app probe seeds and rereads the pinned CMS and Keycloak"):
-        seeded = observe("seed", 190)
+        app.succeed("install -d -m 0700 ${evidence}")
+        seeded = observe("seed", 190, "${evidence}/seed.json")
+        covered = int(app.succeed("date +%s").strip())
         assert guard("active-holds").strip() == "terrace-active-holds-v1"
         assert observe("observe", 90) == seeded
         assert guard("active-holds").strip() == "terrace-active-holds-v1"
@@ -344,16 +407,36 @@ in {
         assert snapshot["hostname"] == "app" and snapshot["tags"] == ["terrace"]
         stamp = datetime.fromisoformat(snapshot["time"])
         assert stamp.utcoffset() is not None
-        assert quiesced <= int(stamp.timestamp()) <= int(app.succeed("date +%s").strip())
+        taken = int(stamp.timestamp())
+        assert covered <= quiesced <= taken <= int(app.succeed("date +%s").strip())
 
     with subtest("actual source manifest matches every restored file from the encrypted backup"):
         held = backup_command("read-hold", 15)
         assert held.startswith("terrace-held-v1 " + boot + "\n")
-        app.succeed("install -d -m 0700 ${evidence}")
         backup_command("read-manifest", 25, "${evidence}/source-files.json")
         backup_command("read-escrow-digest", 15, "${evidence}/escrow-digest")
         verify = ["python3", "-I", "-B", "${verifyCapture}", identifier, config, seeded["media"]]
         assert app.succeed(shlex.join(verify), timeout=120).strip() == "Pair app snapshot and source manifest verified."
         assert backup_command("read-hold", 15) == held
+
+    with subtest("blank replacement runs the bounded app restore adapter and real app witness"):
+        with tempfile.TemporaryDirectory(prefix="pair-app-replacement-", dir=app.shared_dir) as private:
+            exchange = "/tmp/shared/" + Path(private).name
+            boot_app(replacement)
+            replacement.wait_for_unit("sshd.service")
+            assert replacement.succeed("cat /proc/sys/kernel/random/boot_id").strip() != boot
+            replacement.succeed(shlex.join(["install", "-m", "0600", "/etc/ssh/ssh_host_ed25519_key.pub",
+                                             exchange + "/host.pub"]))
+            app.succeed(shlex.join(["${exportReplacement}", exchange]) + " >/dev/null 2>&1", timeout=120)
+            assert backup_command("read-hold", 15) == held
+            app.shutdown()
+            replacement.succeed(shlex.join(["${importReplacement}", exchange]) + " >/dev/null 2>&1", timeout=120)
+        command = ["python3", "-I", "-B", "${./pair-app-probe-restore.py}",
+                   "${../../infra/cloud}", "${../../infra/nixos}", "${evidence}", "${fixture}",
+                   "${toString primaryPort}", "${toString replacementRepositoryPort}", str(covered), str(taken)]
+        result = replacement.succeed(shlex.join(command), timeout=1070).strip()
+        assert re.fullmatch(r"Pair app restored and verified in [0-9]+\.[0-9]s\.", result)
+        print(result)
+        replacement.shutdown()
   '';
 }
