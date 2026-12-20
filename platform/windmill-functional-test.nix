@@ -2,6 +2,7 @@
   pkgs,
   contract,
   roster ? false,
+  upgradeImage ? null,
 }: let
   rosterFlag =
     if roster
@@ -29,6 +30,10 @@
     openssl verify -purpose sslserver -verify_hostname windmill.terrace.invalid -CAfile $out/ca.pem $out/cert.pem >/dev/null
     openssl verify -purpose sslserver -verify_hostname identity.terrace.invalid -CAfile $out/ca.pem $out/cert.pem >/dev/null
   '';
+  upgrade = import ./windmill-functional/upgrade-test.nix {
+    inherit pkgs;
+    image = upgradeImage;
+  };
   base = import ./windmill-test.nix {
     inherit pkgs contract;
     fixtureProgram = "${fixture}/functional-fixture.ts";
@@ -42,10 +47,13 @@
 in
   base
   // {
-    name = "terrace-windmill-functional";
+    name =
+      if upgradeImage == null
+      then "terrace-windmill-functional"
+      else "terrace-windmill-upgrade";
     nodes = {
       host = {...}: {
-        imports = [base.nodes.host];
+        imports = [base.nodes.host] ++ pkgs.lib.optional (upgradeImage != null) upgrade.hostModule;
         terrace.windmill.membershipRuntime = roster;
         # Append a distinct key; replacing the option list removes direct boot,
         # shared filesystem and test-network definitions from Nixpkgs.
@@ -105,6 +113,8 @@ in
             values = dict(line.split("=", 1) for line in host.succeed("systemctl show " + unit + " -p ActiveState,MainPID,ControlPID", timeout=10).splitlines())
             assert values == {"ActiveState":"inactive", "MainPID":"0", "ControlPID":"0"}
 
+        ${pkgs.lib.optionalString (upgradeImage != null) upgrade.driver}
+
         try:
             start_all()
             host.wait_for_unit("keycloak.service", timeout=300)
@@ -134,11 +144,13 @@ in
                     client.fail("nc -z -w 2 host " + str(port), timeout=5)
             with subtest("individual native OIDC, operator permissions/isolation and real worker job"):
                 browser("create")
+                ${pkgs.lib.optionalString (upgradeImage != null) "prepare_upgrade()"}
                 assert sql("SELECT count(*) FROM password WHERE email='local-unapproved@terrace.invalid'") == "0"
                 before = sql("SELECT md5(string_agg(row_to_json(p)::text, chr(124) ORDER BY email)) FROM password p")
                 stopped("podman-terrace-windmill-worker.service")
                 stopped("podman-terrace-windmill-server.service")
                 stopped("keycloak.service")
+                ${pkgs.lib.optionalString (upgradeImage != null) "run_upgrade()"}
                 host.succeed("systemctl restart postgresql.service && systemctl start keycloak.service && systemctl start podman-terrace-windmill-server.service && systemctl start podman-terrace-windmill-worker.service", timeout=300)
                 assert sql("SELECT md5(string_agg(row_to_json(p)::text, chr(124) ORDER BY email)) FROM password p") == before
                 if roster_enabled:
@@ -175,6 +187,7 @@ in
             host.succeed("listeners=$(ss -H -ltn '( sport = :443 or sport = :18001 or sport = :18002 or sport = :18003 or sport = :5432 )') && test -z \"$listeners\"", timeout=10)
             print("Windmill individual SSO, native isolation, real worker and retained restart checks passed.")
         except Exception:
+            ${pkgs.lib.optionalString (upgradeImage != null) upgrade.failureCleanup}
             # Native module failures keep the existing bounded private evidence path.
             try:
                 status, _ = host.execute("python /etc/windmill-evidence/capture.py >/dev/null 2>&1", timeout=45)

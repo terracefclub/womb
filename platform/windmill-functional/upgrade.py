@@ -1,0 +1,359 @@
+"""Runs only in the standalone synthetic Windmill upgrade proof guest."""
+from contextlib import contextmanager
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from uuid import UUID
+
+from recovery import inspect
+
+DATABASE = "terrace_windmill"
+MIGRATED = "terrace_windmill_upgrade_saved"
+SERVER = "terrace-windmill-upgrade-server"
+WORKER = "terrace-windmill-upgrade-worker"
+OLD_PORT = 18001
+PORT = 18004
+MARKER = Path("/sys/firmware/qemu_fw_cfg/by_name/opt/terrace-windmill-upgrade/raw")
+RECEIPT = Path("/run/terrace-windmill-upgrade-receipt.json")
+ORIGINAL_RESULT = {"status": "synthetic-per-user-job-ok"}
+INPUTS = "/var/lib/terrace-windmill-inputs"
+EXPECTED_RESULT = {"status": "synthetic-windmill-upgrade-ok"}
+SQLX = """SELECT max(version)::text || ':' || bool_and(success)::text
+FROM _sqlx_migrations"""
+IDENTITIES = """SELECT md5(jsonb_build_array(
+    (SELECT jsonb_agg(jsonb_build_array(email, password_hash, login_type,
+          super_admin, disabled, username) ORDER BY email) FROM password),
+    (SELECT jsonb_agg(jsonb_build_array(email, username, is_admin, operator, disabled)
+          ORDER BY email) FROM usr WHERE workspace_id = 'terrace'),
+    (SELECT count(*) FROM workspace WHERE id = 'terrace'))::text)"""
+DB_POLICY = """SELECT md5(jsonb_build_array(pg_get_userbyid(datdba), datacl,
+    pg_encoding_to_char(encoding), datcollate, datctype)::text)
+    FROM pg_database WHERE datname = current_database()"""
+LEDGER = """SELECT md5(jsonb_build_array(
+    (SELECT jsonb_agg(jsonb_build_array(version, success, encode(checksum, 'hex'))
+      ORDER BY version) FROM _sqlx_migrations),
+    (SELECT jsonb_agg(name ORDER BY name) FROM windmill_migrations))::text)"""
+STAGE = "setup"
+
+
+def command(*args, timeout=15, capture=False, stdin=None, stdout=None, check=True):
+    return subprocess.run(
+        args, check=check, timeout=timeout, stdin=stdin or subprocess.DEVNULL,
+        stdout=subprocess.PIPE if capture else stdout or subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL, text=capture,
+    )
+
+
+def pg(program, *args, **options):
+    return command("runuser", "-u", "postgres", "--", program, *args, **options)
+
+
+def sql(query, database=DATABASE):
+    return pg("psql", "-wXAt", "-v", "ON_ERROR_STOP=1", "-d", database, "-c",
+              query, capture=True).stdout.strip()
+
+
+def snapshot(path):
+    with path.open("xb") as archive:
+        pg("pg_dump", "--no-password", "--format=custom", "--create", DATABASE,
+           stdout=archive, timeout=90)
+    assert path.is_file() and path.stat().st_size > 0
+    with path.open("rb") as archive:
+        pg("pg_restore", "--list", stdin=archive, timeout=20)
+
+
+def restore(path):
+    with path.open("rb") as archive:
+        pg("pg_restore", "--no-password", "--exit-on-error", "--create",
+           "--dbname=postgres", stdin=archive, timeout=120)
+
+
+def require_quiet():
+    assert sql(f"SELECT count(*) FROM pg_stat_activity WHERE datname IN ('{DATABASE}', '{MIGRATED}')",
+               "postgres") == "0"
+
+
+def database_oid(name):
+    return sql(f"SELECT oid FROM pg_database WHERE datname = '{name}'", "postgres")
+
+
+def disposable_guest():
+    if not __debug__ or os.geteuid() != 0 or MARKER.read_bytes().rstrip(b"\0") != b"synthetic-windmill-upgrade-v1":
+        raise RuntimeError("Disposable upgrade guest required")
+
+
+def destructive_sql(query, expected_oid, database=DATABASE):
+    disposable_guest()
+    require_quiet()
+    assert expected_oid.isdigit() and database_oid(database) == expected_oid
+    sql(query, "postgres")
+
+
+def read_receipt():
+    fd = os.open(RECEIPT, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        assert info.st_uid == 0 and stat.S_ISREG(info.st_mode) and (info.st_mode & 0o777) == 0o600
+        assert 0 < info.st_size <= 4096
+        body = stream.read(4097)
+        assert len(body) == info.st_size
+    receipt = json.loads(body)
+    assert receipt["workspace"] == "terrace" and receipt["script"] == "f/sso-rehearsal/proof"
+    operator = receipt["operator"]
+    assert operator["email"] == "local-member@terrace.invalid"
+    assert re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", operator["username"])
+    assert receipt["privateVariable"] == f"u/{operator['username']}/sso-private"
+    assert re.fullmatch(r"[a-f0-9]{64}", receipt["privateDigest"])
+    assert receipt["job"] == str(UUID(receipt["job"]))
+    assert receipt["resultDigest"] == digest(ORIGINAL_RESULT)
+    return receipt
+
+
+def digest(value):
+    payload = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
+def verify_original(call, receipt):
+    prefix = "/w/terrace/"
+    status, body = call("GET", prefix + "scripts/get/p/" + receipt["script"])
+    assert status == 200
+    script = json.loads(body)
+    expected_content = "printf '%s\\n' '" + json.dumps(ORIGINAL_RESULT, separators=(",", ":")) + "' > result.json\n"
+    assert script["path"] == receipt["script"] and script["language"] == "bash"
+    assert script["content"] == expected_content
+
+    status, body = call("GET", prefix + "variables/get_value/" + receipt["privateVariable"])
+    assert status == 200
+    value = json.loads(body)
+    assert isinstance(value, str) and digest(value) == receipt["privateDigest"]
+
+    status, body = call("GET", prefix + "jobs_u/completed/get/" + receipt["job"])
+    assert status == 200
+    job = json.loads(body)
+    assert job["success"] is True and digest(job["result"]) == receipt["resultDigest"]
+    assert job["id"] == receipt["job"] and job["script_path"] == receipt["script"]
+    assert job["created_by"] == receipt["operator"]["username"] and job["email"] == receipt["operator"]["email"]
+
+
+def candidate_ports(port):
+    rows = command("ss", "-H", "-ltn", f"sport = :{port}", capture=True).stdout.splitlines()
+    return {row.split()[3] for row in rows}
+
+
+def await_server():
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        result = command("curl", "--noproxy", "*", "--fail", "--silent",
+                         "--connect-timeout", "1", "--max-time", "2",
+                         f"http://127.0.0.1:{PORT}/api/version", check=False)
+        if result.returncode == 0:
+            assert candidate_ports(PORT) == {f"127.0.0.1:{PORT}"}
+            return
+        time.sleep(1)
+    raise TimeoutError
+
+
+@contextmanager
+def candidate(image, mode, *, skip_migration=False):
+    name, port = (SERVER, PORT) if mode == "server" else (WORKER, PORT + 1)
+    assert not candidate_ports(port)
+    assert command("podman", "container", "exists", name, check=False).returncode == 1
+    environment = {
+        "DATABASE_URL": f"postgresql://{DATABASE}@localhost/{DATABASE}?host=/run/postgresql",
+        "DATABASE_CONNECTIONS": "6" if mode == "server" else "4",
+        "MODE": mode,
+        "PORT": str(port),
+        "SERVER_BIND_ADDR": "127.0.0.1",
+        "BASE_URL": f"http://127.0.0.1:{PORT}",
+        "RUST_LOG": "warn",
+        "HOME": "/tmp",
+        "NUM_WORKERS": "1",
+        "KEEP_JOB_DIR": "false",
+        "FAVOR_UNSHARE_PID": "false",
+        "DISABLE_NSJAIL": "true",
+    }
+    if skip_migration:
+        environment["SKIP_MIGRATION"] = "true"
+    options = [argument for key, value in environment.items() for argument in ("--env", f"{key}={value}")]
+    try:
+        command(
+            "podman", "run", "--detach", "--rm", "--name", name, "--pull=never",
+            "--timeout=230", "--stop-timeout=8", "--log-driver=journald",
+            "--network=host", "--userns=host", "--read-only", "--cap-drop=ALL",
+            "--security-opt=no-new-privileges", "--pids-limit=256", "--cpus=1",
+            "--memory=1536m", "--user=44123:44123",
+            "--tmpfs=/tmp:rw,nodev,nosuid,mode=1777,size=512m,notmpcopyup",
+            "--volume=/run/postgresql:/run/postgresql:ro", *options, image,
+            timeout=30,
+        )
+        if mode == "server":
+            await_server()
+        yield
+    except BaseException:
+        try:
+            stop_candidate(name, port)
+        except Exception:
+            print("Synthetic Windmill candidate cleanup failed; original failure retained.", file=sys.stderr)
+        raise
+    else:
+        stop_candidate(name, port)
+
+
+def stop_candidate(name, port):
+    # Even if a graceful stop fails or times out, attempt exact-name removal.
+    try:
+        command("podman", "stop", "--ignore", "--time=8", name, timeout=20, check=False)
+    finally:
+        command("podman", "rm", "--force", "--ignore", name, timeout=15)
+        assert command("podman", "container", "exists", name, check=False).returncode == 1
+        assert not candidate_ports(port)
+
+
+def wait_for_ledger(version, background):
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        complete = sql("SELECT count(DISTINCT name) FROM windmill_migrations WHERE name IN ("
+                       + ",".join("'" + name + "'" for name in background) + ")")
+        if sql(SQLX) == version + ":true" and complete == str(len(background)):
+            return
+        time.sleep(1)
+    raise TimeoutError
+
+
+def job_result(call, job):
+    status, body = call("GET", "/w/terrace/jobs_u/completed/get/" + job)
+    if status == 404:
+        return False
+    assert status == 200
+    result = json.loads(body)
+    assert result["success"] is True and result["result"] == EXPECTED_RESULT
+    return True
+
+
+def run_worker_job(call):
+    request = {
+        "content": "printf '%s\\n' '" + json.dumps(EXPECTED_RESULT) + "' > result.json\n",
+        "language": "bash", "args": {}, "path": "f/synthetic/upgrade-proof",
+    }
+    status, body = call("POST", "/w/terrace/jobs/run/preview", request)
+    assert status == 201
+    job = str(UUID(body.decode().strip().strip('"')))
+    deadline = time.monotonic() + 60
+    while not job_result(call, job):
+        assert time.monotonic() < deadline
+        time.sleep(0.5)
+    return job
+
+
+def readback(probe=None, port=PORT):
+    sessions = sql("SELECT count(*) FROM token WHERE email = 'admin@windmill.dev'")
+    evidence = inspect(INPUTS, port, probe=probe)
+    assert sql("SELECT count(*) FROM token WHERE email = 'admin@windmill.dev'") == sessions
+    return evidence
+
+
+def main():
+    global STAGE
+    image_archive, image, old_version, version, *background = sys.argv[1:]
+    disposable_guest()
+    original = read_receipt()
+    assert len(background) == 3 and len(set(background)) == 3
+    assert all(name.isascii() and name.replace("_", "").isalnum() for name in background)
+    assert old_version.isascii() and old_version.isdigit()
+    assert version.isascii() and version.isdigit() and int(version) > int(old_version)
+    require_quiet()
+    original_oid = database_oid(DATABASE)
+    assert original_oid.isdigit() and database_oid(MIGRATED) == ""
+    assert sql(SQLX) == old_version + ":true"
+    prior_identity, prior_policy, prior_ledger = (sql(query) for query in (IDENTITIES, DB_POLICY, LEDGER))
+    assert all(len(digest) == 32 for digest in (prior_identity, prior_policy, prior_ledger))
+
+    directory = Path(tempfile.mkdtemp(prefix="windmill-upgrade-", dir="/var/lib"))
+    try:
+        before, after = (directory / filename for filename in ("before.dump", "after.dump"))
+        STAGE = "pre-upgrade archive"
+        snapshot(before)
+        STAGE = "candidate image load"
+        command("podman", "load", "--input", image_archive, timeout=180)
+        command("podman", "image", "exists", image)
+
+        STAGE = "candidate migration and native readback"
+        with candidate(image, "server"):
+            wait_for_ledger(version, background)
+            assert sql(IDENTITIES) == prior_identity
+            migrated_ledger = sql(LEDGER)
+            readback(lambda call: verify_original(call, original))
+            with candidate(image, "worker", skip_migration=True):
+                job = readback(run_worker_job)
+                assert candidate_ports(PORT + 1) <= {f"127.0.0.1:{PORT + 1}"}
+        require_quiet()
+
+        STAGE = "candidate second start and migrated archive"
+        with candidate(image, "server"):
+            wait_for_ledger(version, background)
+            assert sql(LEDGER) == migrated_ledger and sql(IDENTITIES) == prior_identity
+        require_quiet()
+        snapshot(after)
+        migrated_policy = sql(DB_POLICY)
+
+        STAGE = "migrated archive fresh restore and readback"
+        destructive_sql(f"ALTER DATABASE {DATABASE} RENAME TO {MIGRATED}", original_oid)
+        restore(after)
+        restored_oid = database_oid(DATABASE)
+        assert restored_oid.isdigit() and restored_oid != original_oid
+        assert sql(DB_POLICY) == migrated_policy and sql(LEDGER) == migrated_ledger
+        assert sql(IDENTITIES) == prior_identity
+        with candidate(image, "server", skip_migration=True):
+            wait_for_ledger(version, background)
+            readback(lambda call: verify_original(call, original))
+            readback(lambda call: require_retained_job(call, job))
+        require_quiet()
+
+        STAGE = "pre-upgrade archive rollback"
+        destructive_sql(f"DROP DATABASE {DATABASE}", restored_oid)
+        restore(before)
+        rolled_back_oid = database_oid(DATABASE)
+        assert rolled_back_oid.isdigit() and rolled_back_oid not in (original_oid, restored_oid)
+        assert sql(SQLX) == old_version + ":true"
+        assert (sql(IDENTITIES), sql(DB_POLICY), sql(LEDGER)) == (prior_identity, prior_policy, prior_ledger)
+        destructive_sql(f"DROP DATABASE {MIGRATED}", original_oid, database=MIGRATED)
+        assert database_oid(MIGRATED) == ""
+        require_quiet()
+    except BaseException:
+        print("Available Windmill upgrade archives retained inside the disposable guest.", file=sys.stderr)
+        raise
+    else:
+        STAGE = "private archive cleanup"
+        shutil.rmtree(directory)
+
+
+def require_retained_job(call, job):
+    assert job_result(call, job)
+
+
+if __name__ == "__main__":
+    try:
+        os.umask(0o077)
+        if sys.argv[1:] == ["--preflight"]:
+            STAGE = "pre-upgrade browser fixture readback"
+            disposable_guest()
+            original = read_receipt()
+            readback(lambda call: verify_original(call, original), port=OLD_PORT)
+            print("Original Windmill script, private variable and job readback passed.")
+        else:
+            main()
+            print("Windmill candidate migration, worker, restart, fresh restore and database rollback passed.")
+    except BaseException as error:
+        line = traceback.extract_tb(error.__traceback__)[-1].lineno
+        print(f"Windmill upgrade failed during {STAGE} ({type(error).__name__}, line {line}).", file=sys.stderr)
+        sys.exit(1)
