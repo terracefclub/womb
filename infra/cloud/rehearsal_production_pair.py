@@ -203,8 +203,9 @@ class Call:
             raise InterruptedError
         remaining = self.deadline - self.monotonic()
         require(remaining > 0, "operation has no remaining time")
+        # Call output is protocol data. SSH and Restic diagnostics must never enter the parser.
         result = runner.run(argv, remaining, label=self.step, cwd=self.directory, env=env,
-                            grace=grace, interrupted=self.interrupted)
+                            grace=grace, interrupted=self.interrupted, stdout_only=True)
         if result.reason == "interrupted":
             raise InterruptedError
         require(result.code == 0 and result.reason is None and result.gone, "bounded child failed")

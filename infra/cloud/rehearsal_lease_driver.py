@@ -439,8 +439,9 @@ class Runner:
         self.leftovers = []
 
     def run(self, argv, timeout, *, label, foreground=True, grace=CHILD_GRACE, cwd=None, env=None,
-            interrupted=None):
-        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            interrupted=None, stdout_only=False):
+        errors = subprocess.DEVNULL if stdout_only else subprocess.STDOUT
+        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=errors,
                                    start_new_session=True, cwd=cwd, env=env)
         if foreground:
             with self.lock:
