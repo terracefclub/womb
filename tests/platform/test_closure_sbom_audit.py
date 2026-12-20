@@ -146,7 +146,7 @@ else:
                     ]},
                 ]}
                 if not omit_runtime:
-                    data["metadata"] = {"component": {"name": "app", "properties": [
+                    data["metadata"] = {"component": {"name": "app", "version": "1.0", "properties": [
                         {"name": "nix:output_path", "value": STORE},
                     ]}}
             elif arguments[:2] == ["db", "import"]:
@@ -202,7 +202,7 @@ class CompareTests(unittest.TestCase):
     def receipt(self, name, closure_matches=(), archive_matches=None, db=DATABASE):
         directory = self.private / name
         directory.mkdir()
-        document = {"bomFormat": "CycloneDX", "components": [{"name": "app"}]}
+        document = {"bomFormat": "CycloneDX", "components": [{"name": "app", "version": "1.0"}]}
         sbom = directory / "closure.cdx.json"
         sbom.write_text(json.dumps(document))
         summary = {"schemaVersion": 1, "databaseArchiveSha256": "a" * 64,
@@ -350,6 +350,121 @@ class CompareTests(unittest.TestCase):
         (new / "summary.json").write_text(json.dumps(summary))
         with self.assertRaises(ValueError):
             audit["compare"](old, new)
+
+
+class RewriteTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.work = Path(work.name)
+        self.helpers = runpy.run_path(str(ROOT / "tools/nix-runtime-closure"))
+        self.identity = self.helpers["identity"]
+        self.old_root = "/nix/store/" + "a" * 32 + "-windmill-runtime-1.917.0"
+        self.new_root = "/nix/store/" + "b" * 32 + "-windmill-runtime-1.917.0"
+        self.old_app = "/nix/store/" + "a" * 32 + "-app-1.0"
+        self.new_app = "/nix/store/" + "b" * 32 + "-app-1.0"
+        self.old = self.sbom(self.old_root, self.old_app, versioned=True)
+        self.new = self.sbom(self.new_root, self.new_app, versioned=False)
+
+    @staticmethod
+    def sbom(root, app, versioned):
+        def properties(path):
+            return [{"name": "nix:output_path", "value": path}]
+        component = {"name": "app-1.0", "version": "", "purl": "pkg:nix/app-1.0",
+                     "properties": properties(app)}
+        if versioned:
+            component.update(name="app", version="1.0", purl="pkg:nix/app@1.0",
+                             cpe="cpe:2.3:a:app:app:1.0:*:*:*:*:*:*:*")
+        return {"bomFormat": "CycloneDX", "components": [component],
+                "metadata": {"component": {"name": "windmill-runtime", "properties": properties(root)}}}
+
+    def enrich(self):
+        return audit["rewrite_sbom"](self.old, self.new, self.old_root, self.new_root,
+                                     {self.old_root, self.old_app}, {self.new_root, self.new_app},
+                                     self.identity)
+
+    def test_preserves_originals_and_runtime_paths(self):
+        enriched = self.enrich()
+        component, = enriched["components"]
+        self.assertEqual(component["purl"], "pkg:nix/app@1.0")
+        self.assertEqual(component["cpe"], self.old["components"][0]["cpe"])
+        self.assertEqual(component["properties"], self.new["components"][0]["properties"])
+        self.assertEqual(self.new["components"][0]["version"], "")
+
+    def test_rejects_missing_or_conflicting_cpe(self):
+        component = self.new["components"][0]
+        component["cpe"] = "cpe:2.3:a:app:app:9.9:*:*:*:*:*:*:*"
+        with self.assertRaises(ValueError):
+            self.enrich()
+        component.pop("cpe")
+        self.old["components"][0].pop("cpe")
+        with self.assertRaises(ValueError):
+            self.enrich()
+
+    def test_rejects_missing_ambiguous_and_conflicting_identity(self):
+        peer, = self.old["components"]
+        peer.pop("purl")
+        with self.assertRaises(ValueError):
+            self.enrich()
+        peer["purl"] = "pkg:nix/app@1.0"
+        self.old["components"].append(dict(peer))
+        with self.assertRaises(ValueError):
+            self.enrich()
+        self.old["components"].pop()
+        self.new["components"][0].update(version="2.0", purl="pkg:nix/app@2.0")
+        with self.assertRaises(ValueError):
+            self.enrich()
+        self.new["components"][0].update(version=0)
+        with self.assertRaises(ValueError):
+            self.enrich()
+
+    def test_rejects_unpaired_and_duplicate_basenames(self):
+        for path in ("/nix/store/" + "c" * 32 + "-different-1.0",
+                     "/nix/store/" + "c" * 32 + "-app-1.0"):
+            with self.assertRaises(ValueError):
+                audit["rewrite_sbom"](self.old, self.new, self.old_root, self.new_root,
+                                      {self.old_root, self.old_app, path}, {self.new_root, self.new_app},
+                                      self.identity)
+
+    def test_replay_rejects_tamper_or_unexplained_version(self):
+        def write(name, value, indent=None):
+            path = self.work / name
+            path.write_text(json.dumps(value, indent=indent) + "\n")
+            return sha(path.read_bytes())
+
+        enriched = self.enrich()
+        rewrite = {"beforeRoot": self.old_root, "rewrittenRoot": self.new_root}
+        for label, root, app, doc in (
+            ("before-rewrite", self.old_root, self.old_app, self.old),
+            ("rewritten", self.new_root, self.new_app, self.new),
+        ):
+            records = {root: {"narHash": NAR, "narSize": 1, "references": [app]},
+                       app: {"narHash": NAR, "narSize": 1, "references": []}}
+            evidence = audit["inventory_evidence"](root, records, self.helpers)
+            rewrite[label] = {
+                "inventory": evidence,
+                "pathsSha256": write(f"closure.{label}.paths.json", records),
+                "rawSbomSha256": write(f"closure.{label}.raw.cdx.json", doc),
+            }
+        closure = {**rewrite["rewritten"]["inventory"], "components": 1,
+                   "coveredRuntimePaths": 2, "additionalOutputPaths": 0, "rewrite": rewrite,
+                   "sbomSha256": write("closure.cdx.json", enriched, indent=2)}
+        audit["replay_rewrite"](self.work, closure, enriched, self.helpers)
+        enriched["components"][0]["version"] = "2.0"
+        closure["sbomSha256"] = write("closure.cdx.json", enriched, indent=2)
+        with self.assertRaises(ValueError):
+            audit["replay_rewrite"](self.work, closure, enriched, self.helpers)
+        write("closure.before-rewrite.raw.cdx.json", {})
+        with self.assertRaises(ValueError):
+            audit["replay_rewrite"](self.work, closure, enriched, self.helpers)
+
+    def test_versionless_non_root_fails_without_enrichment(self):
+        with self.assertRaises(ValueError):
+            audit["versioned_sbom"](self.new, self.identity(self.new_root), self.identity)
+        self.new["components"][0]["version"] = "1.0"
+        audit["versioned_sbom"](self.new, self.identity(self.new_root), self.identity)
+        with self.assertRaises(ValueError):
+            audit["versioned_sbom"](self.new, self.identity(self.old_root), self.identity)
 
 
 if __name__ == "__main__":

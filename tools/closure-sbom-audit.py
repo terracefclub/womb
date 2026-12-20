@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Scan an already realized Nix closure and an optional pinned Docker archive."""
 import argparse
+from copy import deepcopy
 from contextlib import nullcontext
 import gzip
 import hashlib
@@ -176,34 +177,123 @@ def closure_evidence(tools, root, helpers, work, env, label):
     run([tools / "bin/nix", "path-info", "--offline", "--recursive", "--json", root],
         env, work, output)
     records, _ = read_json(output)
+    return inventory_evidence(root, records, helpers), set(records)
+
+
+def inventory_evidence(root, records, helpers):
     report = helpers["inventory"](root, records)
     canonical = json.dumps(report, sort_keys=True, separators=(",", ":")).encode()
-    evidence = {"rootId": report["rootId"], "runtimePaths": report["uniquePaths"],
-                "totalNarBytes": report["totalNarBytes"],
-                "inventorySha256": hashlib.sha256(canonical).hexdigest()}
-    return evidence, {entry["id"] for entry in report["entries"]}
+    return {"rootId": report["rootId"], "runtimePaths": report["uniquePaths"],
+            "totalNarBytes": report["totalNarBytes"],
+            "inventorySha256": hashlib.sha256(canonical).hexdigest()}
 
 
-def sbom_coverage(report, runtime_ids, identity):
+def sbom_components(report):
     require(isinstance(report, dict) and report.get("bomFormat") == "CycloneDX")
     packages = report.get("components")
-    require(isinstance(packages, list) and packages and all(
-        isinstance(p, dict) and isinstance(p.get("name"), str) and p["name"].strip() for p in packages))
     metadata = report.get("metadata", {})
-    require(isinstance(metadata, dict))
-    components = packages + ([metadata["component"]] if "component" in metadata else [])
-    output_ids = set()
-    for component in components:
-        require(isinstance(component, dict))
+    require(isinstance(packages, list) and packages and isinstance(metadata, dict))
+    for component, is_metadata in ([(p, False) for p in packages]
+                                   + ([(metadata["component"], True)] if "component" in metadata else [])):
+        require(isinstance(component, dict) and isinstance(component.get("name"), str)
+                and component["name"].strip())
         properties = component.get("properties", [])
         require(isinstance(properties, list))
+        paths = set()
         for prop in properties:
             require(isinstance(prop, dict) and isinstance(prop.get("name"), str))
             if prop["name"] == "nix:output_path":
-                output_ids.add(identity(prop["value"]))
+                paths.add(prop["value"])
+        yield component, is_metadata, paths
+
+
+def sbom_coverage(report, runtime_ids, identity):
+    output_ids = {identity(path) for _, _, paths in sbom_components(report) for path in paths}
     require(runtime_ids and runtime_ids <= output_ids)
-    return {"components": len(packages), "coveredRuntimePaths": len(runtime_ids & output_ids),
+    return {"components": len(report["components"]), "coveredRuntimePaths": len(runtime_ids & output_ids),
             "additionalOutputPaths": len(output_ids - runtime_ids)}
+
+
+def versioned_sbom(report, root_id, identity):
+    for component, is_metadata, paths in sbom_components(report):
+        version = component.get("version", "")
+        require(isinstance(version, str))
+        if not version.strip():
+            require(is_metadata and len(paths) == 1)
+            path, = paths
+            require(identity(path) == root_id
+                    and re.fullmatch(r"windmill-runtime-[0-9]+(?:\.[0-9]+)+", Path(path).name[33:]))
+
+
+def rewrite_sbom(original, rewritten, old_root, new_root, old_paths, new_paths, identity):
+    def by_basename(paths):
+        result = {}
+        for path in paths:
+            identity(path)
+            name = Path(path).name[33:]
+            require(name not in result)
+            result[name] = path
+        return result
+
+    previous, current = by_basename(old_paths), by_basename(new_paths)
+    require(previous.keys() == current.keys() and old_root != new_root
+            and old_root in old_paths and new_root in new_paths
+            and previous[Path(new_root).name[33:]] == old_root)
+    versioned_sbom(original, identity(old_root), identity)
+    baseline = {}
+    for component, _, paths in sbom_components(original):
+        for path in paths & old_paths:
+            require(path not in baseline)
+            baseline[path] = component
+    enriched = deepcopy(rewritten)
+    seen = set()
+    for component, _, paths in sbom_components(enriched):
+        runtime = paths & new_paths
+        require(not (runtime & seen))
+        seen.update(runtime)
+        peers = [baseline[previous[Path(path).name[33:]]] for path in runtime if path != new_root]
+        if not peers:
+            continue
+        version = component.get("version", "")
+        require(isinstance(version, str) and (version == "" or version.strip()))
+        keys = ("name", "version", "purl", "cpe")
+        for peer in peers:
+            require(all(isinstance(peer.get(key), str) and peer[key].strip() for key in keys)
+                    and peer["cpe"].startswith("cpe:2.3:"))
+        if not version:
+            require(paths == runtime and len(peers) == 1)
+            peer, = peers
+            require("cpe" not in component or component["cpe"] == peer["cpe"])
+            require(component["name"] == Path(next(iter(runtime))).name[33:]
+                    and component.get("purl") == "pkg:nix/" + component["name"])
+            component.update({key: peer[key] for key in keys})
+        else:
+            for peer in peers:
+                require(all(component.get(key) == peer.get(key) for key in keys))
+    versioned_sbom(enriched, identity(new_root), identity)
+    return enriched
+
+
+def replay_rewrite(directory, closure, sbom, helpers):
+    identity = helpers["identity"]
+    rewrite = closure["rewrite"]
+    old_root, root = rewrite["beforeRoot"], rewrite["rewrittenRoot"]
+    records = {}
+    documents = {}
+    for label, expected_root in (("before-rewrite", old_root), ("rewritten", root)):
+        records[label], raw_hash = read_json(directory / f"closure.{label}.paths.json")
+        documents[label], sbom_hash = read_json(directory / f"closure.{label}.raw.cdx.json")
+        require(raw_hash == checked_digest(rewrite[label]["pathsSha256"])
+                and sbom_hash == checked_digest(rewrite[label]["rawSbomSha256"]))
+        evidence = inventory_evidence(expected_root, records[label], helpers)
+        require(evidence == rewrite[label]["inventory"])
+        counts = sbom_coverage(documents[label], {identity(p) for p in records[label]}, identity)
+        if label == "rewritten":
+            require(all(value == closure[key] for key, value in (evidence | counts).items()))
+    expected = rewrite_sbom(documents["before-rewrite"], documents["rewritten"], old_root, root,
+                            set(records["before-rewrite"]), set(records["rewritten"]), identity)
+    require(expected == sbom and hashlib.sha256((json.dumps(expected, indent=2) + "\n").encode()).hexdigest()
+            == closure["sbomSha256"])
 
 
 def finding_index(report, archive=False):
@@ -300,6 +390,15 @@ def audited_findings(directory):
     require(sbom_hash == closure["sbomSha256"] and sbom["bomFormat"] == "CycloneDX"
             and isinstance(sbom["components"], list) and len(sbom["components"]) == closure["components"])
 
+    helpers = runpy.run_path(str(HERE / "nix-runtime-closure"))
+    versioned_sbom(sbom, closure["rootId"], helpers["identity"])
+    if "rewrite" in closure:
+        replay_rewrite(directory, closure, sbom, helpers)
+    else:
+        require(not any(os.path.lexists(directory / f"closure.{label}.{suffix}")
+                        for label in ("before-rewrite", "rewritten")
+                        for suffix in ("raw.cdx.json", "paths.json")))
+
     scopes = ("closure", "archive") if "archive" in summary else ("closure",)
     indexed, blocked, raw_database = {}, False, None
     for scope in scopes:
@@ -365,9 +464,13 @@ def scan(args):
     global STAGE
     helpers = runpy.run_path(str(HERE / "nix-runtime-closure"))
     root, tools = args.closure, args.tools.resolve(strict=True)
+    before_root = getattr(args, "before_rewrite_root", None)
     helpers["identity"](root)
     helpers["identity"](str(tools))
     require(os.path.lexists(root) and not root.endswith(".drv"))
+    if before_root is not None:
+        helpers["identity"](before_root)
+        require(os.path.lexists(before_root) and not before_root.endswith(".drv") and before_root != root)
     tool_paths = {tool: (tools / "bin" / tool).resolve(strict=True) for tool in ("nix", "sbomnix", "grype")}
     for path in tool_paths.values():
         require(path.is_relative_to("/nix/store") and path.is_file() and os.access(path, os.X_OK))
@@ -377,7 +480,18 @@ def scan(args):
         work = Path(private)
         env = scanner_environment(tools, work)
         STAGE = "runtime closure inventory"
-        closure, runtime_ids = closure_evidence(tools, root, helpers, work, env, "before")
+        closure, runtime_paths = closure_evidence(tools, root, helpers, work, env, "before")
+        identity = helpers["identity"]
+        extras = []
+        if before_root is not None:
+            baseline, baseline_paths = closure_evidence(tools, before_root, helpers, work, env, "original")
+            rewrite = {"beforeRoot": before_root, "rewrittenRoot": root}
+            for label, name, evidence in (("before-rewrite", "original", baseline),
+                                          ("rewritten", "before", closure.copy())):
+                path_report = work / f"closure.{label}.paths.json"
+                (work / f"closure-{name}.json").rename(path_report)
+                rewrite[label] = {"inventory": evidence, "pathsSha256": digest(path_report)}
+                extras.append(path_report)
 
         STAGE = "offline vulnerability database import"
         db = work / ("grype-db.tar.zst" if args.db_archive.name.endswith(".zst") else "grype-db.tar.gz")
@@ -389,7 +503,24 @@ def scan(args):
         sbom = work / "closure.cdx.json"
         run([tools / "bin/sbomnix", root, "--cdx", sbom], env, work, timeout=300)
         document, sbom_hash = read_json(sbom)
-        closure.update(sbom_coverage(document, runtime_ids, helpers["identity"]))
+        closure.update(sbom_coverage(document, {identity(path) for path in runtime_paths}, identity))
+        if before_root is not None:
+            rewritten_sbom = work / "closure.rewritten.raw.cdx.json"
+            sbom.rename(rewritten_sbom)
+            original_sbom = work / "closure.before-rewrite.raw.cdx.json"
+            run([tools / "bin/sbomnix", before_root, "--cdx", original_sbom], env, work, timeout=300)
+            original, original_hash = read_json(original_sbom)
+            sbom_coverage(original, {identity(path) for path in baseline_paths}, identity)
+            document = rewrite_sbom(original, document, before_root, root, baseline_paths, runtime_paths, identity)
+            enriched = (json.dumps(document, indent=2) + "\n").encode()
+            require(len(enriched) <= MAX_JSON)
+            sbom.write_bytes(enriched)
+            rewrite["rewritten"]["rawSbomSha256"] = sbom_hash
+            rewrite["before-rewrite"]["rawSbomSha256"] = original_hash
+            closure["rewrite"] = rewrite
+            extras.extend((rewritten_sbom, original_sbom))
+            sbom_hash = digest(sbom)
+        versioned_sbom(document, closure["rootId"], identity)
         closure["sbomSha256"] = sbom_hash
 
         STAGE = "closure vulnerability scan"
@@ -400,7 +531,7 @@ def scan(args):
         closure.update(findings(report))
         database_status = report["descriptor"]["db"]
 
-        staged_outputs = [sbom, closure_report]
+        staged_outputs = [sbom, closure_report, *extras]
         database_metadata = json.dumps(database_status, sort_keys=True, separators=(",", ":")).encode()
         summary = {"schemaVersion": 1, "databaseArchiveSha256": args.db_sha256,
                    "databaseMetadataSha256": hashlib.sha256(database_metadata).hexdigest(),
@@ -424,6 +555,9 @@ def scan(args):
         STAGE = "runtime closure consistency check"
         after, _ = closure_evidence(tools, root, helpers, work, env, "after")
         require(after["inventorySha256"] == closure["inventorySha256"])
+        if before_root is not None:
+            previous_after, _ = closure_evidence(tools, before_root, helpers, work, env, "original-after")
+            require(previous_after == baseline)
         summary["blocked"] = closure["blocked"] or summary.get("archive", {}).get("blocked", False)
         check_cancelled()
         STAGE = "receipt publication"
@@ -441,6 +575,7 @@ def main():
     for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(signum, cancel)
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--before-rewrite-root")
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("OLD", "NEW"))
     for option in ("tools", "db-archive", "output", "archive"):
         parser.add_argument("--" + option, type=Path)
@@ -450,7 +585,7 @@ def main():
     scan_options = (args.tools, args.db_archive, args.output, args.closure, args.db_sha256)
     try:
         if args.compare:
-            require(all(option is None for option in (*scan_options, args.archive, args.archive_sha256)))
+            require(all(option is None for option in (*scan_options, args.archive, args.archive_sha256, args.before_rewrite_root)))
             return compare(*args.compare)
         if any(option is None for option in scan_options):
             parser.error("scan requires --tools, --closure, --db-archive, --db-sha256 and --output")
