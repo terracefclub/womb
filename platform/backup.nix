@@ -49,6 +49,7 @@
     ${lib.toShellVar "T_SFTP_KEY" (tvar (t: nullToEmpty t.sftp.identityFile))}
     ${lib.toShellVar "T_SFTP_KNOWN_HOSTS" (tvar (t: nullToEmpty t.sftp.knownHostsFile))}
     ${lib.toShellVar "T_SFTP_PORT" (tvar (t: toString t.sftp.port))}
+    ${lib.toShellVar "T_SFTP_HYBRID" (tvar (t: lib.optionalString t.sftp.requireHybridKex "1"))}
     ${lib.toShellVar "DATABASES" cfg.postgresql.databases}
     ${lib.toShellVar "PG_USER" cfg.postgresql.user}
     ${lib.toShellVar "RESTORE_USER" "terrace-restore"}
@@ -140,6 +141,7 @@
           default = 22;
           description = "SSH port of the SFTP endpoint.";
         };
+        requireHybridKex = mkEnableOption "hybrid ML-KEM/X25519 key exchange for this SFTP target";
       };
     };
   };
@@ -362,6 +364,10 @@ in {
       {
         assertion = lib.all (t: !(lib.hasPrefix "sftp:" t.repository) || (t.sftp.identityFile != null && t.sftp.knownHostsFile != null)) (lib.attrValues enabledTargets);
         message = "terrace.backup sftp: targets need sftp.identityFile and sftp.knownHostsFile (strict host key pinning).";
+      }
+      {
+        assertion = lib.all (t: !t.sftp.requireHybridKex || lib.hasPrefix "sftp:" t.repository) (lib.attrValues enabledTargets);
+        message = "terrace.backup sftp.requireHybridKex is only supported for sftp: targets.";
       }
       {
         assertion = !cfg.headscale.enable || config.services.headscale.enable;

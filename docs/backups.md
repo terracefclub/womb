@@ -140,6 +140,24 @@ One repository per host: each host (relay, application) gets its own repository
 path so `latest` is unambiguous. The Storage Box SFTP port and the B2 endpoint/region
 are provider details to confirm on the account (`sftp.port` defaults to 22).
 
+For an SFTP endpoint you have verified with the backup host's OpenSSH client,
+opt in per target with `terrace.backup.targets.<name>.sftp.requireHybridKex = true;`.
+The default is false. An opted-in target requires the single OpenSSH key
+exchange `mlkem768x25519-sha256` for repository initialization, backup,
+verification and restore. Restic starts a fresh SSH transport for that
+target, with SSH connection multiplexing disabled. An endpoint that offers
+only a classical key exchange fails the connection. See the
+[OpenSSH hybrid exchange guidance](https://www.openssh.org/pq.html).
+Verify the endpoint before enabling this option and keep the failure and
+repository age signals monitored.
+
+This option changes the SSH key exchange on the repository hop. SSH host-key
+pinning and client authentication remain in force with their existing keys.
+Restic repository encryption and recovery credentials are independent of
+this transport setting. An SSH proxy hop, if configured by the operator,
+has its own policy. Confirm support for the exact algorithm on a real
+Storage Box account before enabling it there.
+
 First use, as root, once per target (initialisation is never automatic, so a
 wrong path cannot silently create an empty repository):
 
@@ -268,9 +286,13 @@ VM that offers SFTP only (no shell), then:
 
 1. Refuses group-readable secrets; a run against an uninitialised repository fails
    and leaves the age signal at zero, with no plaintext staging left behind.
-2. Backs up to two independent SFTP repositories (primary and secondary), updates
-   the age signal on success only, flags staleness, and proves one failing target
-   neither advances its own signal nor blocks the other.
+2. Initializes two independent SFTP repositories with hybrid key exchange
+   required on the primary. Temporarily restricts the test peer to classical
+   `curve25519-sha256`, requires an explicit key-exchange negotiation failure
+   on the primary, and reads the secondary with default negotiation. Restores
+   the peer's hybrid offer before backing up to both targets. The run also
+   checks that age advances only on success, flags staleness, and proves one
+   failing target neither advances its own signal nor blocks the other.
 3. Applies the default retention policy to five same-day primary snapshots:
    the oldest is retained as Restic's safety fallback, an intermediate snapshot
    is pruned, and the three most recent recovery points survive. Both targets
