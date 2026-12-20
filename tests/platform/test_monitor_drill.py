@@ -1,5 +1,6 @@
 """End-to-end monitoring drill with synthetic inputs and two loopback TLS listeners."""
 
+from argparse import Namespace
 from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import io
@@ -25,6 +26,7 @@ sys.path.insert(0, str(TOOLS))
 import monitor_collect
 import monitor_deliver
 import monitor_receive
+import monitor_schedule
 
 MONITOR = "fixture-app"
 # Delivery drains and acknowledges against its real wall clock.
@@ -144,7 +146,7 @@ basicConstraints=critical,CA:TRUE
 subjectAltName=DNS:{APP_HOST},DNS:{SINK_HOST}
 """)
         result = subprocess.run(
-            [openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "7",
+            [openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30",
              "-subj", f"/CN={APP_HOST}", "-config", str(config), "-keyout", str(key), "-out", str(self.cert)],
             env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
         )
@@ -285,7 +287,46 @@ subjectAltName=DNS:{APP_HOST},DNS:{SINK_HOST}
             self.assertEqual(self.active(0), [])
             route = "https/origin/ready"
             self.app_down.set()
-            outage = self.transition(self.active(1), route, "opened", "https_failed")
+            self.check_clock.write_text(f"{BASE + 1}\n")
+            # Run the real collector with the fixture health command and evaluator clock.
+            # The scheduler still launches both children and the sender drives the real drain CLI.
+            collector = write_private(self.root / "schedule-collector.py", f"""
+import sys
+from unittest.mock import patch
+sys.path.insert(0, {str(TOOLS)!r})
+import monitor_collect
+health = [sys.executable, "-IB", {str(self.health_script)!r}, {str(self.health)!r}]
+with (
+    patch.object(monitor_collect, "health_command", return_value=health),
+    patch.object(monitor_collect, "EVALUATOR", {str(self.evaluator)!r}),
+):
+    raise SystemExit(monitor_collect.main())
+""")
+            args = Namespace(monitor=MONITOR, state=self.state, scope="independent",
+                             probes=self.probe_config, delivery=self.delivery["evaluate"],
+                             ca_file=self.cert)
+            with (
+                patch.dict(os.environ, self.env, clear=True),
+                patch.object(monitor_schedule, "COLLECT", collector),
+                patch.object(monitor_schedule, "DELIVER", self.delivery_tools / "monitor_deliver.py"),
+            ):
+                self.assertTrue(monitor_schedule.cycle(
+                    args, deadline=time.monotonic() + 15, wall_deadline=time.time() + 15,
+                ))
+            state = json.loads(self.state.read_bytes())
+            self.assertEqual(state["observed_at"], BASE + 1)
+            self.assertEqual(state["active"], {route: 1})
+            self.assertEqual(state["pending_events"], [])
+            with closing(sqlite3.connect(self.ledger, timeout=2)) as database:
+                rows = database.execute(
+                    "SELECT payload FROM accepted_events WHERE monitor = ? AND source = ?",
+                    (MONITOR, "evaluate"),
+                ).fetchall()
+            outage = self.transition([self.receipt(body.encode()) for body, in rows],
+                                     route, "opened", "https_failed")
+            self.assertEqual(outage["observed_at"], state["observed_at"])
+            self.publish()
+            self.assertEqual(self.watch(1), [])
             self.assertEqual(self.active(2), [])
             self.app_down.clear()
             app_back = self.transition(self.active(3), route, "recovered", "healthy", outage["incident_id"])
