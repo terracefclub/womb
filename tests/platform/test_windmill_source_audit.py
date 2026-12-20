@@ -81,10 +81,10 @@ class WindmillSourceAuditTests(unittest.TestCase):
             files[audit.VENDOR_MANIFESTS[name]] = f"[package]\n{manifest}".encode()
         return {**files, "backend/Cargo.toml": patch.encode(), "backend/Cargo.lock": lock.encode()}
 
-    def test_vendored_projection_uses_three_registry_identities(self):
+    def test_vendored_projection_uses_all_registry_identities(self):
         projection, provenance = audit.vendor_projection(self.vendor_files())
         pkgs = tomllib.loads(projection.decode())["package"]
-        self.assertEqual(len(pkgs), 3)
+        self.assertEqual(len(pkgs), 7)
         for pkg in pkgs:
             name = pkg["name"]
             self.assertEqual((pkg["version"], pkg["checksum"]), audit.VENDOR_CRATES[name])
@@ -106,8 +106,8 @@ class WindmillSourceAuditTests(unittest.TestCase):
         self.assertEqual(part, "windmill-vendored-cargo")
         self.assertTrue(summary["blocked"])
         self.assertEqual(audit.status([summary]), 2)
-        self.assertEqual(summary["coverage"]["expected"], 3)
-        self.assertEqual(summary["coverage"]["covered"], 2)
+        self.assertEqual(summary["coverage"]["expected"], len(pairs))
+        self.assertEqual(summary["coverage"]["covered"], len(pairs) - 1)
         self.assertEqual(summary["coverage"]["omitted"][0]["name"], pairs[-1][0])
 
     def test_vendored_projection_rejects_path_version_duplicate_and_registry_mismatches(self):

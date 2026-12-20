@@ -22,6 +22,10 @@ let
       };
       patches = map (change: ./patches + "/${name}-${version}-${change}.patch") changes;
     };
+  deno_crypto = denoCrate "deno_crypto" "0.273.0" "sha256-2ZMdIjKJYbmpyNO2ZqJzEsHz3cx+p42GEN37yTSsYaA=" ["rand"];
+  deno_fs = denoCrate "deno_fs" "0.169.0" "sha256-oLCuPFX0r50zETukk1gooumnv8v00wWFM0A7nvMyqWY=" ["rand"];
+  deno_io = denoCrate "deno_io" "0.169.0" "sha256-uklbbBQdNOSfstvnynRtesBosZYkcHdus0HFkFm3WPY=" ["rand"];
+  deno_subprocess_windows = denoCrate "deno_subprocess_windows" "0.54.0" "sha256-BNT0UbL5TShH3kiV05ylqiZLkK805y/XndwdDaBaXqA=" ["rand"];
   fetch = denoCrate "deno_fetch" "0.283.0" "sha256-IOeS921F4gz28a1GFXu+GgqJWm8J7E2ZsJEREr6OBeM=" ["hickory" "rustls"];
   net = denoCrate "deno_net" "0.251.0" "sha256-GboCFS2XjzDi61+NB0s0M2P1PLE2S1wwSzF22pFqBsA=" ["hickory"];
   tls = denoCrate "deno_tls" "0.246.0" "sha256-Yin3oARBsqy/f65Y3RS97Q6DXyEmU0Agg0MIJuZA+Z0=" ["rustls"];
@@ -44,6 +48,9 @@ let
       ./patches/upgrade-cargo-lock.patch
       ./patches/windmill-rustls.patch
       ./patches/upgrade-rustls-lock.patch
+      ./patches/windmill-rand-overrides.patch
+      ./patches/windmill-worker-parquet-59.patch
+      ./patches/rand-parquet-lock.patch
       ./patches/kit3.patch
       ./patches/upgrade-npm-lock.patch
       ./patches/upgrade-web-tools.patch
@@ -51,6 +58,10 @@ let
     ];
     postPatch = ''
       mkdir -p backend/vendor frontend/codegen
+      cp -R ${deno_crypto} backend/vendor/deno_crypto-0.273.0
+      cp -R ${deno_fs} backend/vendor/deno_fs-0.169.0
+      cp -R ${deno_io} backend/vendor/deno_io-0.169.0
+      cp -R ${deno_subprocess_windows} backend/vendor/deno_subprocess_windows-0.54.0
       cp -R ${fetch} backend/vendor/deno_fetch-0.283.0
       cp -R ${tls} backend/vendor/deno_tls-0.246.0
       cp -R ${net} backend/vendor/deno_net-0.251.0
@@ -59,7 +70,7 @@ let
     '';
   };
   npmDepsHash = "sha256-vFahbKv88LENjX5+EGyQeL4jHfAXzUwV5C/37CIEIp4=";
-  cargoHash = "sha256-8EFSvmmGrgCOv4CQ5L+S4qQg0IuQf8dQnC0GeyWkOxk=";
+  cargoHash = "sha256-8ol86r7v0c6mPPTu7GSfUp3ICNzQeDXuG/7Daaxo7HY=";
   npmDeps = pkgs.fetchNpmDeps {
     inherit src;
     name = "terrace-windmill-ui-${version}-npm-deps";
@@ -171,7 +182,7 @@ let
   });
 in {
   inherit app ui src npmDeps codegen version rev auditCargo;
-  image = import ./image.nix {inherit pkgs app version rev;};
+  inherit (import ./image.nix {inherit pkgs app version rev;}) image runtimeRoot;
   cargoDeps = app.cargoDeps;
   extractor = pkgs.rust-audit-info;
   wasm = pkgs.buildNpmPackage {

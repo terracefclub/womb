@@ -5,8 +5,14 @@
   rev,
 }: let
   runtime = with pkgs; [app bash coreutils cacert curl gitMinimal tzdata util-linux python312 procps];
-in
-  pkgs.dockerTools.buildLayeredImage {
+in {
+  # Keep the same runtime roots as the image, including tools outside the app closure.
+  runtimeRoot = pkgs.linkFarm "windmill-runtime-${version}" (pkgs.lib.imap0 (i: path: {
+      name = toString i;
+      inherit path;
+    })
+    runtime);
+  image = pkgs.dockerTools.buildLayeredImage {
     name = "terrace/windmill";
     tag = version;
     contents = runtime;
@@ -36,4 +42,5 @@ in
         "org.opencontainers.image.revision" = rev;
       };
     };
-  }
+  };
+}

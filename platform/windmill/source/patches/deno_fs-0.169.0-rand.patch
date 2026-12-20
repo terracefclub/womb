@@ -1,0 +1,6 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -71,2 +71,2 @@
+ [dependencies.rand]
+-version = "=0.8.5"
++version = "=0.8.6"

@@ -13,6 +13,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent
+VENDOR_CRATES = runpy.run_path(str(ROOT / "windmill-source-audit.py"))["VENDOR_CRATES"]
 MAX_ELF = 1024**3
 MAX_METADATA = 8 * 1024**2
 MAX_REPORT = 64 * 1024**2
@@ -82,7 +83,7 @@ def compiled_packages(metadata, locked, version, helpers):
                     "unexpected compiled root")
         # These are patched third-party sources with a separate identity scan.
         # Never treat them as first-party if the Deno runtime is enabled later.
-        require(source or pair[0] not in {"deno_fetch", "deno_net", "deno_tls"},
+        require(source or pair[0] not in VENDOR_CRATES,
                 "compiled vendor requires a bound vendor scan")
         if source == crates_io:
             require(category == "crates.io" and re.fullmatch(r"[0-9a-f]{64}", record.get("checksum", "")),

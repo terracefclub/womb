@@ -26,10 +26,11 @@ WINDMILL_NIX_SOURCE=$(candidate_output src)
 wasm=$(candidate_output wasm)
 image=$(candidate_output image)
 app=$(candidate_output app)
+runtime=$(candidate_output runtimeRoot)
 candidate_output extractor >/dev/null
 ```
 
-The recipe pins the public source archive, Cargo dependencies, three patched
+The recipe pins the public source archive, Cargo dependencies, seven patched
 Deno crates, npm dependencies and a separate build-time OpenAPI generator.
 The SvelteKit 3 build keeps both path validators and runs the client-only
 bundle checks against Vite's client environment. The Rust build selects
@@ -41,6 +42,12 @@ unrelated workspace members. The override leaves rustc arguments intact. Nix ass
 its runtime and non-root UID 44123 into a Docker archive. The candidate
 does not include the separately distributed raw-app editor, Native TypeScript
 via Deno/V8, or the full upstream connector set.
+
+Use `$runtime` as the root for closure inventory and `$image` for the
+[offline Grype archive scan](closure-sbom-audit.md). The runtime root links every declared image input, including
+the command-line tools and certificate bundle. The app closure alone omits
+some of these paths. The extra link directory is an inventory aid and is
+absent from the deployed image.
 
 Inspect `$wasm/match.json` and `$wasm/inventory.json`. Those outputs match
 each emitted WebAssembly module to a lockfile package and the bytes installed
@@ -85,8 +92,16 @@ name and version, and external Cargo packages by name, version and
 source. A Cargo pair shared by multiple sources remains a coverage gap
 when the scanner only supplies the pair.
 
+The worker uses the Parquet 59 row reader with Snappy and Zstandard. The
+optional DataFusion graph still resolves Parquet 55 and Thrift in the full
+lock. Check the compiled inventory separately.
+
 The candidate patches `deno_fetch 0.283.0`, `deno_net 0.251.0` and
-`deno_tls 0.246.0` under `backend/vendor`. The wrapper requires each
+`deno_tls 0.246.0` under `backend/vendor`. Four additional manifests
+(`deno_crypto 0.273.0`, `deno_fs 0.169.0`, `deno_io 0.169.0` and
+`deno_subprocess_windows 0.54.0`) pin Rand 0.8.6 so the worker's
+dependencies can resolve the fixed patch release. These Deno libraries
+are outside the qualified feature set. The wrapper requires each
 exact version to appear once as a local package in the backend lock,
 checks the corresponding Cargo patch path and package manifest, and
 scans a separate crates.io identity projection with the upstream archive

@@ -1,0 +1,6 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -92,2 +92,2 @@
+ [target."cfg(windows)".dependencies.rand]
+-version = "=0.8.5"
++version = "=0.8.6"

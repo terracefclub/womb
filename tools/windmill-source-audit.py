@@ -23,8 +23,12 @@ SPEC.loader.exec_module(release)
 CODEGEN_LOCK = "frontend/codegen/package-lock.json"
 CODEGEN_MANIFEST = "frontend/codegen/package.json"
 WASM_LOCK = "backend/parsers/windmill-parser-wasm/Cargo.lock"
-# Checked against both the candidate5 registry lock and the original crates.io archives.
+# Checked against both the original registry lock and the original crates.io archives.
 VENDOR_CRATES = {
+    "deno_crypto": ("0.273.0", "d9931d22328961b9a9c8d3b666a27312c1f3ddcc7ea78d8610ddfbc934ac61a0"),
+    "deno_fs": ("0.169.0", "a0b0ae3c55f4af9d33113ba4935828a2e9a7bfcbf4d3058533403b9ef332a966"),
+    "deno_io": ("0.169.0", "ba495b6c141d34e49fb2dbe7ca746d7ac068b1962470776eb341c59059b758f6"),
+    "deno_subprocess_windows": ("0.54.0", "04d4f451b2f94d2847de4895d39ca5aa264b90af34e72fd79ddc1d0da05a5ea0"),
     "deno_fetch": ("0.283.0", "20e792f76d45e20cf6f1ad46157bbe1a0a895a6f09ec4d99b0911112be8e05e3"),
     "deno_net": ("0.251.0", "19ba02152d978f30e2eb5f8d074b343363f53cb1364b5c304b3176da916a06c0"),
     "deno_tls": ("0.246.0", "6229f7a00441b2acbf7fae58dd14bded0e835f212653402083430826e640f99d"),
