@@ -312,6 +312,30 @@ def save_state(path, state):
         Path(temporary).unlink(missing_ok=True)
 
 
+def record_observation(path, state, signals, now):
+    events = transitions(state, signals, now)
+    state["observed_at"] = now
+    state.setdefault("pending_events", []).extend(events)
+    validate_state(state, state["mode"], state["monitor"])
+    save_state(path, state)
+    return events
+
+
+def observe_heartbeat(state_path, monitor, status, now):
+    """Apply an already-scoped heartbeat status to the standard watch queue."""
+    reasons = {
+        "fresh": None,
+        "stale": "heartbeat_stale",
+        "future": "heartbeat_future",
+        "missing": "heartbeat_missing_or_invalid",
+        "invalid": "heartbeat_missing_or_invalid",
+    }
+    if status not in reasons or not integer(now, 1):
+        raise ValueError
+    state = load_state(state_path, "watch", monitor, now)
+    return record_observation(state_path, state, {"checker-heartbeat": reasons[status]}, now)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     subcommands = parser.add_subparsers(dest="mode", required=True)
@@ -361,6 +385,8 @@ def main(argv=None):
                 raise ValueError
             state = load_state(args.state, state_mode, args.monitor, now)
             extra = {}
+            if args.mode == "watch" and args.state.with_name(args.state.name + ".heartbeat-session").exists():
+                raise ValueError
             if args.mode == "drain":
                 events = list(state.get("pending_events", []))
                 if args.ack_event:
@@ -380,14 +406,7 @@ def main(argv=None):
                 signals = {"checker-heartbeat": heartbeat_signal(
                     args.heartbeat, args.monitor, args.max_age, now, args.heartbeat_source)}
             if args.mode != "drain":
-                events = transitions(state, signals, now)
-                state["observed_at"] = now
-                pending = state.setdefault("pending_events", [])
-                pending.extend(events)
-                if (len(pending) > 4096 or
-                    len(json.dumps(pending, separators=(",", ":")).encode()) > MAX_PENDING_EVENT_BYTES):
-                    raise ValueError
-                save_state(args.state, state)
+                events = record_observation(args.state, state, signals, now)
     except (ValueError, TypeError, OSError, RuntimeError):
         print("Invalid or unavailable monitoring input or state.", file=sys.stderr)
         return 2

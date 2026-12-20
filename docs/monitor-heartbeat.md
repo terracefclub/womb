@@ -38,3 +38,25 @@ or generate external alerts.
 
 For an independently hosted observer and checker, use the
 [mTLS heartbeat transport runbook](monitor-external.md#checker-heartbeat-across-hosts).
+
+On the observer, periodically feed the private receiver state into the standard
+watch incident queue with the bounded observer CLI:
+
+```sh
+python3 -B tools/monitor_observer.py \
+  --monitor edge-public --pair-run "$PAIR_RUN" \
+  --not-before "$NOT_BEFORE" --expires-at "$EXPIRES_AT" --max-age 600 \
+  --heartbeat-state /var/lib/terrace-monitor/checker-heartbeat.json \
+  --incidents-state /var/lib/terrace-monitor/checker-watch.json
+```
+
+Use a fresh owner-only `checker-watch.json` and a new monitor label for each
+approved pair run. The event ledger keys include the monitor label and sequence.
+Reusing a label with a reset counter conflicts with earlier receipts. During the active window the
+observer creates a sibling `.heartbeat-session` binding the monitor, run,
+window, age limit and both state paths. Reusing the queue for another pair or
+changing the binding is refused. During the approved window, missing, invalid,
+future or stale receipts open one `checker-heartbeat` watch incident; a fresh
+receipt recovers it. Before the window and at/after expiry, no watch transition
+is written. Delivery uses the existing `monitor_deliver.py --source watch`
+path and its durable receiver acknowledgement.

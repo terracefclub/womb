@@ -3,6 +3,7 @@
 from argparse import Namespace
 from contextlib import redirect_stderr
 import io
+import json
 from pathlib import Path
 import importlib.util
 import os
@@ -18,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("monitor_schedule", ROOT / "tools/monitor_schedule.py")
 schedule = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(schedule)
+sys.path.insert(0, str(ROOT / "tools"))
+import monitor_publish
 
 
 class Clock:
@@ -34,6 +37,122 @@ class Clock:
 
 
 class ScheduleTest(unittest.TestCase):
+    def heartbeat_fixture(self, root):
+        def write(name, data):
+            path = root / name
+            path.write_text(json.dumps(data))
+            path.chmod(0o600)
+            return path
+
+        config = write("publisher.json", {
+            "schema": 1, "url": "https://observer.example:9443/v1/heartbeat",
+            "caFile": str(write("ca.pem", "synthetic")),
+            "certFile": str(write("cert.pem", "synthetic")),
+            "keyFile": str(write("key.pem", "synthetic")),
+            "sequenceFile": str(root / "sequence.json"), "pairRun": "a" * 32,
+            "notBefore": 1000, "expiresAt": 1100,
+        })
+        state = write("edge.json", {
+            "version": 1, "mode": "probe", "monitor": "edge-test", "observed_at": 1001,
+            "subjects": ["https/public/ready", "probe-input"], "active": {"https/public/ready": 1},
+            "sequence": 1, "hold": None, "pending_events": [],
+        })
+        self.enterContext(patch.object(monitor_publish.ssl, "OPENSSL_VERSION", "OpenSSL 3.5.10"))
+        self.enterContext(patch.object(monitor_publish.ssl, "OPENSSL_VERSION_INFO", (3, 5, 10)))
+        return config, state
+
+    def test_send_only_after_both_successes_and_durably_reserve_before_transport(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch).resolve()
+            config, state = self.heartbeat_fixture(root)
+            args = Namespace(monitor="edge-test", state=state, scope="independent", probe_only=True,
+                             probes=root / "checks", delivery=root / "sink", ca_file=None)
+            args.heartbeat = monitor_publish.load_config(config, args.monitor, state, 1100, 1001)
+            reserved = root / "sequence.json"
+
+            cases = [(1, 0), (0, 1), (0, 0, 1), (0, 0, 0)]
+            payloads = []
+            for codes in cases:
+                def run(command, **kwargs):
+                    code = next(statuses)
+                    if command[2] == str(monitor_publish.SENDER):
+                        self.assertEqual(kwargs["env"]["OPENSSL_CONF"], str(monitor_publish.POLICY))
+                        self.assertEqual(kwargs["timeout"], 15)
+                        payload = json.loads(Path(command[-1]).read_bytes())
+                        self.assertEqual(payload, json.loads(reserved.read_bytes()))
+                        payloads.append(payload)
+                    return subprocess.CompletedProcess(command, code)
+
+                statuses = iter(codes)
+                with patch.object(schedule, "bounded_run", side_effect=run) as runner:
+                    self.assertEqual(schedule.cycle(args, deadline=100, wall_deadline=1100,
+                                                    monotonic=lambda: 0, wall=lambda: 1001),
+                                     codes == (0, 0, 0))
+                    self.assertEqual(runner.call_count, len(codes))
+                if len(codes) == 2:
+                    self.assertFalse(reserved.exists())
+                # Reload from disk as a restarted scheduler would.
+                args.heartbeat = monitor_publish.load_config(config, args.monitor, state, 1100, 1001)
+            self.assertEqual([payload["sequence"] for payload in payloads], [1, 2])
+            self.assertEqual(payloads[-1], {
+                "schema": 1, "monitor": "edge-test", "pair_run": "a" * 32,
+                "sequence": 2, "observed_at": 1001,
+            })
+            self.assertEqual(list(root.glob(".heartbeat-send-*")), [])
+
+    def test_publisher_rejects_bad_window_untrusted_files_and_libressl(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch).resolve()
+            config, state = self.heartbeat_fixture(root)
+            for now, end in ((999, 1100), (1100, 1100), (1001, 1101)):
+                with self.assertRaises(ValueError):
+                    monitor_publish.load_config(config, "edge-test", state, end, now)
+            with patch.object(monitor_publish.ssl, "OPENSSL_VERSION", "LibreSSL 3.9"), self.assertRaises(ValueError):
+                monitor_publish.load_config(config, "edge-test", state, 1100, 1001)
+            key = root / "key.pem"
+            key.chmod(0o644)
+            with self.assertRaises(ValueError):
+                monitor_publish.load_config(config, "edge-test", state, 1100, 1001)
+            key.chmod(0o600)
+            os.link(key, root / "second-key.pem")
+            with self.assertRaises(ValueError):
+                monitor_publish.load_config(config, "edge-test", state, 1100, 1001)
+
+    def test_sequence_rejects_clock_reversal_and_changed_pair_without_overwrite(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch).resolve()
+            path, state = self.heartbeat_fixture(root)
+            config = monitor_publish.load_config(path, "edge-test", state, 1100, 1001)
+            sequence = root / "sequence.json"
+            with monitor_publish.prepared_send(config, "edge-test", state, 1001, lambda: 1002):
+                pass
+            previous = sequence.read_bytes()
+            for settings, now in ((config, 1001), (config | {"pairRun": "b" * 32}, 1002),
+                                  (config, 1100)):
+                with self.assertRaises(ValueError), monitor_publish.prepared_send(
+                    settings, "edge-test", state, 1001, lambda: now,
+                ):
+                    self.fail("heartbeat was prepared")
+                self.assertEqual(sequence.read_bytes(), previous)
+
+    def test_stale_faulted_or_undelivered_probe_state_cannot_reserve_heartbeat(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch).resolve()
+            path, state = self.heartbeat_fixture(root)
+            config = monitor_publish.load_config(path, "edge-test", state, 1100, 1001)
+            original = json.loads(state.read_text())
+            event = {"event_id": "edge-test:probe:1", "incident_id": "edge-test:probe:1",
+                     "subject": "https/public/ready", "phase": "opened", "reason": "https_failed",
+                     "observed_at": 1001}
+            for delta in ({"observed_at": 1000}, {"observed_at": 1002},
+                          {"active": {"probe-input": 1}}, {"pending_events": [event]}):
+                state.write_text(json.dumps(original | delta))
+                with self.assertRaises(ValueError), monitor_publish.prepared_send(
+                    config, "edge-test", state, 1001, lambda: 1001,
+                ):
+                    self.fail("heartbeat was prepared")
+                self.assertFalse((root / "sequence.json").exists())
+
     def test_edge_cli_needs_no_local_health_binary_and_rejects_private_scope(self):
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch).resolve()
@@ -57,6 +176,32 @@ class ScheduleTest(unittest.TestCase):
                                                  sleep=clock.sleep), 0)
         self.assertEqual(cycle.call_count, 3)
         self.assertEqual(clock.value, 11)
+
+    def test_overrun_waits_a_full_interval_without_a_catch_up_burst(self):
+        clock = Clock()
+        ticks = []
+
+        def slow_cycle(*args, **kwargs):
+            ticks.append(clock.now())
+            if len(ticks) == 1:
+                clock.sleep(70)
+            return True
+
+        args = Namespace(expires_at=1131, cadence=60)
+        with patch.object(schedule, "cycle", side_effect=slow_cycle):
+            self.assertEqual(schedule.run_window(args, now=clock.now, wall=lambda: clock.wall_value,
+                                                 sleep=clock.sleep), 0)
+        self.assertEqual(ticks, [0, 130])
+
+    def test_once_returns_after_one_cycle_and_preserves_its_status(self):
+        for result in (True, False):
+            clock = Clock()
+            args = Namespace(expires_at=1011, cadence=5, once=True)
+            with patch.object(schedule, "cycle", return_value=result) as cycle, redirect_stderr(io.StringIO()):
+                self.assertEqual(schedule.run_window(args, now=clock.now, wall=lambda: clock.wall_value,
+                                                     sleep=clock.sleep), int(not result))
+            cycle.assert_called_once()
+            self.assertEqual(clock.value, 0)
 
     def test_failure_is_visible_and_exit_status_fails(self):
         clock = Clock()

@@ -4,7 +4,7 @@ This is a proposed operating schedule for [Womb #106](https://github.com/terrace
 
 ## Collection and ownership
 
-Start with one collection every three minutes for each production-profile host
+Start with one local collection every three minutes for each production-profile host
 and its reviewed probe inventory. Run public and origin checks from an
 independent vantage. Keep private checks and their data on a separate trusted
 vantage. Use the local [collector](monitor-collect.md) when HTTPS and that
@@ -19,6 +19,12 @@ takes its full 115 seconds after a fast cycle. The watcher flags age at or
 above the limit. A fresh heartbeat establishes that evaluation completed,
 even if the checks inside it failed. Use synchronized clocks and test these
 latencies on the selected hosts before relying on the thresholds.
+
+For the separate [external probe scheduler](monitor-external.md) with mTLS
+heartbeats, use five-minute cycles and a ten-minute age limit. Evaluate every
+minute. A failing endpoint can still produce fresh heartbeats. A failed
+delivery can also interrupt heartbeats. Check both queues and the receiver
+before concluding the checker is down.
 
 The duty roles below are proposed assignments. The **host operator** is the
 first responder for their app or relay. The **backup operator** owns each
