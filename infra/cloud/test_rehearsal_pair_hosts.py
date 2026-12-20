@@ -5,6 +5,7 @@ from dataclasses import asdict, replace
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import shlex
 import subprocess
@@ -49,7 +50,8 @@ class HostFixture(Fixture):
         return pair.Acceptance(tuple(endpoint.host for endpoint in endpoints), self.capture.state,
                                dict.fromkeys(pair.ACCESS_CHECKS, True), self.fault != "no-peer", True)
 
-    def run(self, argv, timeout, *, label, cwd, env, grace, interrupted):
+    def run(self, argv, timeout, *, label, cwd, env, grace, interrupted, stdout_only):
+        assert stdout_only
         assert cwd == self.directory and label == "production host SSH" and timeout > 0
         assert "StrictHostKeyChecking=yes" in argv and "IdentitiesOnly=yes" in argv
         assert "IdentityAgent=none" in argv and "ClearAllForwardings=yes" in argv
@@ -93,6 +95,8 @@ class HostFixture(Fixture):
             return Outcome(0, json.dumps(entries).encode())
         elif body == hosts.BACKUP_PRIMARY:
             assert self.state[role] == ("quiesced-except-pg" if role == "app" else "held")
+            if self.fault == "guest-error":
+                return Outcome(1, b"protected failure\nterrace-guest-line 17\n", None, True)
             if self.fault == "backup-failure":
                 return Outcome(1, b"protected failure", None, True)
             self.published.add(role)
@@ -195,6 +199,16 @@ class PairHostsTest(unittest.TestCase):
         self.assertEqual(f.deployed, [*f.hosts, *replacement])
         self.assertFalse(any("arm-timers" in script for _, script, _ in f.remote))
 
+    def test_failed_ssh_keeps_only_location_and_fixed_binding(self):
+        f = self.fixture()
+        f.adapter.seed_and_check(f.call("seed-and-check"), f.hosts)
+        f.fault = "guest-error"
+        with self.assertRaises(pair.Refused):
+            f.adapter.hold_original(f.call("hold-original"), f.hosts)
+        record = pair.private_json(f.directory, "production-pair-original-app-hold-original-failure.json")
+        self.assertEqual((record["source"], record["line"]), ("guest", 17))
+        self.assertNotIn("protected failure", json.dumps(record))
+
     def test_app_backup_failure_stops_postgresql_and_never_publishes_capture(self):
         f = self.fixture()
         f.adapter.seed_and_check(f.call("seed-and-check"), f.hosts)
@@ -268,6 +282,49 @@ class PairHostsTest(unittest.TestCase):
         with self.assertRaises(pair.Refused):
             f.adapter.seed_and_check(f.call("seed-and-check"), f.hosts)
         self.assertFalse(f.remote)
+
+    def test_unadopted_guard_reads_the_real_production_status_prefix(self):
+        f = self.fixture()
+        native = Path(__file__).resolve().parents[2] / "platform/production/terrace-production.sh"
+        prelude = r"""
+terrace-production() (
+    id() { printf '0\n'; }
+    systemctl() {
+        [[ $* == 'is-active terrace-production.target' ]]
+        printf '%s\n' "$FIXTURE_TARGET"
+        [[ $FIXTURE_TARGET == active ]]
+    }
+    state_dir=$FIXTURE_STATE
+    current_system=$state_dir
+    profile=$state_dir/system
+    adopted=$state_dir/adopted
+    adopting=$state_dir/adopting
+    hold=$state_dir/timers-held
+    service_hold=$state_dir/service-timers-held
+    deploy_keys=(synthetic)
+    . "$FIXTURE_NATIVE" "$@"
+)
+"""
+        program = prelude + hosts.UNADOPTED.replace("/var/lib/terrace-production/adopting",
+                                                    str(f.directory / "adopting"))
+        environment = {**os.environ, "FIXTURE_STATE": str(f.directory), "FIXTURE_NATIVE": str(native)}
+        command = ["bash", "-euo", "pipefail", "-c"]
+        initial = subprocess.run([*command, prelude + "terrace-production status"],
+                                 env={**environment, "FIXTURE_TARGET": "inactive"},
+                                 capture_output=True, text=True, timeout=5, check=True)
+        self.assertEqual(initial.stdout.splitlines()[:2], ["not adopted: no writer starts at boot", "inactive"])
+        self.assertIn("deploy path: on, 1 trusted deploy key(s)", initial.stdout)
+        for marker, target, expected in ((None, "inactive", True), (None, "active", False),
+                                         ("adopting", "inactive", False), ("adopted", "inactive", False)):
+            path = f.directory / marker if marker else None
+            if path:
+                path.write_text("fixture")
+            with self.subTest(marker=marker, target=target):
+                result = subprocess.run([*command, program], env={**environment, "FIXTURE_TARGET": target},
+                                        capture_output=True, timeout=5, check=False)
+                self.assertEqual(result.returncode == 0, expected, result.stderr)
+            if path:
+                path.unlink()
 
     def test_shell_programs_parse_with_bash(self):
         for name in ("NEW", "MIGRATE", "QUIESCE", "BACKUP_PRIMARY", "LIST_SNAPSHOTS", "READ_MANIFEST",

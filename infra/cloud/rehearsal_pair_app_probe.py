@@ -362,6 +362,14 @@ if __name__ == "__main__":
         signal.signal(name, interrupted)
     try:
         print(json.dumps(run(sys.argv[1]), sort_keys=True))
-    except BaseException:
-        # Requests, responses, handoff paths and command errors are private.
+    except BaseException as error:
+        # Only report a location within this probe. Requests and command output are private.
+        frame = error.__traceback__
+        location = None
+        while frame is not None:
+            if frame.tb_frame.f_globals is globals() and frame.tb_frame.f_code is not require.__code__:
+                location = frame.tb_lineno
+            frame = frame.tb_next
+        if location:
+            print(f"terrace-probe-line {location}")
         raise SystemExit("Synthetic app witness failed") from None

@@ -56,12 +56,18 @@ def require(condition, reason):
 def failure_site(error):
     """Return only implementation file names and line numbers, never values or exception text."""
     site = []
-    frame = error.__traceback__
-    while frame is not None:
-        name = Path(frame.tb_frame.f_code.co_filename).name
-        if re.fullmatch(r"rehearsal_[a-z_]+[.]py", name):
-            site.append([name, frame.tb_lineno])
-        frame = frame.tb_next
+    # Protected adapters deliberately suppress causes. Keep their locations, even
+    # for "raise ... from None", without serializing arguments or local variables.
+    seen = set()
+    while error is not None and id(error) not in seen and len(seen) < 8:
+        seen.add(id(error))
+        frame = error.__traceback__
+        while frame is not None:
+            name = Path(frame.tb_frame.f_code.co_filename).name
+            if re.fullmatch(r"rehearsal_[a-z_]+[.]py", name):
+                site.append([name, frame.tb_lineno])
+            frame = frame.tb_next
+        error = error.__cause__ if error.__cause__ is not None else error.__context__
     return site[-8:]
 
 

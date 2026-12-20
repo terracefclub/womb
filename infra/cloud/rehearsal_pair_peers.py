@@ -68,6 +68,14 @@ def qualify_local(status):
     return {"id": self["ID"], "key": self["PublicKey"], "ips": addresses}
 
 
+def headscale_id(value):
+    # Protobuf JSON can represent a uint64 ID as a decimal string.
+    if type(value) is str and re.fullmatch(r"[1-9][0-9]{0,19}", value):
+        value = int(value)
+    require(type(value) is int and 0 < value < 2**64, "Headscale ID rejected")
+    return value
+
+
 def qualify_nodes(rows, local):
     require(type(rows) is list and len(rows) == len(NAMES) and set(local) == set(NAMES), "peer node count rejected")
     result = {}
@@ -81,7 +89,7 @@ def qualify_nodes(rows, local):
                 and machine.startswith("mkey:") and node == local[role]["key"]
                 and sorted(validate_ip(value) for value in row["ip_addresses"]) == local[role]["ips"],
                 "Headscale and local daemon identities differ")
-        result[role] = {"id": lease.positive_id(row["id"]), "machine": machine, "node": node,
+        result[role] = {"id": headscale_id(row["id"]), "machine": machine, "node": node,
                         "local": local[role]}
     for key in ("id", "machine", "node"):
         require(len({entry[key] for entry in result.values()}) == len(NAMES), "peer identities are reused")
@@ -390,7 +398,7 @@ class PairPeers:
             raise InterruptedError
         require(budget > 0, "peer command deadline reached")
         result = self.runner.run(command, budget, label="peer observation", cwd=call.directory,
-                                 env=self.cfg.child_env(), grace=5, interrupted=cancel)
+                                 env=self.cfg.child_env(), grace=5, interrupted=cancel, stdout_only=True)
         if result.reason == "interrupted" or cancel():
             raise InterruptedError
         require(result.reason is None and result.gone and result.code in ((0, 5) if cleaning else (0,)),
@@ -480,7 +488,7 @@ class PairPeers:
                             'headscale preauthkeys create --tags "$1" --expiration 5m -o json 2>/dev/null',
                             "tag:" + name,
                         ))
-                        key_ids.append(str(lease.positive_id(row["id"])))
+                        key_ids.append(str(headscale_id(row["id"])))
                         key = row.get("key")
                         require(type(key) is str and re.fullmatch(r"[A-Za-z0-9_-]{20,256}", key),
                                 "synthetic enrollment key rejected")
@@ -506,19 +514,35 @@ class PairPeers:
                 while not output_path.exists():
                     if call.interrupted():
                         raise InterruptedError
+                    if (suite / "failed.json").exists():
+                        failure = pair.private_json(suite, "failed.json")
+                        require(type(failure) is list and len(failure) <= 8
+                                and all(name == "rehearsal_pair_peers.py" and type(line) is int and 1 <= line <= 9999
+                                        for name, line in failure), "invalid peer failure receipt")
+                        lease.write_private(call.directory / f"production-pair-{phase}-peer-failure.json", failure)
+                        raise pair.Refused("private peer check failed")
                     require(call.monotonic() < active_until - 25, "peer observation did not arrive before its deadline")
                     time.sleep(0.2)
                 observation = pair.private_json(suite, output_path.name)
                 require(set(observation) == {"local", "checks"}
                         and observation["checks"] == dict.fromkeys(pair.ACCESS_CHECKS[4:], True),
                         "synthetic private peer checks rejected")
-                nodes = qualify_nodes(lease.parse_json(remote("headscale nodes list -o json 2>/dev/null")),
-                                      observation["local"])
+                # Headscale can report the last connected node offline until the next map update.
+                online_deadline = min(active_until - 25, call.monotonic() + 60)
+                while True:
+                    rows = lease.parse_json(remote("headscale nodes list -o json 2>/dev/null"))
+                    if (type(rows) is not list or len(rows) != len(NAMES)
+                            or all(row.get("online") is True for row in rows)
+                            or call.monotonic() >= online_deadline):
+                        break
+                    time.sleep(1)
+                nodes = qualify_nodes(rows, observation["local"])
                 if phase == "original":
                     for key_id in key_ids:
                         remote('headscale preauthkeys expire --id "$1" >/dev/null 2>&1', key_id)
                     keys = lease.parse_json(remote("headscale preauthkeys list -o json 2>/dev/null"))
-                    require(type(keys) is list and {str(row["id"]) for row in keys} == set(key_ids)
+                    require(type(keys) is list and len(keys) == len(key_ids)
+                            and {str(headscale_id(row["id"])) for row in keys} == set(key_ids)
                             and all(row.get("used") is True and not row.get("reusable")
                                     and not row.get("ephemeral") for row in keys),
                             "synthetic enrollment is not a consumed single-use set")
@@ -557,7 +581,9 @@ def main(argv=None):
         args, extra = parser.parse_known_args(argv)
         require(not extra, "isolated peer command fields rejected")
         child_suite(args)
-    except (Exception, KeyboardInterrupt):
+    except (Exception, KeyboardInterrupt) as exc:
+        if "args" in locals() and current_netns() != args.host_netns:
+            lease.write_private(lease.private_directory(args.suite) / "failed.json", pair.failure_site(exc))
         return 1
     return 0
 

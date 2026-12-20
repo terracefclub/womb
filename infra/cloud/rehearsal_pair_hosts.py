@@ -45,6 +45,7 @@ INSTALLED = r"""
 set -euo pipefail
 umask 077
 exec 2>/dev/null
+trap 'printf "terrace-guest-line %d\n" "$LINENO"' ERR
 expected_boot=$1 expected_system=$2 role=$3
 shift 3
 [[ $(cat /proc/sys/kernel/random/boot_id) == "$expected_boot" && $(hostname) == "$role" ]]
@@ -55,7 +56,9 @@ done
 
 UNADOPTED = r"""
 status=$(terrace-production status)
-[[ $status == $'not adopted: no writer starts at boot\ninactive' ]]
+[[ ${status%%$'\n'*} == 'not adopted: no writer starts at boot' ]]
+target_status=${status#*$'\n'}
+[[ ${target_status%%$'\n'*} == inactive ]]
 [[ ! -e /var/lib/terrace-production/adopting && ! -L /var/lib/terrace-production/adopting ]]
 """
 
@@ -195,7 +198,8 @@ for unit in "${services[@]}"; do
     [[ $(systemctl show "$unit" -p MainPID --value) == 0 ]]
     [[ $(systemctl show "$unit" -p ControlPID --value) == 0 ]]
 done
-[[ -z $(systemctl list-jobs --no-legend --plain "${timers[@]}" "${services[@]}") ]]
+jobs=$(systemctl list-jobs --no-legend --plain "${timers[@]}" "${services[@]}")
+[[ -z $jobs ]]
 printf 'terrace-active-holds-v1\n'
 """
 
@@ -356,10 +360,16 @@ class PairHosts:
         if input_file is not None:
             argv = private_stdin(argv, *input_file, python=self.cfg.python)
         outcome = self.runner.run(argv, remote + 16, label="production host SSH", cwd=call.directory,
-                                  env=self.cfg.child_env(), grace=5, interrupted=call.interrupted)
+                                  env=self.cfg.child_env(), grace=5, interrupted=call.interrupted, stdout_only=True)
         if outcome.reason == "interrupted":
             raise InterruptedError
         self._remaining(call)
+        if outcome.code != 0:
+            # Never persist SSH output. Only retain a line reported by our fixed shell or app probe.
+            line = re.search(rb"(?:^|\n)terrace-(guest|probe)-line ([1-9][0-9]{0,3})\n$", outcome.output)
+            if line:
+                self._journal(call, f"production-pair-{host.phase}-{host.role}-{call.step}-failure.json",
+                              {"source": line[1].decode("ascii"), "line": int(line[2])})
         pair.require(outcome.code == 0 and outcome.reason is None and outcome.gone
                      and self._installed(call, host, endpoint.address) == before, "production host SSH failed")
         return outcome.output
