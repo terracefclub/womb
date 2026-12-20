@@ -1,6 +1,8 @@
 """Exercise the bounded foreground monitor schedule with a synthetic clock."""
 
 from argparse import Namespace
+from contextlib import redirect_stderr
+import io
 from pathlib import Path
 import importlib.util
 import os
@@ -32,6 +34,21 @@ class Clock:
 
 
 class ScheduleTest(unittest.TestCase):
+    def test_edge_cli_needs_no_local_health_binary_and_rejects_private_scope(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch).resolve()
+            common = ["--state", str(root / "edge.json"), "--monitor", "edge-test",
+                      "--probes", "checks", "--delivery", "sink", "--expires-at", str(int(time.time()) + 10)]
+            with patch.object(schedule, "HEALTH", root / "missing"), \
+                    patch.object(schedule, "run_window", return_value=0) as run, redirect_stderr(io.StringIO()):
+                self.assertEqual(schedule.main([*common, "--scope", "independent", "--probe-only"]), 0)
+                self.assertTrue(run.call_args.args[0].probe_only)
+                for options in (["--scope", "private", "--probe-only"], ["--scope", "independent"]):
+                    with self.assertRaises(SystemExit) as rejected:
+                        schedule.main([*common, *options])
+                    self.assertEqual(rejected.exception.code, 2)
+                run.assert_called_once()
+
     def test_expires_at_bound_and_runs_immediate_then_periodic_cycles(self):
         clock = Clock()
         args = Namespace(expires_at=1011, cadence=5)
