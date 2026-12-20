@@ -179,6 +179,57 @@ container state, UID-scoped egress and retained data after exact service stop.
 Record final passing source/result before considering these checks verified.
 A generic job proves runtime only; it does not migrate membership flows.
 
+### Optional source-image migration and rollback proof
+
+Run the upgrade proof on the configured x86-64 Linux builder after the source
+image closure is available:
+
+```sh
+direnv exec . env BUILD_LOCK=/absolute/shared-heavy.lock \
+  BUILD_LOCK_TIMEOUT=1200 CHECK_TIMEOUT=1800 CHECK_BUILD_TIMEOUT=1500 \
+  CHECK_STOP_GRACE=30 ./platform/run-check --keep-failed --impure \
+  --file platform/windmill-upgrade-check.nix --argstr tfcSource /absolute/accepted/tfc-source
+```
+
+For direct driver debugging outside the sandbox, set `XDG_RUNTIME_DIR`
+and `TMPDIR` to separate, fresh, mode-0700 directories on the builder's
+disk-backed scratch volume before launching the driver. The driver places
+both guest disks in the runtime directory. A user runtime tmpfs can fill
+during the first image load even with ample space in `TMPDIR`. Require at
+least 30 GiB free for the two disks and scratch, in addition to the Nix build
+closure. After all guest processes have exited, remove only the directories
+created for this invocation. Treat any guest I/O error as a failed run and
+start fresh with empty disks.
+
+The standalone check uses the same synthetic Keycloak and 1.861 Windmill
+functional fixture to create distinct accounts and execute a persisted job.
+Before stopping the old server, it reads back the original script, the
+decrypted synthetic private variable and the exact completed job identified
+by the browser receipt. It compares values in memory and omits them from
+test output. It stops its existing writers, takes a custom PostgreSQL archive, then runs
+the pinned 1.917 source image against the existing database via its Unix
+socket. The candidate has an independent loopback listener and keeps the
+existing restricted UID and egress policy. The proof requires the exact
+successful SQLx migration and all three recorded background migrations,
+unchanged approved identity and workspace rows, native private readback, and
+a real Bash job. Candidate readback also checks the script, private variable
+and completed job from the original fixture. A second candidate start must
+keep the migration ledger stable.
+
+With candidate writers stopped, the test dumps the migrated database and
+restores it at the normal name with a fresh database OID. The candidate must
+read back the same identities, original script, private variable and completed
+job, plus the new candidate job. The test then drops the
+fresh synthetic copy, restores the pre-upgrade custom archive with another
+new OID, and checks the original schema, identities and database privileges.
+The original 1.861 services resume and run the existing browser verification
+and removal checks, including the retained login and token revocation. Candidate
+readback is through native loopback authentication. The test does not qualify
+the candidate's browser or SSO support. A QEMU firmware marker, stopped-writer
+check and exact synthetic database OID guard each rename or drop. The test
+removes its archives on success and retains available archives inside the
+disposable guest on failure. Archive contents never enter test output.
+
 ### Individual sign-in and worker acceptance
 
 The separate functional check uses the pinned image, explicit migration and

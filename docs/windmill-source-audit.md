@@ -156,12 +156,14 @@ direnv exec . python3 -B tools/check-windmill-image.py \
 The archive check streams the Docker archive without unpacking or running it.
 It checks config and layer digests, tag, launch settings and identities of the
 audited binary and its wrapper. Keep private reports together. Check operating
-system packages and other executables separately. Require a separate migration, restore and rollback proof before a release.
+system packages and other executables separately. Follow the [upgrade
+proof](windmill-host.md#optional-source-image-migration-and-rollback-proof)
+before considering any migration.
 
 To exercise these checks without a build or a registry, run the synthetic tests.
 
 ```sh
-for suite in windmill_source_audit windmill_elf windmill_image wasm_provenance; do
+for suite in windmill_source_audit windmill_elf windmill_image wasm_provenance windmill_upgrade; do
   direnv exec . python3 -B "tests/platform/test_$suite.py" || exit 1
 done
 ```

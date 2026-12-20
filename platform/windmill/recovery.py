@@ -31,7 +31,7 @@ def protected_input(directory, owner=0):
         raise ValueError('Windmill recovery inputs rejected.') from None
 
 
-def inspect(directory, port):
+def inspect(directory, port, probe=None):
     password, approved = protected_input(directory)
     token = None
 
@@ -70,6 +70,8 @@ def inspect(directory, port):
             assert len(matching) == 1
             user = matching[0]
             assert user['disabled'] is False and user['super_admin'] is (wanted['role'] == 'admin') and user['login_type'] == 'keycloak'
+        if probe is not None:
+            return probe(call)
     finally:
         # Discard only this helper's native session, without changing app data,
         # approval, passwords or any person's identity-provider session.

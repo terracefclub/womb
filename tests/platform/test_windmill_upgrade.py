@@ -1,0 +1,56 @@
+"""Safety checks for the standalone synthetic upgrade driver."""
+import importlib.util
+from pathlib import Path
+import subprocess
+import sys
+import unittest
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[2]
+PROGRAM = ROOT / "platform/windmill-functional/upgrade.py"
+sys.path.insert(0, str(ROOT / "platform/windmill"))
+spec = importlib.util.spec_from_file_location("upgrade", PROGRAM)
+upgrade = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(upgrade)
+
+
+class UpgradeGuards(unittest.TestCase):
+    def test_non_guest_and_optimized_python_are_rejected(self):
+        marker = Mock()
+        marker.read_bytes.return_value = b"other"
+        with patch.object(upgrade, "MARKER", marker), patch.object(upgrade.os, "geteuid", return_value=0):
+            with self.assertRaises(RuntimeError):
+                upgrade.disposable_guest()
+        result = subprocess.run(
+            [sys.executable, "-BO", str(PROGRAM), "--preflight"],
+            cwd=ROOT, env={"PYTHONPATH": str(ROOT / "platform/windmill")},
+            timeout=6, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Windmill upgrade failed during pre-upgrade browser fixture readback (RuntimeError,", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_guest_identity_active_writer_and_database_swap_each_prevent_ddl(self):
+        for marker, active, oid in ((b"other", "0", "42"), (b"synthetic-windmill-upgrade-v1", "1", "42"),
+                                    (b"synthetic-windmill-upgrade-v1", "0", "43")):
+            with self.subTest(marker=marker, active=active, oid=oid), \
+                    patch.object(upgrade, "MARKER") as location, \
+                    patch.object(upgrade.os, "geteuid", return_value=0), \
+                    patch.object(upgrade, "sql", side_effect=[active, oid]) as sql:
+                location.read_bytes.return_value = marker
+                with self.assertRaises((RuntimeError, AssertionError)):
+                    upgrade.destructive_sql("synthetic DDL", "42")
+                self.assertTrue(all(call.args[0].startswith("SELECT ") for call in sql.call_args_list))
+
+    def test_only_matching_quiescent_database_reaches_ddl(self):
+        with patch.object(upgrade, "MARKER") as location, \
+                patch.object(upgrade.os, "geteuid", return_value=0), \
+                patch.object(upgrade, "sql", side_effect=["0", "42", ""]) as sql:
+            location.read_bytes.return_value = b"synthetic-windmill-upgrade-v1\0"
+            upgrade.destructive_sql("synthetic DDL", "42")
+            self.assertEqual(sql.call_count, 3)
+            sql.assert_called_with("synthetic DDL", "postgres")
+
+
+if __name__ == "__main__":
+    unittest.main()

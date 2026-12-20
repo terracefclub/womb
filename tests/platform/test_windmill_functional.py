@@ -17,10 +17,16 @@ SPEC.loader.exec_module(module)
 
 
 def test_script(source):
-    # The Python text of a Nix testScript. A line that is only a Nix interpolation (the shared
-    # trust guard, ${import ./test-trust.nix ...}) is Nix, not Python: it is dropped here.
+    # Render only the known standalone Nix inserts for the default (no upgrade) driver.
     script = source.split('testScript =',1)[1].split("''",1)[1].rsplit("'';",1)[0]
-    return textwrap.dedent('\n'.join(line for line in script.split('\n') if not re.fullmatch(r'\s*\$\{import \./test-trust\.nix \{inherit pkgs;\}\}\s*', line)))
+    inserts = {
+        '${import ./test-trust.nix {inherit pkgs;}}',
+        '${pkgs.lib.optionalString (upgradeImage != null) upgrade.driver}',
+        '${pkgs.lib.optionalString (upgradeImage != null) "prepare_upgrade()"}',
+        '${pkgs.lib.optionalString (upgradeImage != null) "run_upgrade()"}',
+        '${pkgs.lib.optionalString (upgradeImage != null) upgrade.failureCleanup}',
+    }
+    return textwrap.dedent('\n'.join(line for line in script.splitlines() if line.strip() not in inserts))
 
 class FunctionalReceipt(unittest.TestCase):
     def test_old_layout_observations_accept_numeric_facts_without_denial_assumptions(self):
