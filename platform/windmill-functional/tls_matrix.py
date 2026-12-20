@@ -17,7 +17,8 @@ MATRIX = (
     ("classical_first", f"{CLASSICAL}:{HYBRID}", {HYBRID, CLASSICAL}),
     ("classical_only", CLASSICAL, {CLASSICAL}),
 )
-GROUP_RE = re.compile(r"^Negotiated TLS1\.3 group: ([A-Za-z0-9]+)$", re.MULTILINE)
+GROUP_RE = re.compile(r"^Negotiated TLS1\.3 group: (.+)$", re.MULTILINE)
+PEER_RE = re.compile(r"^Peer Temp Key: (.+)$", re.MULTILINE)
 
 
 class ProbeError(Exception):
@@ -45,7 +46,11 @@ def handshake(openssl, groups):
             or re.findall(r"^Verification: (.+)$", output, re.MULTILINE) != ["OK"]):
         raise ProbeError("TLS verification or protocol check failed")
     matches = GROUP_RE.findall(output)
-    if len(matches) != 1:
+    peers = PEER_RE.findall(output)
+    # OpenSSL 3.5 reports plain X25519 via the temporary-key field.
+    if not matches and peers == ["X25519, 253 bits"]:
+        return CLASSICAL
+    if len(matches) != 1 or peers or matches[0] not in (HYBRID, CLASSICAL):
         raise ProbeError("TLS negotiated group missing or ambiguous")
     return matches[0]
 

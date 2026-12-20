@@ -63,6 +63,21 @@ class TLSMatrixTests(unittest.TestCase):
             with self.assertRaisesRegex(matrix.ProbeError, "unexpected group"):
                 matrix.collect("/synthetic/openssl")
 
+    def test_openssl_classical_peer_key_is_distinct_from_a_named_hybrid_group(self):
+        response = completed()
+        key = "Peer Temp Key: X25519, 253 bits"
+        named = response.stdout
+        without_group = named.rsplit("Negotiated", 1)[0]
+        response.stdout = without_group + key + "\n"
+        with patch.object(matrix.subprocess, "run", return_value=response):
+            self.assertEqual(matrix.handshake("/synthetic/openssl", "X25519"), "X25519")
+            for content in (named + "\n" + key, without_group + key + "\n" + key,
+                            without_group + "Peer Temp Key: X25519, 1 bits",
+                            without_group + "Peer Temp Key: X25519MLKEM768, 253 bits"):
+                response.stdout = content
+                with self.assertRaises(matrix.ProbeError):
+                    matrix.handshake("/synthetic/openssl", "X25519")
+
     def test_rejects_unverified_wrong_protocol_nonzero_and_ambiguous_output(self):
         for response in (completed(verified=False), completed(protocol=False), completed(status=1),
                          subprocess.CompletedProcess([], 0, "Protocol version: TLSv1.3\nVerification: OK\n"),
