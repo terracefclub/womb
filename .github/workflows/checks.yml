@@ -38,6 +38,8 @@ jobs:
           python3 -B infra/cloud/test_rehearsal_pair_install.py -v
           python3 -B infra/cloud/test_rehearsal_pair_hold.py -v
           python3 -B infra/cloud/test_rehearsal_pair_writer.py -v
+          python3 -B infra/cloud/test_rehearsal_pair_storage_lease.py -v
+          python3 -B infra/cloud/test_rehearsal_pair_session.py -v
           python3 -B platform/backup/test-rehearsal-files.py -v
           python3 -B infra/nixos/test_lease_install_plan.py -v
           python3 -B infra/nixos/test_lease_host_steps.py -v

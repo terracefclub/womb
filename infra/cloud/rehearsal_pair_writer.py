@@ -90,6 +90,23 @@ def approval_key(value):
     return "ssh-ed25519 " + match[1]
 
 
+def verify_signature(cfg, public_key, signature_path, namespace, message, deadline):
+    approved = lease.read_private(signature_path, 4096)
+    with tempfile.TemporaryDirectory(dir=cfg.run_directory, prefix=".verify-approval-") as tmp:
+        allowed_signers, signature = Path(tmp, "allowed-signers"), Path(tmp, "approval.sig")
+        allowed_signers.write_text(f"{APPROVER} {public_key}\n", encoding="ascii")
+        signature.write_bytes(approved)
+        remaining = min(5, deadline - time.monotonic())
+        require(remaining > 0, "writer signature verification deadline reached")
+        result = subprocess.run(
+            [cfg.ssh_keygen, "-Y", "verify", "-f", str(allowed_signers), "-I", APPROVER,
+             "-n", namespace, "-s", str(signature)],
+            input=message, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            env=cfg.child_env(), timeout=remaining, check=False,
+        )
+        require(result.returncode == 0, "independent writer approval signature rejected")
+
+
 class PairWriter:
     """Parent dispatcher and child configuration from one independently pinned file."""
 
@@ -191,20 +208,9 @@ class PairWriter:
         message = approval_message(self.plan, phase, review_sha256)
         _, current = protected(self.config.run_directory, f"{phase}/review.json")
         require(current == review_sha256, "writer preview bytes differ from the requested approval")
-        approved = lease.read_private(self.config_path.parent / f"{phase}-approval.sig", 4096)
-        with tempfile.TemporaryDirectory(dir=self.config.run_directory, prefix=".verify-approval-") as tmp:
-            allowed_signers, signature = Path(tmp, "allowed-signers"), Path(tmp, "approval.sig")
-            allowed_signers.write_text(f"{APPROVER} {self.approval_public_key}\n", encoding="ascii")
-            signature.write_bytes(approved)
-            remaining = min(5, deadline - time.monotonic())
-            require(remaining > 0, "writer signature verification deadline reached")
-            result = subprocess.run(
-                [self.config.ssh_keygen, "-Y", "verify", "-f", str(allowed_signers), "-I", APPROVER,
-                 "-n", APPROVAL_NAMESPACE, "-s", str(signature)],
-                input=message, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                env=self.config.child_env(), timeout=remaining, check=False,
-            )
-            require(result.returncode == 0, "independent writer approval signature rejected")
+        verify_signature(self.config, self.approval_public_key,
+                         self.config_path.parent / f"{phase}-approval.sig",
+                         APPROVAL_NAMESPACE, message, deadline)
 
     def _receipt(self, phase, action):
         return self.config.run_directory / f"production-pair-{phase}-{action}-writer.json"
