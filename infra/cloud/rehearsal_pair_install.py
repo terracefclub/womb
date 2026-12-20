@@ -117,7 +117,7 @@ def public_key(data):
     return rescue.ed25519_key(match[1]).decode("ascii")
 
 
-def read_public(path):
+def public_bytes(path):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(fd)
@@ -125,7 +125,11 @@ def read_public(path):
                 "production SSH public key file rejected")
         data = stream.read(4097)
     require(len(data) == info.st_size, "production SSH public key file changed")
-    return public_key(data)
+    return data
+
+
+def read_public(path):
+    return public_key(public_bytes(path))
 
 
 class PairInstaller:
