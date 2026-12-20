@@ -16,7 +16,7 @@ nix build --impure --no-link --option builders "" --max-jobs 2 --cores 3 \
     }'
 ```
 
-All three inputs must be absolute paths. The app VM has no VLAN interface.
+All three inputs must be absolute paths. Neither app VM has a VLAN interface.
 Its disposable CA, escrow identity and SSH fixtures are test material in the
 Nix store. Never use them for another purpose. Service credentials and
 synthetic users are generated inside the guest. Keep build logs private.
@@ -30,7 +30,20 @@ can still dump, then stops PostgreSQL. A separate copy of the repository must
 restore every file named by the producer with matching hashes, including the
 original upload. No held writer may change state during verification.
 
-This is a single-guest test. Test relay identity continuity separately with
-the [Linux peer smoke test](production-pair-peer-smoke.md). Only the
-[supervised live pair](production-pair-live.md) exercises two-region transfer,
-the independent reader, retirement, and replacement hosts.
+The test then starts a blank second app with a distinct boot and SSH identity.
+The held original re-encrypts the synthetic secret envelope for that identity.
+A private test share transports the encrypted repository, ciphertext, public
+key and digest receipts. The original shuts down before the replacement imports
+the repository. The fixture substitutes local endpoints and approvals for the
+provider inventory and independent review.
+
+The replacement runs the production restore adapter over pinned loopback SSH.
+The reported duration covers the adapter call. After it returns, the test checks
+the writer holds and identity service, then rereads the CMS edit, upload,
+signing identity and member identity. All four digests must match the original.
+The replacement shuts down after the checks.
+
+Test relay identity continuity separately with the [Linux peer smoke
+test](production-pair-peer-smoke.md). Only the [supervised live
+pair](production-pair-live.md) exercises two-region transfer, the independent
+reader and provider retirement and replacement.
