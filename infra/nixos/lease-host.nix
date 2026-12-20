@@ -22,6 +22,7 @@
   # of a reverse SSH forward from the build machine), pinned to backupHostKey (`ssh-ed25519 <key>`). The
   # repository user and path are fixed: `sftp:terrace@<address>:app`.
   backupAddress ? "127.0.0.1",
+  pairStorageRun ? null,
   backupPort,
   backupHostKey,
   # The release pairs: installed at the previous kept release (680ad56, platform/production/deploy-previous-release.json),
@@ -46,8 +47,11 @@
     if release != null
     then release
     else import ../../platform/website-release.nix {inherit pkgs webArchive cmsArchive;};
+  paired = pairStorageRun != null;
   first =
-    if previous != null
+    if paired
+    then next
+    else if previous != null
     then previous
     else
       import ../../platform/production/deploy-previous-release.nix {
@@ -64,6 +68,14 @@
   };
   localModule = {
     networking.hostName = "app";
+    services.openssh.settings = lib.optionalAttrs paired {
+      AllowTcpForwarding = "remote";
+      GatewayPorts = "no";
+      PermitListen = "127.0.0.1:22433";
+    };
+    environment.systemPackages = lib.optional paired pkgs.python3;
+    environment.etc = lib.optionalAttrs paired {"terrace/pair-app-ca.pem".source = runCa;};
+    sops.secrets = lib.optionalAttrs paired {"rehearsal/users-json".mode = "0400";};
     terrace.production = {
       instance = "rehearsal";
       memoryMiB = 15360;
@@ -75,10 +87,13 @@
         webHostname = "web.terrace.invalid";
         cmsHostname = "cms.terrace.invalid";
         identityHostname = "identity.terrace.invalid";
-        # Not the pinned revision, so the list is not the default: activate and rollback compare it with the ledger.
+        # Bind the migration ledger to the release on the first boot.
         releaseMigrations = first.migrations;
         backup.primary = {
-          repository = "sftp:terrace@${backupAddress}:app";
+          repository =
+            if paired
+            then "sftp:tr-app-w-${builtins.substring 0 8 pairStorageRun}@127.0.0.1:repository/app"
+            else "sftp:terrace@${backupAddress}:app";
           port = backupPort;
           # ssh -p <port> looks the host up as [address]:port.
           knownHosts = "[${backupAddress}]:${toString backupPort} ${builtins.head backupKey}";
@@ -159,12 +174,18 @@
     installer = (built v0).nixos-install;
   };
 in
+  assert lib.assertMsg (!paired || (builtins.isString pairStorageRun && builtins.match "[a-f0-9]{32}" pairStorageRun != null && backupAddress == "127.0.0.1" && backupPort == 22433 && previous == null && previousWebArchive == null && previousCmsArchive == null)) "Paired install requires a fresh storage run, a loopback forward and only the current release.";
   assert lib.assertMsg (builtins.length deployKeys == 2 && lib.unique deployKeys == deployKeys) "The lease host trusts exactly two distinct deploy keys: the build machine's and the offline spare.";
   assert lib.assertMsg (builtins.isInt backupPort && backupPort >= 1024 && backupPort <= 65535) "The backup port is the unprivileged near end of a reverse forward (1024-65535).";
   assert lib.assertMsg (builtins.match "${octet}\\.${octet}\\.${octet}\\.${octet}" backupAddress != null) "The backup address is a dotted IPv4 address.";
   assert lib.assertMsg (backupKey != null) "The backup host key is exactly `ssh-ed25519 <key>`.";
-  assert lib.assertMsg (lib.hasPrefix builtins.storeDir trust) "Pass the run CA certificate as a path (--arg runCa /path/to/ca.pem), not a string."; {
-    inherit systems installOutputs;
-    install = pkgs.writeText "terrace-lease-app-install.json" (builtins.toJSON installOutputs + "\n");
-    variants = pkgs.writeText "terrace-lease-app-variants.json" (builtins.toJSON (lib.mapAttrs (_: system: (built system).toplevel) systems) + "\n");
-  }
+  assert lib.assertMsg (lib.hasPrefix builtins.storeDir trust) "Pass the run CA certificate as a path (--arg runCa /path/to/ca.pem), not a string.";
+    {
+      inherit installOutputs;
+      install = pkgs.writeText "terrace-lease-app-install.json" (builtins.toJSON installOutputs + "\n");
+    }
+    // lib.optionalAttrs paired {evaluated = v0;}
+    // lib.optionalAttrs (!paired) {
+      inherit systems;
+      variants = pkgs.writeText "terrace-lease-app-variants.json" (builtins.toJSON (lib.mapAttrs (_: system: (built system).toplevel) systems) + "\n");
+    }

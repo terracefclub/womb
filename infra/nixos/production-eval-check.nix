@@ -472,6 +472,11 @@ let
   leaseWith = changes: import ./lease-host.nix (leaseInputs // changes);
   lease = leaseWith {};
   leaseSystems = lease.systems;
+  pairRun = lib.concatStrings (lib.replicate 32 "b");
+  pairedWith = changes:
+    import ./lease-host.nix ((removeAttrs leaseInputs ["previous"]) // {pairStorageRun = pairRun;} // changes);
+  paired = pairedWith {};
+  pairRefused = changes: lib.assertMsg (!(builtins.tryEval (pairedWith changes).install.drvPath).success) "Invalid paired install accepted";
   leaseExtend = extra: leaseSystems.v0.extendModules {modules = [extra];};
   # Refused by the builder itself, before any system evaluates.
   leaseRefused = changes: lib.assertMsg (!(builtins.tryEval (leaseWith changes).systems.v0.config.system.build.toplevel.drvPath).success) "Lease host inputs accepted: ${builtins.toJSON (builtins.attrNames changes)}";
@@ -726,6 +731,12 @@ let
     # repeated key, a privileged or non-IPv4 backup endpoint, another host key type, a CA that is not a path.
     (leaseRefused {deployKeys = [deployKey];})
     (leaseRefused {deployKeys = [deployKey deployKey];})
+    (pairRefused {backupPort = 22434;})
+    (pairRefused {pairStorageRun = "invalid";})
+    (pairRefused {backupAddress = "203.0.113.4";})
+    (pairRefused {inherit (leaseInputs) previous;})
+    (pairRefused {previousCmsArchive = "stale";})
+    (pairRefused {previousWebArchive = "stale";})
     (leaseRefused {backupPort = 22;})
     (leaseRefused {backupAddress = "backup.terrace.invalid";})
     (leaseRefused {backupHostKey = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ";})
@@ -787,6 +798,31 @@ in
     && !c.boot.loader.efi.canTouchEfiVariables
     && !c.boot.loader.grub.enable
     && c.disko.devices.disk.system.device == "/dev/sda") "Hetzner hardware module: DHCP, virtio drivers, boot loader or disk differ";
+  assert lib.assertMsg (let
+    system = paired.evaluated;
+    cfg = system.config;
+    manifest = manifestOf system;
+    target = cfg.terrace.backup.targets.primary;
+  in
+    violations "app" system
+    == []
+    && paired.install.drvPath != ""
+    && cfg.services.openssh.settings.AllowTcpForwarding == "remote"
+    && cfg.services.openssh.settings.GatewayPorts == "no"
+    && cfg.services.openssh.settings.PermitListen == "127.0.0.1:22433"
+    && toString cfg.environment.etc."terrace/pair-app-ca.pem".source == toString leaseInputs.runCa
+    && !cfg.terrace.production.rehearsalHarness
+    && cfg.sops.secrets."rehearsal/users-json".mode == "0400"
+    && !(leaseSystems.v0.config.sops.secrets ? "rehearsal/users-json")
+    && paired.installOutputs.system.drvPath == cfg.system.build.toplevel.drvPath
+    && paired.installOutputs.role == "app"
+    && ! (paired ? variants)
+    && ! (paired ? systems)
+    && manifest.website.revision == pin.revision
+    && manifest.website.migrations == pin.migrations
+    && target.sftp.port == leaseInputs.backupPort
+    && target.repository == "sftp:tr-app-w-bbbbbbbb@127.0.0.1:repository/app"
+    && cfg.environment.etc."terrace/backup/primary-known-hosts".text == "[127.0.0.1]:22433 ${operatorKey}\n") "Paired app install release, backup or safety contract differs";
   # The lease host: V0 to V3 and V5 hold every invariant; V4 breaks exactly one, its failing unit.
   assert lib.assertMsg (lib.all (name: leaseViolations.${name} == []) ["v0" "v1" "release" "v2" "v3" "v5"]) "Lease host violations: ${builtins.toJSON leaseViolations}";
   assert lib.assertMsg (leaseViolations.v4 == ["boot services: terrace-lease-broken"]) "Lease V4 violations: ${toString leaseViolations.v4}";

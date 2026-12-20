@@ -18,6 +18,13 @@ let
   };
   build = changes: import ./lease-relay-host.nix (inputs // changes);
   relay = build {};
+  pairedInputs = {
+    pairStorageRun = lib.concatStrings (lib.replicate 32 "a");
+    backupRepository = "sftp:tr-relay-w-aaaaaaaa@127.0.0.1:repository/relay";
+    backupPort = 22433;
+  };
+  paired = build pairedInputs;
+  peerCfg = paired.evaluated.config;
   cfg = relay.evaluated.config;
   prod = cfg.terrace.production;
   target = cfg.terrace.backup.targets.primary;
@@ -26,6 +33,10 @@ let
   knownHosts = config: config.environment.etc."terrace/backup/primary-known-hosts".text;
   rejected = changes: !(builtins.tryEval (build changes).install.drvPath).success;
   invalid = [
+    (pairedInputs // {pairStorageRun = "stale";})
+    (pairedInputs // {backupRepository = "sftp:tr-app-w-aaaaaaaa@127.0.0.1:repository/relay";})
+    (pairedInputs // {backupPort = 22;})
+    (pairedInputs // {backupRepository = "sftp:tr-relay-w-aaaaaaaa@backup.terrace.invalid:repository/relay";})
     {backupRepository = "local:/var/relay";}
     {backupRepository = "sftp:backup.terrace.invalid:relay";}
     {backupRepository = "sftp:terrace:password@backup.terrace.invalid:relay";}
@@ -44,6 +55,26 @@ let
     {runCa = "/nix/store/string-is-not-a-certificate-path";}
   ];
 in
+  assert lib.assertMsg (paired.install.drvPath
+    != ""
+    && cfg.terrace.relay.policy.acls == []
+    && peerCfg.services.openssh.settings.AllowTcpForwarding == "yes"
+    && peerCfg.services.openssh.settings.GatewayPorts == "no"
+    && peerCfg.services.openssh.settings.PermitListen == "127.0.0.1:22433"
+    && peerCfg.services.openssh.settings.PermitOpen == "127.0.0.1:443"
+    && peerCfg.terrace.production.instance == "rehearsal"
+    && peerCfg.services.headscale.settings.derp.server.ipv4 == "127.0.0.1"
+    && peerCfg.terrace.relay.policy.tagOwners == lib.genAttrs ["tag:rehearsal-application" "tag:rehearsal-private" "tag:rehearsal-denied"] (_: ["rehearsal-synthetic@"])
+    && peerCfg.terrace.relay.policy.acls
+    == [
+      {
+        action = "accept";
+        src = ["tag:rehearsal-application"];
+        dst = ["tag:rehearsal-private:18444"];
+      }
+    ]
+    && peerCfg.terrace.backup.targets.primary.repository == pairedInputs.backupRepository
+    && knownHosts peerCfg == "[127.0.0.1]:22433 ${publicKey}\n") "Paired lease peer policy or backup target differs.";
   assert lib.assertMsg (relay.install.drvPath
     != ""
     && builtins.attrNames relay.installOutputs == ["device" "disko" "installer" "role" "schema" "system"]
