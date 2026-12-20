@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import time
@@ -14,7 +15,6 @@ import rehearsal_pair_export as export
 from test_rehearsal_pair_integrated import IntegratedPair
 from test_rehearsal_pair_export_integration import sftp_server
 from test_rehearsal_production_pair import inventory, pair
-import test_rehearsal_production_pair as production_fixture
 
 
 class LocalSubsystem(export.SftpPairExport):
@@ -60,7 +60,7 @@ class WitnessFixture(IntegratedPair):
             digests = {item.host.role: item.repository_config_sha256 for item in snapshots}
             self.mac = TestMacWitness(mac_dir, "b"*32, "192.0.2.30",
                 b"192.0.2.30 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM\n",
-                reader_keys, passwords, digests, self.plan, now=lambda: int(__import__("time").time()))
+                reader_keys, passwords, digests, self.plan, now=lambda: self.at)
             self.mac.bundle = self.bundle
         manifests = {}
         for snap in snapshots:
@@ -104,8 +104,10 @@ class RepositoryEscrowTest(unittest.TestCase):
 class MacWitnessIntegrationTest(unittest.TestCase):
     def test_both_mac_witness_checkpoints_and_linux_ledgers(self):
         with tempfile.TemporaryDirectory() as temp:
-            with patch.object(production_fixture, "START", int(time.time()) - 30):
-                fixture = WitnessFixture(Path(temp).resolve())
+            fixture = WitnessFixture(Path(temp).resolve())
+            # Share the pair fixture's wall clock, but retain real I/O deadlines.
+            witness_clock = SimpleNamespace(time=lambda: fixture.at, sleep=time.sleep)
+            with patch.object(witness, "time", witness_clock):
                 result = fixture.execute()
             self.assertEqual(result["status"], "passed", result)
             self.assertEqual(tuple(fixture.reads), ("check-before-retire", "check-before-restore"))
