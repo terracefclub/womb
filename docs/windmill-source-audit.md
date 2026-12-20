@@ -4,7 +4,11 @@ This is a standalone migration candidate. The service definition continues to us
 the pinned upstream image. In v1.917.0 the public implementation in
 `backend/windmill-api/src/oauth2_oss.rs` constructs empty provider lists.
 The candidate cannot take over the approved users' native Keycloak sign-in.
-Keep it confined to disposable guests.
+Keep it confined to disposable guests. The upgrade test queries the running
+candidate's provider list after migration and again after a fresh restore.
+Both checks must reproduce the known gap. If providers appear, review them
+and require the individual browser login and revocation proof on the new
+image before changing the gate. Preserved account rows alone cannot prove login.
 
 ## Build the candidate
 
@@ -47,7 +51,38 @@ Use `$runtime` as the root for closure inventory and `$image` for the
 [offline Grype archive scan](closure-sbom-audit.md). The runtime root links every declared image input, including
 the command-line tools and certificate bundle. The app closure alone omits
 some of these paths. The extra link directory is an inventory aid and is
-absent from the deployed image.
+absent from the candidate image. Build both outputs before running the
+archive checker. It requires the set of Nix store objects in the image to
+equal the runtime closure minus the link directory. The receipt includes
+the count and a SHA-256 over sorted store paths, each followed by LF.
+
+The [OpenSSL 3.5.10 security update](https://openssl-library.org/news/openssl-3.5-notes/)
+is scoped to Windmill, Python, curl, ngtcp2 and Git. Revisit the override when
+updating Nixpkgs. The archive verifier rejects a second or older OpenSSL,
+libssh2, Kerberos and the SQLite command shell. Python retains the SQLite
+library. The [SQLite advisory](https://sqlite.org/cves.html) distinguishes
+the shell's recovery command from the library. Keep all scanner matches in
+the evidence even when upstream documents narrower applicability.
+
+The workflow host uses standalone flock. Its curl and Git HTTP transport
+retain HTTPS and omit SCP, SFTP and GSS authentication. The upgrade proof
+starts a restricted disposable container to check the Python and curl TLS
+versions, validate the guest HTTPS certificate over loopback, and exercise
+Git and file locking. Use the separate backup host for SFTP transfers.
+
+Git's filesystem and file-monitor tests use the private Nix sandbox tmpfs for
+their working repositories. Those two suites exercise distinct NFC and NFD
+names. Normalizing ZFS can make equivalent spellings refer to the same file.
+Keep the sandbox enabled and both tests in the upstream install check.
+
+The synthetic gateway check uses the guest trust bundle and verifies the
+Windmill hostname on four TLS 1.3 connections to Nginx over loopback.
+X25519MLKEM768 must negotiate when offered alone or first. Offering X25519
+first allows either group and reports the choice. X25519 alone checks
+compatibility. This measures key exchange on the gateway. Certificate
+signatures, backup encryption, client-to-CDN and private routes need their
+own checks. The [heartbeat](monitor-external.md#checker-heartbeat-across-hosts)
+has a stricter policy for its controlled pair of clients and servers.
 
 Inspect `$wasm/match.json` and `$wasm/inventory.json`. Those outputs match
 each emitted WebAssembly module to a lockfile package and the bytes installed
@@ -178,7 +213,7 @@ before considering any migration.
 To exercise these checks without a build or a registry, run the synthetic tests.
 
 ```sh
-for suite in windmill_source_audit windmill_elf windmill_image wasm_provenance windmill_upgrade; do
+for suite in windmill_source_audit windmill_elf windmill_image wasm_provenance windmill_upgrade windmill_tls_matrix; do
   direnv exec . python3 -B "tests/platform/test_$suite.py" || exit 1
 done
 ```

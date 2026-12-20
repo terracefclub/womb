@@ -229,7 +229,33 @@ def check_config(config, app, version, revision, digests):
             "unexpected Windmill image environment")
 
 
-def verify_archive(path, app, version, revision, targets):
+def runtime_paths(root, app):
+    require(re.fullmatch(STORE, root), "invalid inventory root")
+    result = subprocess.run(["nix", "path-info", "--offline", "--recursive", root],
+                            check=True, timeout=60, capture_output=True, text=True)
+    paths = result.stdout.splitlines()
+    require(0 < len(paths) <= MAX_MEMBERS and len(paths) == len(set(paths))
+            and root in paths and app in paths and all(re.fullmatch(STORE, p) for p in paths),
+            "invalid runtime closure")
+    runtime = set(paths) - {root}
+    names = [Path(p).name.split("-", 1)[1] for p in runtime]
+    require([p for p in names if p.startswith("openssl-")] == ["openssl-3.5.10"]
+            and not any(p.startswith(("libssh2-", "krb5-")) for p in names),
+            "unexpected TLS or transfer dependencies")
+    return runtime
+
+
+def verify_runtime(entries, expected):
+    actual = {"/nix/store/" + path.split("/", 3)[2]
+              for path in entries if path.startswith("nix/store/")}
+    require(expected and actual == expected, "image and realized runtime paths disagree")
+    require(not any((path == "bin/sqlite3" or path.endswith("/bin/sqlite3")) for path in entries),
+            "unexpected SQLite shell in runtime")
+    payload = "".join(p + "\n" for p in sorted(actual))
+    return {"runtimePaths": len(actual), "runtimePathsSha256": hashlib.sha256(payload.encode()).hexdigest()}
+
+
+def verify_archive(path, app, version, revision, targets, runtime=None):
     binary, before = bounded_file(path, MAX_ARCHIVE)
     with binary:
         raw = Stream(binary, before.st_size, hashed=True)
@@ -275,7 +301,8 @@ def verify_archive(path, app, version, revision, targets):
         after = os.fstat(binary.fileno())
         require(raw.count == before.st_size and (before.st_size, before.st_mtime_ns, before.st_ctime_ns)
                 == (after.st_size, after.st_mtime_ns, after.st_ctime_ns), "archive changed during verification")
-        return {"tag": f"terrace/windmill:{version}", "revision": revision,
+        inventory = verify_runtime(entries, runtime) if runtime is not None else {}
+        return {**inventory, "tag": f"terrace/windmill:{version}", "revision": revision,
                 "archiveSha256": raw.digest.hexdigest(), "configDigest": "sha256:" + config_name[:-5],
                 "diffIds": digests, "elfSha256": targets[f"{app[1:]}/bin/.windmill-wrapped"],
                 "wrapperSha256": targets[f"{app[1:]}/bin/windmill"]}
@@ -294,9 +321,10 @@ def main():
         recipe = Path(__file__).resolve().parents[1] / "platform/windmill/source"
         result = subprocess.run([
             "nix", "eval", "--offline", "--impure", "--json", "--file", recipe, "--apply",
-            "r: { inherit (r) version rev; image = r.image.outPath; app = r.app.outPath; }",
+            "r: { inherit (r) version rev; image = r.image.outPath; app = r.app.outPath; runtime = r.runtimeRoot.outPath; }",
         ], check=True, timeout=60, capture_output=True)
         pin = json.loads(result.stdout)
+        root = pin.pop("runtime")
         require(pin == {"version": args.version, "rev": args.revision, "app": args.app,
                         "image": str(args.archive)}, "expected the pinned Nix image and app")
         audit_file, info = bounded_file(args.compiled_audit, MAX_JSON)
@@ -313,7 +341,8 @@ def main():
             wrapper_hash = hashlib.file_digest(local, "sha256").hexdigest()
         targets = {f"{args.app[1:]}/bin/{name}": digest for name, digest in
                    (("windmill", wrapper_hash), (".windmill-wrapped", elf_hash))}
-        receipt = verify_archive(args.archive, args.app, args.version, args.revision, targets)
+        receipt = verify_archive(args.archive, args.app, args.version, args.revision, targets,
+                                 runtime=runtime_paths(root, args.app))
         receipt["compiledAuditSha256"] = hashlib.sha256(audit_bytes).hexdigest()
         print(json.dumps(receipt, indent=2))
         return 0

@@ -8,6 +8,7 @@ import runpy
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parents[2] / "tools"
 audit = runpy.run_path(str(HERE / "check-windmill-image.py"))
@@ -101,6 +102,33 @@ class ImageTests(unittest.TestCase):
                 receipt = self.verify(container)
                 self.assertEqual(receipt["archiveSha256"], hashlib.sha256(container).hexdigest())
                 self.assertEqual(receipt["elfSha256"], TARGETS[ELF[1:]])
+
+    def test_archive_matches_realized_outputs_and_rejects_undeclared_tools(self):
+        sibling = "/nix/store/" + "b" * 32 + "-tzdata-2026f-bin"
+        for extra, runtime in (([], {APP, sibling}), ([directory(sibling)], {APP}),
+                               ([regular(APP + "/bin/sqlite3", b"shell")], {APP})):
+            self.path.write_bytes(image([self.layer, archive(extra), self.custom]))
+            with self.assertRaises(ValueError):
+                audit["verify_archive"](self.path, APP, VERSION, REV, TARGETS, runtime)
+        self.path.write_bytes(image([self.layer, self.custom]))
+        receipt = audit["verify_archive"](self.path, APP, VERSION, REV, TARGETS, {APP})
+        self.assertEqual(receipt["runtimePaths"], 1)
+        self.assertEqual(receipt["runtimePathsSha256"], hashlib.sha256((APP + "\n").encode()).hexdigest())
+
+    def test_tls_closure_rejects_old_second_copy_and_transfer_dependencies(self):
+        prefix = "/nix/store/" + "c" * 32 + "-"
+        root, ssl = prefix + "runtime", prefix + "openssl-3.5.10"
+        with patch("subprocess.run") as run:
+            run.return_value.stdout = "\n".join([root, APP, ssl])
+            self.assertEqual(audit["runtime_paths"](root, APP), {APP, ssl})
+            twin = "/nix/store/" + "d" * 32 + "-openssl-3.5.10"
+            run.return_value.stdout = "\n".join([root, APP, ssl, twin])
+            with self.assertRaises(ValueError):
+                audit["runtime_paths"](root, APP)
+            for bad in ("openssl-3.5.9", "libssh2-1.11.1", "krb5-1.22.3-lib"):
+                run.return_value.stdout = "\n".join([root, APP, ssl, prefix + bad])
+                with self.assertRaises(ValueError):
+                    audit["runtime_paths"](root, APP)
 
     def test_rejects_privileged_or_unreadable_executables(self):
         for mode in (0o4755, 0o2755, 0o111):

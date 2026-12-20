@@ -16,6 +16,59 @@ spec.loader.exec_module(upgrade)
 
 
 class UpgradeGuards(unittest.TestCase):
+    def test_provider_gap_is_measured_not_inferred_from_retained_accounts(self):
+        empty = {"oauth": [], "saml": None, "auto_login": None}
+        call = Mock(return_value=(200, json.dumps(empty).encode()))
+        upgrade.check_candidate_login_gap(call)
+        call.assert_called_once_with("GET", "/oauth/list_logins")
+        for status, payload in ((500, empty), (200, {}), (200, {**empty, "oauth": [{"type": "keycloak"}]}),
+                                (200, {**empty, "saml": "other"}), (200, {**empty, "auto_login": "enabled"})):
+            with self.subTest(status=status, payload=payload), self.assertRaises(AssertionError):
+                upgrade.check_candidate_login_gap(Mock(return_value=(status, json.dumps(payload).encode())))
+
+    def test_runtime_smoke_is_ephemeral_restricted_and_uses_guest_ca(self):
+        with patch.object(upgrade, "MARKER") as marker, \
+                patch.object(upgrade.os, "geteuid", return_value=0), \
+                patch.object(upgrade, "command", side_effect=[
+                    subprocess.CompletedProcess([], 1),
+                    subprocess.CompletedProcess([], 0),
+                    subprocess.CompletedProcess([], 1),
+                    subprocess.CompletedProcess([], 1),
+                ]) as command:
+            marker.read_bytes.return_value = b"synthetic-windmill-upgrade-v1\0"
+            upgrade.runtime_tools_smoke("terrace/windmill:fixture")
+        run_args = command.call_args_list[1].args
+        self.assertIn("--rm", run_args)
+        self.assertIn("--pull=never", run_args)
+        self.assertIn("--network=host", run_args)
+        self.assertIn("--user=44123:44123", run_args)
+        self.assertIn("--cap-drop=ALL", run_args)
+        self.assertIn("--volume=/etc/ssl/certs/ca-certificates.crt:/tmp/terrace-guest-ca.pem:ro", run_args)
+        script = run_args[-1]
+        for expected in ("OpenSSL 3.5.10", "--resolve windmill.terrace.invalid:443:127.0.0.1",
+                         "--cacert /tmp/terrace-guest-ca.pem", "502|503", "flock -n"):
+            self.assertIn(expected, script)
+        self.assertEqual(command.call_args_list[1].kwargs["timeout"], 45)
+
+    def test_runtime_smoke_removes_exact_container_after_timeout(self):
+        calls = []
+        def fake(*args, **kwargs):
+            calls.append(args)
+            if args[:3] == ("podman", "container", "exists"):
+                exists_checks = sum(call[:3] == ("podman", "container", "exists") for call in calls)
+                return subprocess.CompletedProcess(args, 1 if exists_checks == 1 else 0 if exists_checks == 2 else 1)
+            if args[:2] in (("podman", "stop"), ("podman", "rm")):
+                return subprocess.CompletedProcess(args, 0)
+            raise subprocess.TimeoutExpired(args, 45)
+        with patch.object(upgrade, "MARKER") as marker, \
+                patch.object(upgrade.os, "geteuid", return_value=0), \
+                patch.object(upgrade, "command", side_effect=fake):
+            marker.read_bytes.return_value = b"synthetic-windmill-upgrade-v1\0"
+            with self.assertRaises(subprocess.TimeoutExpired):
+                upgrade.runtime_tools_smoke("terrace/windmill:fixture")
+        self.assertIn(("podman", "stop", "--ignore", "--time=3", upgrade.RUNTIME_SMOKE), calls)
+        self.assertIn(("podman", "rm", "--force", "--ignore", upgrade.RUNTIME_SMOKE), calls)
+
     def test_each_worker_result_must_match_its_receipt_and_runtime(self):
         for expected in (upgrade.EXPECTED_RESULT, upgrade.PYTHON_RESULT):
             original = {"success": True, "id": "retained", "result": expected}

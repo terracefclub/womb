@@ -20,6 +20,7 @@ DATABASE = "terrace_windmill"
 MIGRATED = "terrace_windmill_upgrade_saved"
 SERVER = "terrace-windmill-upgrade-server"
 WORKER = "terrace-windmill-upgrade-worker"
+RUNTIME_SMOKE = "terrace-windmill-runtime-smoke"
 OLD_PORT = 18001
 PORT = 18004
 MARKER = Path("/sys/firmware/qemu_fw_cfg/by_name/opt/terrace-windmill-upgrade/raw")
@@ -220,6 +221,61 @@ def stop_candidate(name, port):
         assert not candidate_ports(port)
 
 
+def runtime_tools_smoke(image):
+    """Check candidate CLI tools as its normal user against the local TLS proxy."""
+    disposable_guest()
+    assert command("podman", "container", "exists", RUNTIME_SMOKE, check=False).returncode == 1
+    script = r"""
+set -euo pipefail
+trap 'exit 61' ERR
+python3 -c 'import ssl; assert ssl.OPENSSL_VERSION.startswith("OpenSSL 3.5.10 "), ssl.OPENSSL_VERSION'
+trap 'exit 62' ERR
+curl -V | python3 -c '
+import sys
+lines = sys.stdin.read().splitlines()
+assert "OpenSSL/3.5.10" in lines[0].split()
+protocols = next(line.split()[1:] for line in lines if line.startswith("Protocols:"))
+features = next(line.split()[1:] for line in lines if line.startswith("Features:"))
+assert "https" in protocols and not {"scp", "sftp"}.intersection(protocols)
+assert not {"GSS-API", "GSS-Negotiate", "Kerberos", "SPNEGO"}.intersection(features)'
+trap 'exit 63' ERR
+git --version >/dev/null
+trap 'exit 64' ERR
+flock --version >/dev/null
+flock -n /tmp/windmill-upgrade-runtime.lock true
+trap 'exit 65' ERR
+status=$(curl --noproxy '*' --resolve windmill.terrace.invalid:443:127.0.0.1 \
+  --cacert /tmp/terrace-guest-ca.pem --silent --show-error --output /dev/null \
+  --write-out '%{http_code}' --max-time 5 https://windmill.terrace.invalid/)
+case "$status" in 502|503) ;; *) exit 66 ;; esac
+"""
+    try:
+        result = command(
+            "podman", "run", "--rm", "--pull=never", "--name", RUNTIME_SMOKE,
+            "--network=host", "--userns=host", "--read-only", "--cap-drop=ALL",
+            "--security-opt=no-new-privileges", "--pids-limit=64", "--cpus=1",
+            "--memory=512m", "--user=44123:44123",
+            "--tmpfs=/tmp:rw,nodev,nosuid,mode=1777,size=32m,notmpcopyup",
+            "--volume=/etc/ssl/certs/ca-certificates.crt:/tmp/terrace-guest-ca.pem:ro",
+            "--entrypoint=/bin/bash", image, "-euc", script, timeout=45, check=False,
+        )
+        if result.returncode:
+            stage = {61: "Python TLS", 62: "curl features", 63: "Git", 64: "flock",
+                     65: "TLS request", 66: "proxy status"}.get(result.returncode, "container")
+            print(f"Runtime smoke failed at {stage}.", file=sys.stderr)
+            raise RuntimeError
+    finally:
+        # Podman normally removes --rm containers; clean the exact owned name if
+        # the CLI timed out or was interrupted before its cleanup completed.
+        if command("podman", "container", "exists", RUNTIME_SMOKE, check=False).returncode == 0:
+            try:
+                command("podman", "stop", "--ignore", "--time=3", RUNTIME_SMOKE,
+                        timeout=8, check=False)
+            finally:
+                command("podman", "rm", "--force", "--ignore", RUNTIME_SMOKE, timeout=8)
+        assert command("podman", "container", "exists", RUNTIME_SMOKE, check=False).returncode == 1
+
+
 def wait_for_ledger(version, background):
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
@@ -271,6 +327,13 @@ def run_worker_job(call, language):
     return job
 
 
+def check_candidate_login_gap(call):
+    # The public build has no native Keycloak provider. Any change needs a new browser proof.
+    status, body = call("GET", "/oauth/list_logins")
+    assert status == 200
+    assert json.loads(body) == {"oauth": [], "saml": None, "auto_login": None}
+
+
 def readback(probe=None, port=PORT):
     sessions = sql("SELECT count(*) FROM token WHERE email = 'admin@windmill.dev'")
     evidence = inspect(INPUTS, port, probe=probe)
@@ -302,12 +365,15 @@ def main():
         STAGE = "candidate image load"
         command("podman", "load", "--input", image_archive, timeout=180)
         command("podman", "image", "exists", image)
+        STAGE = "candidate runtime tools and loopback TLS smoke"
+        runtime_tools_smoke(image)
 
         STAGE = "candidate migration and native readback"
         with candidate(image, "server"):
             wait_for_ledger(version, background)
             assert sql(IDENTITIES) == prior_identity
             migrated_ledger = sql(LEDGER)
+            readback(check_candidate_login_gap)
             readback(lambda call: verify_original(call, original))
             with candidate(image, "worker", skip_migration=True):
                 STAGE = "candidate Bash job"
@@ -335,6 +401,7 @@ def main():
         assert sql(IDENTITIES) == prior_identity
         with candidate(image, "server", skip_migration=True):
             wait_for_ledger(version, background)
+            readback(check_candidate_login_gap)
             readback(lambda call: verify_original(call, original))
             readback(lambda call: require_retained_job(call, job, EXPECTED_RESULT))
             readback(lambda call: require_retained_job(call, python_job, PYTHON_RESULT))
