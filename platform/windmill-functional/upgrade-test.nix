@@ -7,6 +7,7 @@
   latestMigration = 20261216223540;
   programs = pkgs.runCommand "terrace-windmill-upgrade-programs" {} ''
     mkdir -p "$out"
+    cp ${./tls_matrix.py} "$out/tls_matrix.py"
     cp ${./upgrade.py} "$out/upgrade.py"
     cp ${../windmill/recovery.py} "$out/recovery.py"
   '';
@@ -28,12 +29,15 @@ in {
     virtualisation.qemu.options = ["-fw_cfg" "name=opt/terrace-windmill-upgrade,string=synthetic-windmill-upgrade-v1"];
     boot.kernelModules = ["qemu_fw_cfg"];
     system.extraDependencies = [image];
-    environment.systemPackages = [config.services.postgresql.package];
+    environment.systemPackages = [config.services.postgresql.package pkgs.openssl];
     environment.etc."windmill-upgrade".source = programs;
   };
   failureCleanup = "remove_upgrade_receipt_after_failure()";
   driver = ''
     def prepare_upgrade():
+        with subtest("Windmill gateway verified TLS 1.3 key exchange"):
+            result = host.succeed("${pkgs.python3}/bin/python -B /etc/windmill-upgrade/tls_matrix.py", timeout=50)
+            print("Windmill TLS groups " + result.strip())
         receipt = "/run/terrace-windmill-upgrade-receipt.json"
         host.succeed("test ! -e " + receipt)
         assert not str(host.shared_dir).startswith("/nix/store/")

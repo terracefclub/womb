@@ -1,21 +1,23 @@
 {
   pkgs,
   app,
+  runtime,
   version,
   rev,
 }: let
-  runtime = with pkgs; [app bash coreutils cacert curl gitMinimal tzdata util-linux python312 procps];
+  commands = [app pkgs.bash pkgs.coreutils runtime.curl runtime.gitMinimal pkgs.flock runtime.python312 pkgs.procps];
+  contents = commands ++ [pkgs.cacert pkgs.tzdata];
 in {
   # Keep the same runtime roots as the image, including tools outside the app closure.
   runtimeRoot = pkgs.linkFarm "windmill-runtime-${version}" (pkgs.lib.imap0 (i: path: {
       name = toString i;
       inherit path;
     })
-    runtime);
+    contents);
   image = pkgs.dockerTools.buildLayeredImage {
     name = "terrace/windmill";
     tag = version;
-    contents = runtime;
+    inherit contents;
     extraCommands = ''
       mkdir -p etc usr/src/app usr/bin tmp var/tmp
       chmod 1777 tmp var/tmp
@@ -30,7 +32,7 @@ in {
       User = "44123:44123";
       ExposedPorts."8000/tcp" = {};
       Env = [
-        "PATH=${pkgs.lib.makeBinPath runtime}"
+        "PATH=${pkgs.lib.makeBinPath commands}"
         "HOME=/tmp"
         "TZ=Etc/UTC"
         "TZDIR=${pkgs.tzdata}/share/zoneinfo"

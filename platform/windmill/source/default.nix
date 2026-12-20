@@ -3,8 +3,8 @@ let
     type = "github";
     owner = "nixos";
     repo = "nixpkgs";
-    rev = "a349d4b3ce421fa2a68b233bf13609665ebf0884";
-    narHash = "sha256-CiN1yJeCXmymj87irCF6TEvUCqZU7dRwN0C91bQ5t/Y=";
+    rev = "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6";
+    narHash = "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=";
   };
   pkgs = import nixpkgs {
     system = "x86_64-linux";
@@ -145,7 +145,8 @@ let
         '';
     });
   };
-  app = pkgs.windmill.overrideAttrs (old: {
+  runtime = import ./runtime.nix {inherit pkgs;};
+  app = (pkgs.windmill.override {inherit (runtime) openssl;}).overrideAttrs (old: {
     inherit version src cargoHash;
     sourceRoot = "source/backend";
     nativeBuildInputs = [auditCargo] ++ old.nativeBuildInputs;
@@ -163,10 +164,10 @@ let
       };
     postFixup = ''
       wrapProgram "$out/bin/windmill" \
-        --prefix PATH : ${pkgs.lib.makeBinPath [pkgs.python312 pkgs.coreutils pkgs.procps]} \
-        --set PYTHON_PATH "${pkgs.python312}/bin/python3" \
+        --prefix PATH : ${pkgs.lib.makeBinPath [runtime.python312 pkgs.coreutils pkgs.procps]} \
+        --set PYTHON_PATH "${runtime.python312}/bin/python3" \
         --set BUN_PATH "${pkgs.bun}/bin/bun" \
-        --set FLOCK_PATH "${pkgs.util-linux}/bin/flock" \
+        --set FLOCK_PATH "${pkgs.flock}/bin/flock" \
         --set UV_PATH "${pkgs.uv}/bin/uv" \
         --set BASH_PATH "${pkgs.bash}/bin/bash"
     '';
@@ -182,7 +183,7 @@ let
   });
 in {
   inherit app ui src npmDeps codegen version rev auditCargo;
-  inherit (import ./image.nix {inherit pkgs app version rev;}) image runtimeRoot;
+  inherit (import ./image.nix {inherit pkgs app version rev runtime;}) image runtimeRoot;
   cargoDeps = app.cargoDeps;
   extractor = pkgs.rust-audit-info;
   wasm = pkgs.buildNpmPackage {
