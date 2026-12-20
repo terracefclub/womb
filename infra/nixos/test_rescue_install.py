@@ -32,6 +32,17 @@ class RescueInstallTest(unittest.TestCase):
         self.addCleanup(self.private.cleanup)
         self.directory = Path(self.private.name)
 
+    def test_store_service_accepts_only_the_current_copy_budgets(self):
+        self.assertEqual(rescue.STORE_SERVE_SECONDS, {"relay": "730", "app": "1810"})
+        for script in (rescue.BOOTSTRAP, rescue.RAM_SERVE):
+            prefix, end, _ = script.partition("esac")
+            self.assertTrue(end)
+            for value in ("730", "1810", "430", "720", "0", "1811", "730 ", "730; true", ""):
+                with self.subTest(value=value, ram=script == rescue.RAM_SERVE):
+                    result = subprocess.run(["bash", "-c", prefix + end, "fixture", value],
+                                            timeout=3, capture_output=True, check=False)
+                    self.assertEqual(result.returncode, 0 if value in ("730", "1810") else 1)
+
     def write(self, name, data):
         path = self.directory / name
         path.write_text(json.dumps(data))
