@@ -1,5 +1,6 @@
 """Safety checks for the standalone synthetic upgrade driver."""
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -15,6 +16,15 @@ spec.loader.exec_module(upgrade)
 
 
 class UpgradeGuards(unittest.TestCase):
+    def test_each_worker_result_must_match_its_receipt_and_runtime(self):
+        for expected in (upgrade.EXPECTED_RESULT, upgrade.PYTHON_RESULT):
+            original = {"success": True, "id": "retained", "result": expected}
+            for change in ({"id": "other"}, {"success": False}, {"result": {}}):
+                call = Mock(return_value=(200, json.dumps({**original, **change})))
+                with self.assertRaises(AssertionError):
+                    upgrade.require_retained_job(call, "retained", expected)
+            upgrade.require_retained_job(Mock(return_value=(200, json.dumps(original))), "retained", expected)
+
     def test_non_guest_and_optimized_python_are_rejected(self):
         marker = Mock()
         marker.read_bytes.return_value = b"other"

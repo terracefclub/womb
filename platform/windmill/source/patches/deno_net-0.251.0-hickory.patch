@@ -153,6 +153,16 @@
  }
 
  fn format_dns_records<'a>(
+@@ -1250,3 +1223,3 @@
+       };
+-      let r = match format_rdata(effective_type)(rec.data()) {
++      let r = match format_rdata(effective_type)(&rec.data) {
+         Err(NetError::UnsupportedRecordType) if is_any => None,
+@@ -1262,3 +1235,3 @@
+           },
+-          ttl: rec.ttl(),
++          ttl: rec.ttl,
+         })
 @@ -1280,13 +1253,12 @@
      .borrow_mut::<PermissionsContainer>()
      .check_sys("networkInterfaces", "node:dns.getServers()")?;

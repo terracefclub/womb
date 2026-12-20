@@ -1,0 +1,17 @@
+--- a/backend/Cargo.toml
++++ b/backend/Cargo.toml
+@@ -234,3 +234,7 @@
+ [patch.crates-io]
++deno_crypto = { path = "vendor/deno_crypto-0.273.0" }
++deno_fs = { path = "vendor/deno_fs-0.169.0" }
++deno_io = { path = "vendor/deno_io-0.169.0" }
++deno_subprocess_windows = { path = "vendor/deno_subprocess_windows-0.54.0" }
+ deno_tls = { path = "vendor/deno_tls-0.246.0" }
+ deno_fetch = { path = "vendor/deno_fetch-0.283.0" }
+@@ -568,5 +572,5 @@
+ deno_webidl = "0.259.0"
+ deno_web = "0.290.0"
+-deno_crypto = "0.273.0"
++deno_crypto = "=0.273.0"
+ deno_net = "=0.251.0"
+ deno_core = "0.412.0"

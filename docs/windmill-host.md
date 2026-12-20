@@ -212,14 +212,16 @@ socket. The candidate has an independent loopback listener and keeps the
 existing restricted UID and egress policy. The proof requires the exact
 successful SQLx migration and all three recorded background migrations,
 unchanged approved identity and workspace rows, native private readback, and
-a real Bash job. Candidate readback also checks the script, private variable
+real Bash and Python 3.12 jobs. The Python check counts supplied rows with the
+standard library. It needs no external package index. Candidate readback also checks the script, private variable
 and completed job from the original fixture. A second candidate start must
 keep the migration ledger stable.
 
 With candidate writers stopped, the test dumps the migrated database and
 restores it at the normal name with a fresh database OID. The candidate must
 read back the same identities, original script, private variable and completed
-job, plus the new candidate job. The test then drops the
+job, plus both new candidate jobs. A new worker must complete both languages
+again on the restored database with distinct job IDs. The test then drops the
 fresh synthetic copy, restores the pre-upgrade custom archive with another
 new OID, and checks the original schema, identities and database privileges.
 The original 1.861 services resume and run the existing browser verification

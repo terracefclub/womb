@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""Scan an already realized Nix closure and an optional pinned Docker archive."""
+import argparse
+from contextlib import nullcontext
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import signal
+import stat
+import time
+import subprocess
+import sys
+import tempfile
+import zlib
+
+CHUNK = 1024 * 1024
+MAX_JSON = 128 * CHUNK
+MAX_DB = 4 * 1024**3
+MAX_ARCHIVE = 10 * 1024**3
+MAX_EXPANDED = 24 * 1024**3
+LEVELS = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "NEGLIGIBLE", "UNKNOWN")
+SHA256 = re.compile(r"[0-9a-f]{64}")
+HERE = Path(__file__).resolve().parent
+STAGE = "input validation"
+
+
+def require(condition):
+    if not condition:
+        raise ValueError()
+
+
+def read_regular(path, limit):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    stream = os.fdopen(fd, "rb")
+    try:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= limit)
+        return stream, info
+    except BaseException:
+        stream.close()
+        raise
+
+
+def decode(data):
+    def unique(items):
+        result = {}
+        for key, value in items:
+            require(key not in result)
+            result[key] = value
+        return result
+
+    def invalid_constant(_):
+        raise ValueError()
+
+    return json.loads(data, object_pairs_hook=unique, parse_constant=invalid_constant)
+
+
+def read_json(path):
+    stream, info = read_regular(path, MAX_JSON)
+    with stream:
+        data = stream.read(MAX_JSON + 1)
+    require(len(data) == info.st_size)
+    return decode(data), hashlib.sha256(data).hexdigest()
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def file_identity(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def stage_file(path, dest, expected, limit, decompress=False):
+    require(SHA256.fullmatch(expected))
+    src, info = read_regular(path, limit)
+    with src:
+        require(hashlib.file_digest(src, "sha256").hexdigest() == expected)
+        src.seek(0)
+        state = hashlib.sha256()
+        written = 0
+        decoder = gzip.GzipFile(fileobj=src) if decompress and src.peek(2).startswith(b"\x1f\x8b") else src
+        try:
+            with dest.open("xb") as output:
+                while data := decoder.read(CHUNK):
+                    check_cancelled()
+                    written += len(data)
+                    require(written <= (MAX_EXPANDED if decompress else limit))
+                    state.update(data)
+                    output.write(data)
+        finally:
+            if decoder is not src:
+                decoder.close()
+        require(written > 0 and file_identity(os.fstat(src.fileno())) == file_identity(info))
+        if decoder is src:
+            require(state.hexdigest() == expected)
+    return state.hexdigest()
+
+
+def signal_owned_group(pid, signum):
+    try:
+        os.killpg(pid, signum)
+    except ProcessLookupError:
+        pass
+
+
+CANCELLED = False
+
+
+def cancel(_signum, _frame):
+    global CANCELLED
+    CANCELLED = True
+
+
+def check_cancelled():
+    if CANCELLED:
+        raise InterruptedError()
+
+
+def run(command, env, work, output=None, timeout=180):
+    check_cancelled()
+    deadline = time.monotonic() + timeout
+    with (output.open("xb") if output is not None else nullcontext(subprocess.DEVNULL)) as stream:
+        child = subprocess.Popen(command, env=env, cwd=work, start_new_session=True,
+                                 stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.DEVNULL)
+        try:
+            while True:
+                check_cancelled()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                try:
+                    code = child.wait(timeout=min(0.5, remaining))
+                except subprocess.TimeoutExpired:
+                    continue
+                if code:
+                    raise subprocess.CalledProcessError(code, command)
+                return
+        finally:
+            signal_owned_group(child.pid, signal.SIGTERM)
+            try:
+                child.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+            signal_owned_group(child.pid, signal.SIGKILL)
+            child.wait()
+
+
+def scanner_environment(tools, work):
+    for folder in ("home", "config", "cache", "tmp", "db"):
+        (work / folder).mkdir(mode=0o700)
+    return {
+        "PATH": str(tools / "bin") + ":" + os.defpath,
+        "HOME": str(work / "home"),
+        "XDG_CONFIG_HOME": str(work / "config"),
+        "XDG_CACHE_HOME": str(work / "cache"),
+        "TMPDIR": str(work / "tmp"),
+        "NIX_CONFIG": "experimental-features = nix-command\nsubstituters =\n",
+        "GRYPE_CHECK_FOR_APP_UPDATE": "false",
+        "GRYPE_DB_AUTO_UPDATE": "false",
+        "GRYPE_DB_VALIDATE_AGE": "true",
+        "GRYPE_DB_CACHE_DIR": str(work / "db"),
+        "GRYPE_EXTERNAL_SOURCES_ENABLE": "false",
+        "SYFT_CHECK_FOR_APP_UPDATE": "false",
+        "SYFT_JAVA_USE_NETWORK": "false",
+    }
+
+
+def closure_evidence(tools, root, helpers, work, env, label):
+    output = work / f"closure-{label}.json"
+    run([tools / "bin/nix", "path-info", "--offline", "--recursive", "--json", root],
+        env, work, output)
+    records, _ = read_json(output)
+    report = helpers["inventory"](root, records)
+    canonical = json.dumps(report, sort_keys=True, separators=(",", ":")).encode()
+    evidence = {"rootId": report["rootId"], "runtimePaths": report["uniquePaths"],
+                "totalNarBytes": report["totalNarBytes"],
+                "inventorySha256": hashlib.sha256(canonical).hexdigest()}
+    return evidence, {entry["id"] for entry in report["entries"]}
+
+
+def sbom_coverage(report, runtime_ids, identity):
+    require(isinstance(report, dict) and report.get("bomFormat") == "CycloneDX")
+    packages = report.get("components")
+    require(isinstance(packages, list) and packages and all(
+        isinstance(p, dict) and isinstance(p.get("name"), str) and p["name"].strip() for p in packages))
+    metadata = report.get("metadata", {})
+    require(isinstance(metadata, dict))
+    components = packages + ([metadata["component"]] if "component" in metadata else [])
+    output_ids = set()
+    for component in components:
+        require(isinstance(component, dict))
+        properties = component.get("properties", [])
+        require(isinstance(properties, list))
+        for prop in properties:
+            require(isinstance(prop, dict) and isinstance(prop.get("name"), str))
+            if prop["name"] == "nix:output_path":
+                output_ids.add(identity(prop["value"]))
+    require(runtime_ids and runtime_ids <= output_ids)
+    return {"components": len(packages), "coveredRuntimePaths": len(runtime_ids & output_ids),
+            "additionalOutputPaths": len(output_ids - runtime_ids)}
+
+
+def findings(report, archive=False):
+    descriptor, source = report["descriptor"], report["source"]
+    require(descriptor["name"] == "grype" and isinstance(descriptor["version"], str)
+            and descriptor["version"].strip())
+    require(isinstance(descriptor.get("db"), dict) and descriptor["db"])
+    require(isinstance(source["type"], str) and source["type"].strip())
+    require(source["type"] == ("image" if archive else "sbom-file"))
+    require(report.get("ignoredMatches") in (None, []))
+    matches = report["matches"]
+    require(isinstance(matches, list))
+    unique = {}
+    for match in matches:
+        vulnerability, artifact = match["vulnerability"], match["artifact"]
+        key = vulnerability["id"], artifact["type"], artifact["name"], artifact["version"]
+        severity = vulnerability["severity"]
+        require(all(isinstance(p, str) and p.strip() for p in key) and isinstance(severity, str)
+                and severity.upper() in LEVELS)
+        severity = severity.upper()
+        fix = vulnerability.get("fix", {})
+        versions = fix.get("versions") or []
+        require(isinstance(versions, list) and all(isinstance(v, str) and v.strip() for v in versions))
+        previous, was_fixed = unique.get(key, (severity, False))
+        unique[key] = min(previous, severity, key=LEVELS.index), was_fixed or bool(versions)
+
+    counts = dict.fromkeys(LEVELS, 0)
+    fixable = dict.fromkeys(LEVELS, 0)
+    for severity, fixed in unique.values():
+        counts[severity] += 1
+        fixable[severity] += fixed
+    return {"findings": counts, "fixable": fixable,
+            "blocked": bool(counts["CRITICAL"] or counts["HIGH"])}
+
+
+def scan(args):
+    global STAGE
+    helpers = runpy.run_path(str(HERE / "nix-runtime-closure"))
+    root, tools = args.closure, args.tools.resolve(strict=True)
+    helpers["identity"](root)
+    helpers["identity"](str(tools))
+    require(os.path.lexists(root) and not root.endswith(".drv"))
+    tool_paths = {tool: (tools / "bin" / tool).resolve(strict=True) for tool in ("nix", "sbomnix", "grype")}
+    for path in tool_paths.values():
+        require(path.is_relative_to("/nix/store") and path.is_file() and os.access(path, os.X_OK))
+    output = args.output.absolute()
+    output.mkdir(mode=0o700)
+    with tempfile.TemporaryDirectory(prefix=".scan-", dir=output) as private:
+        work = Path(private)
+        env = scanner_environment(tools, work)
+        STAGE = "runtime closure inventory"
+        closure, runtime_ids = closure_evidence(tools, root, helpers, work, env, "before")
+
+        STAGE = "offline vulnerability database import"
+        db = work / ("grype-db.tar.zst" if args.db_archive.name.endswith(".zst") else "grype-db.tar.gz")
+        stage_file(args.db_archive, db, args.db_sha256, MAX_DB)
+        run([tools / "bin/grype", "db", "import", db], env, work, timeout=300)
+        db.unlink()
+
+        STAGE = "closure SBOM"
+        sbom = work / "closure.cdx.json"
+        run([tools / "bin/sbomnix", root, "--cdx", sbom], env, work, timeout=300)
+        document, sbom_hash = read_json(sbom)
+        closure.update(sbom_coverage(document, runtime_ids, helpers["identity"]))
+        closure["sbomSha256"] = sbom_hash
+
+        STAGE = "closure vulnerability scan"
+        closure_report = work / "closure.grype.json"
+        run([tools / "bin/grype", "sbom:" + str(sbom), "-o", "json"],
+            env, work, closure_report, timeout=300)
+        report, closure["reportSha256"] = read_json(closure_report)
+        closure.update(findings(report))
+        database_status = report["descriptor"]["db"]
+
+        staged_outputs = [sbom, closure_report]
+        database_metadata = json.dumps(database_status, sort_keys=True, separators=(",", ":")).encode()
+        summary = {"schemaVersion": 1, "databaseArchiveSha256": args.db_sha256,
+                   "databaseMetadataSha256": hashlib.sha256(database_metadata).hexdigest(),
+                   "toolsSha256": {tool: digest(path) for tool, path in tool_paths.items()},
+                   "closure": closure}
+        if args.archive is not None:
+            STAGE = "Docker archive digest verification"
+            archive_path = work / "image.tar"
+            tar_hash = stage_file(args.archive, archive_path, args.archive_sha256, MAX_ARCHIVE, decompress=True)
+            STAGE = "Docker archive vulnerability scan"
+            archive_report = work / "archive.grype.json"
+            run([tools / "bin/grype", "docker-archive:" + str(archive_path), "-o", "json"],
+                env, work, archive_report, timeout=600)
+            report, report_hash = read_json(archive_report)
+            require(report["descriptor"]["db"] == database_status)
+            summary["archive"] = {**findings(report, archive=True), "reportSha256": report_hash,
+                                  "archiveSha256": args.archive_sha256, "dockerTarSha256": tar_hash}
+            staged_outputs.append(archive_report)
+            archive_path.unlink()
+
+        STAGE = "runtime closure consistency check"
+        after, _ = closure_evidence(tools, root, helpers, work, env, "after")
+        require(after["inventorySha256"] == closure["inventorySha256"])
+        summary["blocked"] = closure["blocked"] or summary.get("archive", {}).get("blocked", False)
+        check_cancelled()
+        STAGE = "receipt publication"
+        for result in staged_outputs:
+            result.rename(output / result.name)
+        receipt = work / "summary.json"
+        receipt.write_text(json.dumps(summary, indent=2) + "\n")
+        receipt.rename(output / receipt.name)
+    print(json.dumps({"blocked": summary["blocked"]}))
+    return int(summary["blocked"])
+
+
+def main():
+    os.umask(0o077)
+    for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(signum, cancel)
+    parser = argparse.ArgumentParser(description=__doc__)
+    for option in ("tools", "db-archive", "output", "archive"):
+        parser.add_argument("--" + option, type=Path, required=option != "archive")
+    for option in ("closure", "db-sha256", "archive-sha256"):
+        parser.add_argument("--" + option, required=option != "archive-sha256")
+    args = parser.parse_args()
+    if (args.archive is None) != (args.archive_sha256 is None):
+        parser.error("the optional archive requires its SHA-256")
+    try:
+        return scan(args)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, EOFError, OverflowError,
+            RecursionError, zlib.error, subprocess.SubprocessError):
+        print(f"SBOM audit incomplete during {STAGE}; scanner output suppressed.", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -27,6 +27,7 @@ RECEIPT = Path("/run/terrace-windmill-upgrade-receipt.json")
 ORIGINAL_RESULT = {"status": "synthetic-per-user-job-ok"}
 INPUTS = "/var/lib/terrace-windmill-inputs"
 EXPECTED_RESULT = {"status": "synthetic-windmill-upgrade-ok"}
+PYTHON_RESULT = {"runtime": "3.12", "rows": 3}
 SQLX = """SELECT max(version)::text || ':' || bool_and(success)::text
 FROM _sqlx_migrations"""
 IDENTITIES = """SELECT md5(jsonb_build_array(
@@ -230,26 +231,41 @@ def wait_for_ledger(version, background):
     raise TimeoutError
 
 
-def job_result(call, job):
+def job_result(call, job, expected):
     status, body = call("GET", "/w/terrace/jobs_u/completed/get/" + job)
     if status == 404:
         return False
     assert status == 200
     result = json.loads(body)
-    assert result["success"] is True and result["result"] == EXPECTED_RESULT
+    assert result["success"] is True and result["result"] == expected and result["id"] == job
     return True
 
 
-def run_worker_job(call):
+def run_worker_job(call, language):
     request = {
         "content": "printf '%s\\n' '" + json.dumps(EXPECTED_RESULT) + "' > result.json\n",
         "language": "bash", "args": {}, "path": "f/synthetic/upgrade-proof",
     }
+    expected = EXPECTED_RESULT
+    if language == "python3":
+        expected = PYTHON_RESULT
+        request = {
+            "content": (
+                "import sys\n"
+                "def main(rows: list):\n"
+                "    return {'runtime': '%d.%d' % sys.version_info[:2], 'rows': len(rows)}\n"
+            ),
+            "language": language, "args": {"rows": [1, 2, 3]},
+            "lock": "# workspace-dependencies-mode: manual\n# py: 3.12\n",
+            "path": "f/synthetic/python-upgrade-proof",
+        }
+    else:
+        assert language == "bash"
     status, body = call("POST", "/w/terrace/jobs/run/preview", request)
     assert status == 201
     job = str(UUID(body.decode().strip().strip('"')))
     deadline = time.monotonic() + 60
-    while not job_result(call, job):
+    while not job_result(call, job, expected):
         assert time.monotonic() < deadline
         time.sleep(0.5)
     return job
@@ -294,7 +310,11 @@ def main():
             migrated_ledger = sql(LEDGER)
             readback(lambda call: verify_original(call, original))
             with candidate(image, "worker", skip_migration=True):
-                job = readback(run_worker_job)
+                STAGE = "candidate Bash job"
+                job = readback(lambda call: run_worker_job(call, "bash"))
+                STAGE = "candidate Python job"
+                python_job = readback(lambda call: run_worker_job(call, "python3"))
+                assert python_job != job
                 assert candidate_ports(PORT + 1) <= {f"127.0.0.1:{PORT + 1}"}
         require_quiet()
 
@@ -316,7 +336,15 @@ def main():
         with candidate(image, "server", skip_migration=True):
             wait_for_ledger(version, background)
             readback(lambda call: verify_original(call, original))
-            readback(lambda call: require_retained_job(call, job))
+            readback(lambda call: require_retained_job(call, job, EXPECTED_RESULT))
+            readback(lambda call: require_retained_job(call, python_job, PYTHON_RESULT))
+            with candidate(image, "worker", skip_migration=True):
+                STAGE = "restored Bash job"
+                fresh_bash = readback(lambda call: run_worker_job(call, "bash"))
+                STAGE = "restored Python job"
+                fresh_python = readback(lambda call: run_worker_job(call, "python3"))
+                assert len({job, python_job, fresh_bash, fresh_python}) == 4
+                assert candidate_ports(PORT + 1) <= {f"127.0.0.1:{PORT + 1}"}
         require_quiet()
 
         STAGE = "pre-upgrade archive rollback"
@@ -337,8 +365,8 @@ def main():
         shutil.rmtree(directory)
 
 
-def require_retained_job(call, job):
-    assert job_result(call, job)
+def require_retained_job(call, job, expected):
+    assert job_result(call, job, expected)
 
 
 if __name__ == "__main__":
