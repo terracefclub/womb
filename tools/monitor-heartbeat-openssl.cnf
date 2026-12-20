@@ -1,0 +1,14 @@
+# Process-local settings for the private checker and observer only.
+config_diagnostics = 1
+openssl_conf = init
+
+[init]
+ssl_conf = tls
+
+[tls]
+system_default = heartbeat
+
+[heartbeat]
+MinProtocol = TLSv1.3
+MaxProtocol = TLSv1.3
+Groups = X25519MLKEM768

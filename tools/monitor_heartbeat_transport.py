@@ -34,6 +34,7 @@ def client_send(url, ca, cert, key, payload, timeout=TIMEOUT):
     ):
         raise ValueError("observer URL rejected")
     context = ssl.create_default_context(cafile=str(ca))
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.hostname_checks_common_name = False
     context.load_cert_chain(str(cert), str(key))
     body = json.dumps(payload, separators=(",", ":")).encode()
@@ -107,6 +108,7 @@ def make_handler(state, scope):
 class HeartbeatServer(HTTPServer):
     def __init__(self, address, state, scope, ca, cert, key):
         self.context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH, cafile=str(ca))
+        self.context.minimum_version = ssl.TLSVersion.TLSv1_3
         self.context.load_cert_chain(str(cert), str(key))
         self.context.verify_mode = ssl.CERT_REQUIRED
         super().__init__(address, make_handler(state, scope))

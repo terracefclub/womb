@@ -62,6 +62,14 @@ observer's server CA. Keep private keys on their respective hosts with
 service-account-only access. Allow the listener port from the checker on the
 private network and synchronize both clocks before the run.
 
+Use the pinned Python and OpenSSL 3.5 environment on both hosts. Pass
+`OPENSSL_CONF` to these two processes only. The profile restricts TLS 1.3
+to the hybrid X25519MLKEM768 key exchange. It leaves certificate signatures
+unchanged. Direct invocations without the profile require TLS 1.3 but use
+the library's group defaults. Before enabling any schedule, verify that the
+listener accepts an authenticated checker and rejects both an X25519-only
+offer and TLS 1.2 with the same client credentials.
+
 Choose a monitor label, a run ID of 32 lowercase hexadecimal characters, and
 a short active window in Unix seconds. Use a fresh state filename for each
 run. On the observer, create a canonical absolute directory owned by the
@@ -69,7 +77,8 @@ listener account with mode 0700. Start the listener under the operator's
 supervisor with the selected variables set:
 
 ```sh
-python3 -B tools/monitor_heartbeat_transport.py receive \
+OPENSSL_CONF="$PWD/tools/monitor-heartbeat-openssl.cnf" \
+  python3 -B tools/monitor_heartbeat_transport.py receive \
   --bind "$OBSERVER_IPV4" --port "$HEARTBEAT_PORT" \
   --ca "$CHECKER_CA" --cert "$OBSERVER_CERT" --key "$OBSERVER_KEY" \
   --state "$HEARTBEAT_STATE" --monitor "$MONITOR" --pair-run "$PAIR_RUN" \
@@ -83,7 +92,8 @@ checker restarts for the active run. The sender rejects malformed payloads befor
 payload after the checker activity it represents completes:
 
 ```sh
-python3 -B tools/monitor_heartbeat_transport.py send \
+OPENSSL_CONF="$PWD/tools/monitor-heartbeat-openssl.cnf" \
+  python3 -B tools/monitor_heartbeat_transport.py send \
   --url "https://${OBSERVER_DNS}:${HEARTBEAT_PORT}/v1/heartbeat" \
   --ca "$OBSERVER_CA" --cert "$CHECKER_CERT" --key "$CHECKER_KEY" \
   --payload "$HEARTBEAT_PAYLOAD"
@@ -126,9 +136,11 @@ nix build --impure --no-link --file platform/monitor-heartbeat-check.nix
 ```
 
 The proof generates synthetic TLS credentials at runtime. It requires a verified
-mTLS connection to the observer with TLS 1.3 and the client restricted to
-`X25519MLKEM768`, verifies the negotiated group, then powers off the checker VM
-and observes the heartbeat become stale. After the checker restarts, a higher
-sequence restores freshness. The test stops the listener, checks that its port
+mTLS connection to the observer with TLS 1.3 and the process-local profile on
+both peers. It verifies the negotiated group and both rejection cases, then
+powers off the checker VM and observes the heartbeat become stale. After the checker restarts, a higher
+sequence restores freshness. A classical-only server with the same certificate
+then confirms that the Python checker refuses the connection during key
+exchange. The test stops the listener, checks that its port
 has closed, removes the guest fixture directories, and lets the test driver
 tear down the disposable guests.
