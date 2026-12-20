@@ -1,0 +1,723 @@
+diff --git a/frontend/kit.config.js b/frontend/kit.config.js
+new file mode 100644
+index 0000000..4d0bac7
+--- /dev/null
++++ b/frontend/kit.config.js
+@@ -0,0 +1,52 @@
++import preprocess from 'svelte-preprocess'
++import adapter from '@sveltejs/adapter-static'
++import { preprocessMeltUI, sequence } from '@melt-ui/pp'
++import { readFileSync } from 'fs'
++import { fileURLToPath } from 'url'
++
++const pkg = JSON.parse(
++	readFileSync(fileURLToPath(new URL('package.json', import.meta.url)), 'utf8')
++)
++
++/** @type {import('@sveltejs/kit').Config} */
++const kitConfig = {
++	// Consult https://github.com/sveltejs/svelte-preprocess
++	// for more information about preprocessors
++	preprocess: sequence([
++		preprocess({
++			postcss: true
++		}),
++		preprocessMeltUI()
++	]),
++
++	adapter:
++		process.env.CLOUDFLARE || process.env.NOCATCHALL
++			? adapter({ pages: 'build', assets: 'build', fallback: 'index.html', precompress: false })
++			: adapter({
++					// default options are shown
++					pages: 'build',
++					assets: 'build',
++					fallback: '200.html'
++				}),
++	// Same for every build of one revision (SvelteKit's Date.now() default is not, so
++	// the per-architecture images disagreed on content-hashed asset filenames and
++	// mixed-arch clusters 404ed on each other's chunks), and different between
++	// revisions (SvelteKit only full-page reloads on a missing chunk if this changed).
++	version: { name: process.env.WM_BUILD_VERSION || pkg.version },
++	prerender: { entries: [] },
++	alias: {
++		$lib: './src/lib',
++		'$lib/*': './src/lib/*',
++		$system_prompts: '../system_prompts/auto-generated',
++		$oauth_connect_registry: '../backend/oauth_connect.json',
++		// The flow chat runs on the published SDK's source, so the product and the
++		// package share one implementation (vite.config.js allows serving it).
++		'windmill-chat': '../chat-sdk/src/index.ts',
++		// Source shared with the CLI. Import modules, not the index: the index reaches
++		// `src/gen`, which is generated and absent from a fresh checkout.
++		'windmill-utils-internal': '../cli/windmill-utils-internal/src'
++	},
++	inspector: true
++}
++
++export default kitConfig
+diff --git a/frontend/package.json b/frontend/package.json
+index 10afdca..adb8243 100644
+--- a/frontend/package.json
++++ b/frontend/package.json
+@@ -16,6 +16,6 @@
+ 		"format": "prettier --ignore-path .gitignore --write --plugin-search-dir=. .",
+ 		"package": "svelte-package -o package && node scripts/package-system-prompts.js && node scripts/fix-svelte-module-imports.js",
+-		"generate-backend-client": "openapi-ts --input ../backend/windmill-api/openapi.yaml --output ./src/lib/gen --request ./scripts/openapi-ts-request.ts --useOptions --enums javascript --format false",
+-		"generate-backend-client-mac": "openapi-ts --input ../backend/windmill-api/openapi.yaml --output ./src/lib/gen --request ./scripts/openapi-ts-request.ts --useOptions --enums javascript",
++		"generate-backend-client": "./codegen/node_modules/.bin/openapi-ts --input ../backend/windmill-api/openapi.yaml --output ./src/lib/gen --request ./scripts/openapi-ts-request.ts --useOptions --enums javascript --format false",
++		"generate-backend-client-mac": "./codegen/node_modules/.bin/openapi-ts --input ../backend/windmill-api/openapi.yaml --output ./src/lib/gen --request ./scripts/openapi-ts-request.ts --useOptions --enums javascript",
+ 		"gen:display-catalog": "WM_GEN_DISPLAY_CATALOG=1 vitest run --project server src/lib/components/display/displayCatalogGen.test.ts",
+ 		"gen:mcp-session": "WM_GEN_MCP_SESSION=1 vitest run --project server src/lib/components/copilot/chat/global/mcpSessionGen.test.ts",
+@@ -26,10 +26,9 @@
+ 	},
+ 	"devDependencies": {
+-		"@hey-api/openapi-ts": "^0.43.0",
+ 		"@melt-ui/pp": "^0.3.2",
+ 		"@playwright/test": "^1.57.0",
+-		"@sveltejs/adapter-static": "^3.0.6",
+-		"@sveltejs/kit": "^2.69.1",
+-		"@sveltejs/package": "^2.5.7",
++		"@sveltejs/adapter-static": "4.0.1",
++		"@sveltejs/kit": "3.1.1",
++		"@sveltejs/package": "3.0.3",
+ 		"@sveltejs/vite-plugin-svelte": "^7.0.0",
+ 		"@tailwindcss/forms": "^0.5.3",
+@@ -56,9 +55,9 @@
+ 		"svelte-check": "^4.4.3",
+ 		"svelte-fast-check": "^0.4.5",
+-		"svelte-preprocess": "^6.0.0",
++		"svelte-preprocess": "6.0.4",
+ 		"tailwindcss": "^3.4.1",
+ 		"tar": "^8.0.2",
+ 		"tslib": "^2.6.1",
+-		"typescript": "^5.5.0",
++		"typescript": "6.0.3",
+ 		"vite": "8.2.6",
+ 		"vite-plugin-mkcert": "^2.0.0",
+@@ -74,5 +73,6 @@
+ 		"cookie": "^0.7.0",
+ 		"handlebars": "4.7.10",
+-		"cross-spawn": "7.1.1"
++		"cross-spawn": "7.1.1",
++		"svelte2tsx": "0.7.60"
+ 	},
+ 	"type": "module",
+@@ -151,7 +151,7 @@
+ 		"remark-rehype": "^11.1.2",
+ 		"rfc4648": "^1.5.3",
+-		"runed": "^0.36.0",
++		"runed": "0.38.0",
+ 		"style-to-object": "^0.4.1",
+-		"svelte": "^5.55.7",
++		"svelte": "5.57.1",
+ 		"svelte-awesome-color-picker": "^3.0.4",
+ 		"svelte-carousel": "^1.0.25",
+diff --git a/frontend/src/lib/components/ImportWizardSteps.svelte b/frontend/src/lib/components/ImportWizardSteps.svelte
+index aeddaee..4d063e0 100644
+--- a/frontend/src/lib/components/ImportWizardSteps.svelte
++++ b/frontend/src/lib/components/ImportWizardSteps.svelte
+@@ -6,5 +6,5 @@
+
+ <script lang="ts">
+-	import { page } from '$app/stores'
++	import { page } from '$app/state'
+ 	import { goto } from '$lib/navigation'
+ 	import Stepper from '$lib/components/common/stepper/Stepper.svelte'
+@@ -76,5 +76,5 @@
+ 		// Every step shares one route, so going back is a `step` rewrite that leaves
+ 		// the rest of the wizard's state in the URL alone.
+-		const params = new URLSearchParams($page.url.search)
++		const params = new URLSearchParams(page.url.search)
+ 		params.set('step', String(index + 1))
+ 		goto(`/projects/import?${params}`)
+diff --git a/frontend/src/lib/components/ServiceLogsInner.svelte b/frontend/src/lib/components/ServiceLogsInner.svelte
+index 03cd5bf..9e74046 100644
+--- a/frontend/src/lib/components/ServiceLogsInner.svelte
++++ b/frontend/src/lib/components/ServiceLogsInner.svelte
+@@ -478,5 +478,5 @@
+ 		// Only syncs the URL: a navigation resets focus by default, which would pull it off
+ 		// the host button or search field the reader is using.
+-		goto(`?${params.toString()}`, { keepFocus: true, noScroll: true })
++		goto(`?${params.toString()}`, { reset: false })
+ 		if (searchTerm.trim() === '') {
+ 			debounceTimeout && clearTimeout(debounceTimeout)
+diff --git a/frontend/src/lib/components/auditLogs/AuditLogsFilters.svelte b/frontend/src/lib/components/auditLogs/AuditLogsFilters.svelte
+index d11ce93..94fbc37 100644
+--- a/frontend/src/lib/components/auditLogs/AuditLogsFilters.svelte
++++ b/frontend/src/lib/components/auditLogs/AuditLogsFilters.svelte
+@@ -127,5 +127,5 @@
+ 		}
+ 		const query = '?' + queryParams.join('&')
+-		goto(query, { replaceState: true, keepFocus: true })
++		goto(query, { replace: true, reset: false })
+ 	}
+
+diff --git a/frontend/src/lib/components/copilot/chat/secretRequest.test.ts b/frontend/src/lib/components/copilot/chat/secretRequest.test.ts
+index 991834a..3e0f3f5 100644
+--- a/frontend/src/lib/components/copilot/chat/secretRequest.test.ts
++++ b/frontend/src/lib/components/copilot/chat/secretRequest.test.ts
+@@ -19,5 +19,5 @@ vi.mock('$lib/components/resourceConnectionTest', () => ({
+ 	testUnsavedResource: vi.fn()
+ }))
+-vi.mock('$app/paths', () => ({ base: '' }))
++vi.mock('$app/paths', () => ({ resolve: (path: string) => path }))
+ vi.mock('$lib/components/sessions/sessionMode.svelte', () => ({
+ 	withWorkspaceParam: (url: string) => url
+diff --git a/frontend/src/lib/components/copilot/chat/secretRequest.ts b/frontend/src/lib/components/copilot/chat/secretRequest.ts
+index 2923d25..fbe93e8 100644
+--- a/frontend/src/lib/components/copilot/chat/secretRequest.ts
++++ b/frontend/src/lib/components/copilot/chat/secretRequest.ts
+@@ -1,3 +1,3 @@
+-import { base } from '$app/paths'
++import { resolve } from '$app/paths'
+ import { DraftService, ResourceService, VariableService } from '$lib/gen'
+ import { buildResourcesUrl, buildVariablesUrl } from './global/pageNavigation'
+@@ -213,9 +213,9 @@ export async function checkSubmission(
+ // The workspace the secret was saved in, which a fork session does not navigate to.
+ export function variablePageUrl(path: string, workspace: string): string {
+-	return withWorkspaceParam(`${base}${buildVariablesUrl({ open: path })}`, workspace)
++	return withWorkspaceParam(`${resolve("/").replace(/\/$/, "")}${buildVariablesUrl({ open: path })}`, workspace)
+ }
+
+ export function resourcePageUrl(path: string, workspace: string): string {
+-	return withWorkspaceParam(`${base}${buildResourcesUrl({ open: path })}`, workspace)
++	return withWorkspaceParam(`${resolve("/").replace(/\/$/, "")}${buildResourcesUrl({ open: path })}`, workspace)
+ }
+
+diff --git a/frontend/src/lib/components/home/HomeConnectDrawer.svelte b/frontend/src/lib/components/home/HomeConnectDrawer.svelte
+index 4b3b62f..2d2ab2b 100644
+--- a/frontend/src/lib/components/home/HomeConnectDrawer.svelte
++++ b/frontend/src/lib/components/home/HomeConnectDrawer.svelte
+@@ -8,5 +8,5 @@
+ 	import { shell } from 'svelte-highlight/languages'
+ 	import { apiBaseUrl } from '$lib/apiBaseUrl.svelte'
+-	import { base } from '$app/paths'
++	import { resolve } from '$app/paths'
+
+ 	type ConnectTab = 'cli' | 'mcp'
+@@ -134,5 +134,5 @@ wmill sync pull`)
+ 										<p class="text-2xs font-normal text-hint">
+ 											To give an AI client only a chosen set of scripts and flows, create an
+-											<a href="{base}/mcp" class="text-accent hover:underline">MCP server</a> instead.
++											<a href={resolve('/mcp')} class="text-accent hover:underline">MCP server</a> instead.
+ 										</p>
+ 									</div>
+diff --git a/frontend/src/lib/components/schedules/SchedulesList.svelte b/frontend/src/lib/components/schedules/SchedulesList.svelte
+index fe5d882..54f5ee9 100644
+--- a/frontend/src/lib/components/schedules/SchedulesList.svelte
++++ b/frontend/src/lib/components/schedules/SchedulesList.svelte
+@@ -61,5 +61,5 @@
+ 	import ToggleButton from '$lib/components/common/toggleButton-v2/ToggleButton.svelte'
+ 	import { onDestroy, untrack } from 'svelte'
+-	import { page } from '$app/stores'
++	import { page } from '$app/state'
+ 	import { useHostedPage } from '$lib/components/hostedPage'
+ 	import DeployWorkspaceDrawer from '$lib/components/DeployWorkspaceDrawer.svelte'
+@@ -243,5 +243,5 @@
+ 		// A host opens rows itself, and the document's hash is not this page's.
+ 		if (hosted) return
+-		const hash = $page.url.hash
++		const hash = page.url.hash
+ 		if (hash.length <= 1) {
+ 			// Navigating away from a drawer target must clear the tracker, or
+diff --git a/frontend/src/lib/components/sessions/pageDrawerSession.ts b/frontend/src/lib/components/sessions/pageDrawerSession.ts
+index d41e7c2..e3c3b47 100644
+--- a/frontend/src/lib/components/sessions/pageDrawerSession.ts
++++ b/frontend/src/lib/components/sessions/pageDrawerSession.ts
+@@ -101,5 +101,5 @@ export async function clearPageDrawerAnchor(pagePath: string): Promise<void> {
+ 	const { pathname, search, hash } = window.location
+ 	if (barePath(pathname) !== pagePath || !hash) return
+-	await goto(`${pathname}${search}`, { replaceState: true, noScroll: true })
++	await goto(`${pathname}${search}`, { replace: true, reset: false })
+ }
+
+diff --git a/frontend/src/lib/components/sidebar/MenuLink.svelte b/frontend/src/lib/components/sidebar/MenuLink.svelte
+index 424c9cc..8335b26 100644
+--- a/frontend/src/lib/components/sidebar/MenuLink.svelte
++++ b/frontend/src/lib/components/sidebar/MenuLink.svelte
+@@ -2,5 +2,5 @@
+ 	import { conditionalMelt } from '$lib/utils'
+ 	import type { MenubarMenuElements } from '@melt-ui/svelte'
+-	import { navigating, page } from '$app/stores'
++	import { page } from '$app/state'
+ 	import Popover from '../Popover.svelte'
+ 	import { twMerge } from 'tailwind-merge'
+@@ -42,13 +42,7 @@
+ 	}: Props = $props()
+
+-	let isSelected = $state(false)
+-
+-	navigating.subscribe(() => {
+-		if (href === '/') {
+-			isSelected = $page.url.pathname === href
+-		} else {
+-			isSelected = $page.url.pathname.startsWith(href)
+-		}
+-	})
++	let isSelected = $derived(
++		href === '/' ? page.url.pathname === href : page.url.pathname.startsWith(href)
++	)
+
+ 	let iconClass = $derived(
+diff --git a/frontend/src/lib/components/sidebar/MultiplayerMenu.svelte b/frontend/src/lib/components/sidebar/MultiplayerMenu.svelte
+index f608d2c..1d435e9 100644
+--- a/frontend/src/lib/components/sidebar/MultiplayerMenu.svelte
++++ b/frontend/src/lib/components/sidebar/MultiplayerMenu.svelte
+@@ -7,5 +7,5 @@
+ 	import * as Y from 'yjs'
+ 	import type { Awareness } from 'y-protocols/awareness'
+-	import { page } from '$app/stores'
++	import { page } from '$app/state'
+ 	import { slide } from 'svelte/transition'
+ 	import { MultiplayerConnection } from '$lib/multiplayerConnection'
+@@ -21,5 +21,5 @@
+ 		awareness.setLocalState({
+ 			name: $userStore.username,
+-			url: $page.url.pathname
++			url: page.url.pathname
+ 		})
+ 	}
+@@ -67,5 +67,5 @@
+ 				if (state.name === $userStore?.username) {
+ 					// For current user, always use this tab's URL to avoid multi-tab flickering
+-					peerMap[state.name] = $page.url.pathname
++					peerMap[state.name] = page.url.pathname
+ 				} else if (!Object.prototype.hasOwnProperty.call(peerMap, state.name)) {
+ 					// For other users, keep first seen URL per username (stable dedup)
+diff --git a/frontend/src/lib/components/sidebar/workspaceSwitchUrl.ts b/frontend/src/lib/components/sidebar/workspaceSwitchUrl.ts
+index 23d9a66..e4feba1 100644
+--- a/frontend/src/lib/components/sidebar/workspaceSwitchUrl.ts
++++ b/frontend/src/lib/components/sidebar/workspaceSwitchUrl.ts
+@@ -59,7 +59,6 @@ export async function fixupUrlAfterWorkspaceSwitch(
+ 	// router-driven navigation.
+ 	await goto(`${url.pathname}${url.search}${url.hash}`, {
+-		replaceState: true,
+-		noScroll: true,
+-		keepFocus: true
++		replace: true,
++		reset: false
+ 	})
+ }
+diff --git a/frontend/src/lib/components/triggers/TriggerList.svelte b/frontend/src/lib/components/triggers/TriggerList.svelte
+index 3f6d7e5..25c2f0f 100644
+--- a/frontend/src/lib/components/triggers/TriggerList.svelte
++++ b/frontend/src/lib/components/triggers/TriggerList.svelte
+@@ -2,5 +2,5 @@
+ 	import { onDestroy, untrack } from 'svelte'
+ 	import { MediaQuery } from 'svelte/reactivity'
+-	import { page } from '$app/stores'
++	import { page } from '$app/state'
+ 	import {
+ 		AzureTriggerService,
+@@ -370,5 +370,5 @@
+ 		if (hosted) return
+ 		if (!hashHandled && triggers.length > 0 && editor) {
+-			let hash = $page.url.hash
++			let hash = page.url.hash
+ 			if (hash.length > 1) {
+ 				let path = hash.slice(1)
+diff --git a/frontend/src/lib/components/variables/VariablesList.svelte b/frontend/src/lib/components/variables/VariablesList.svelte
+index 9c14dfe..dc92312 100644
+--- a/frontend/src/lib/components/variables/VariablesList.svelte
++++ b/frontend/src/lib/components/variables/VariablesList.svelte
+@@ -60,5 +60,5 @@
+ 	} from 'lucide-svelte'
+ 	import { untrack } from 'svelte'
+-	import { page } from '$app/stores'
++	import { page } from '$app/state'
+ 	import { describeExternalRef, isExternalRef } from '$lib/externalSecretRef'
+ 	import { useHostedPage } from '$lib/components/hostedPage'
+@@ -306,5 +306,5 @@
+ 		// A host opens rows itself, and the document's hash is not this page's.
+ 		if (hosted) return
+-		const hash = $page.url.hash
++		const hash = page.url.hash
+ 		// Only item paths are drawer targets: the same hash also carries global
+ 		// drawers like #superadmin-settings, which must not be looked up as a variable.
+diff --git a/frontend/src/lib/components/workspaceSettings/VolumeStorageSettings.svelte b/frontend/src/lib/components/workspaceSettings/VolumeStorageSettings.svelte
+index 28e8e8d..86eae58 100644
+--- a/frontend/src/lib/components/workspaceSettings/VolumeStorageSettings.svelte
++++ b/frontend/src/lib/components/workspaceSettings/VolumeStorageSettings.svelte
+@@ -1,5 +1,5 @@
+ <script lang="ts">
+ 	import { goto } from '$lib/navigation'
+-	import { page } from '$app/stores'
++	import { page } from '$app/state'
+ 	import { workspaceStore } from '$lib/stores'
+ 	import { emptyString, sendUserToast } from '$lib/utils'
+@@ -57,5 +57,5 @@
+
+ 	function goToStorageSettings() {
+-		const params = new URLSearchParams($page.url.searchParams)
++		const params = new URLSearchParams(page.url.searchParams)
+ 		params.set('tab', 'windmill_lfs')
+ 		goto(`?${params.toString()}`)
+diff --git a/frontend/src/lib/components/workspaceSettings/WorkspaceRulesets.svelte b/frontend/src/lib/components/workspaceSettings/WorkspaceRulesets.svelte
+index 805dc85..2fe3c07 100644
+--- a/frontend/src/lib/components/workspaceSettings/WorkspaceRulesets.svelte
++++ b/frontend/src/lib/components/workspaceSettings/WorkspaceRulesets.svelte
+@@ -13,5 +13,5 @@
+ 	import { WorkspaceService, type ProtectionRuleset } from '$lib/gen'
+ 	import { DEV_WORKSPACE_LOCK_RULE_NAME } from '$lib/workspaceProtectionRules.svelte'
+-	import { page } from '$app/stores'
++	import { page } from '$app/state'
+ 	import { goto } from '$app/navigation'
+
+@@ -49,5 +49,5 @@
+ 	// sidebar carries the whole query string across tabs.
+ 	$effect(() => {
+-		const name = $page.url.searchParams.get('rule')
++		const name = page.url.searchParams.get('rule')
+ 		const loaded = rules
+ 		if (!name || !loaded) return
+@@ -62,5 +62,5 @@
+ 			const params = new URLSearchParams(window.location.search)
+ 			params.delete('rule')
+-			goto(`?${params.toString()}`, { replaceState: true, noScroll: true, keepFocus: true })
++			goto(`?${params.toString()}`, { replace: true, reset: false })
+ 		})
+ 	})
+diff --git a/frontend/src/lib/homeSnapshot.dom.test.ts b/frontend/src/lib/homeSnapshot.dom.test.ts
+index b86440b..0c78a4c 100644
+--- a/frontend/src/lib/homeSnapshot.dom.test.ts
++++ b/frontend/src/lib/homeSnapshot.dom.test.ts
+@@ -1,4 +1,4 @@
+ import { describe, it, expect, beforeEach, vi } from 'vitest'
+-import { version } from '$app/environment'
++import { version } from '$app/env'
+ import type { UserExt } from '$lib/stores'
+ import { forgetLastSession, rememberUser } from './lastSession'
+diff --git a/frontend/src/lib/homeSnapshot.ts b/frontend/src/lib/homeSnapshot.ts
+index 92bcd32..ed66894 100644
+--- a/frontend/src/lib/homeSnapshot.ts
++++ b/frontend/src/lib/homeSnapshot.ts
+@@ -1,3 +1,3 @@
+-import { version } from '$app/environment'
++import { version } from '$app/env'
+ import { readSessionHint, sessionStillConfirmed } from '$lib/lastSession'
+
+diff --git a/frontend/src/lib/svelte5UtilsKit.svelte.ts b/frontend/src/lib/svelte5UtilsKit.svelte.ts
+index d77b96d..51b4d58 100644
+--- a/frontend/src/lib/svelte5UtilsKit.svelte.ts
++++ b/frontend/src/lib/svelte5UtilsKit.svelte.ts
+@@ -1,4 +1,4 @@
+ // SvelteKit-specific utilities
+-// This file should only be imported in SvelteKit apps as it depends on $app/environment
++// This file should only be imported in SvelteKit apps as it depends on $app/env
+
+ import { z } from 'zod'
+diff --git a/frontend/src/lib/utils.ts b/frontend/src/lib/utils.ts
+index 66994e7..2c36c06 100644
+--- a/frontend/src/lib/utils.ts
++++ b/frontend/src/lib/utils.ts
+@@ -4,5 +4,5 @@
+ // import type { Schema, SupportedLanguage } from './common'
+ // import { hubScripts, type UserExt, workspaceStore } from './stores'
+-// import { page } from '$app/stores'
++// import { page } from '$app/state'
+ // import { get } from 'svelte/store'
+
+diff --git a/frontend/src/routes/(root)/(logged)/folders/+page.svelte b/frontend/src/routes/(root)/(logged)/folders/+page.svelte
+index 250e063..7e34100 100644
+--- a/frontend/src/routes/(root)/(logged)/folders/+page.svelte
++++ b/frontend/src/routes/(root)/(logged)/folders/+page.svelte
+@@ -21,5 +21,5 @@
+ 	import Badge from '$lib/components/common/badge/Badge.svelte'
+ 	import { untrack } from 'svelte'
+-	import { page } from '$app/stores'
++	import { page } from '$app/state'
+ 	import { DEMO_RESTRICTION_HINT, isDemoWorkspaceRestricted } from '$lib/cloud'
+
+@@ -65,5 +65,5 @@
+ 	let handledHash = ''
+ 	$effect(() => {
+-		const hash = $page.url.hash
++		const hash = page.url.hash
+ 		if (!hash.startsWith('#f/')) {
+ 			handledHash = ''
+diff --git a/frontend/src/routes/(root)/(logged)/mcp/+page.svelte b/frontend/src/routes/(root)/(logged)/mcp/+page.svelte
+index 5cea310..e6ab9d3 100644
+--- a/frontend/src/routes/(root)/(logged)/mcp/+page.svelte
++++ b/frontend/src/routes/(root)/(logged)/mcp/+page.svelte
+@@ -2,5 +2,5 @@
+ 	import { untrack } from 'svelte'
+ 	import { MediaQuery } from 'svelte/reactivity'
+-	import { page } from '$app/stores'
++	import { page } from '$app/state'
+ 	import { twMerge } from 'tailwind-merge'
+ 	import CenteredPage from '$lib/components/CenteredPage.svelte'
+@@ -132,5 +132,5 @@
+ 	$effect(() => {
+ 		if (!hashHandled && toolsets.length > 0 && editorDrawer) {
+-			const hash = $page.url.hash
++			const hash = page.url.hash
+ 			if (hash.length > 1) {
+ 				const targetPath = hash.slice(1)
+diff --git a/frontend/src/routes/(root)/(logged)/pipeline/[folder]/+page.svelte b/frontend/src/routes/(root)/(logged)/pipeline/[folder]/+page.svelte
+index 1128070..33a5a41 100644
+--- a/frontend/src/routes/(root)/(logged)/pipeline/[folder]/+page.svelte
++++ b/frontend/src/routes/(root)/(logged)/pipeline/[folder]/+page.svelte
+@@ -240,5 +240,5 @@
+ 		else url.searchParams.set('mode', m)
+ 		// Same-pathname navigation — the drafts leave-guard skips it.
+-		return goto(url, { replaceState: opts?.replace ?? false, keepFocus: true, noScroll: true })
++		return goto(url, { replace: opts?.replace ?? false, reset: false })
+ 	}
+ 	// View-mode drafts overlay: "what View will show once the drafts are
+diff --git a/frontend/src/routes/(root)/(logged)/projects/import/+page@(root).svelte b/frontend/src/routes/(root)/(logged)/projects/import/+page@(root).svelte
+index 0776e8a..ef382e4 100644
+--- a/frontend/src/routes/(root)/(logged)/projects/import/+page@(root).svelte
++++ b/frontend/src/routes/(root)/(logged)/projects/import/+page@(root).svelte
+@@ -1,4 +1,4 @@
+ <script lang="ts">
+-	import { page } from '$app/stores'
++	import { page } from '$app/state'
+ 	import { goto } from '$lib/navigation'
+ 	import { Button } from '$lib/components/common'
+@@ -46,9 +46,9 @@
+ 	// and neither can strand a half-created workspace, because nothing is created
+ 	// until the last step runs it. See lib/importWizard/plan.ts.
+-	const parsed = $derived(readPlan($page.url))
++	const parsed = $derived(readPlan(page.url))
+ 	const plan = $derived(parsed.plan)
+ 	const step = $derived(parsed.step)
+ 	const slug = $derived(plan.slug)
+-	const logoutReturnTo = $derived($page.url.pathname + $page.url.search)
++	const logoutReturnTo = $derived(page.url.pathname + page.url.search)
+
+ 	// `replace` for anything the page decides on its own — a correction, or mirroring
+diff --git a/frontend/src/routes/(root)/(logged)/svix/create-webhook/+page@(root).svelte b/frontend/src/routes/(root)/(logged)/svix/create-webhook/+page@(root).svelte
+index 43f50fe..50057ec 100644
+--- a/frontend/src/routes/(root)/(logged)/svix/create-webhook/+page@(root).svelte
++++ b/frontend/src/routes/(root)/(logged)/svix/create-webhook/+page@(root).svelte
+@@ -5,5 +5,5 @@
+ 	import ScriptPicker from '$lib/components/ScriptPicker.svelte'
+ 	import { Alert, Button } from '$lib/components/common'
+-	import { page } from '$app/stores'
++	import { page } from '$app/state'
+ 	import { apiBaseUrl } from '$lib/apiBaseUrl.svelte'
+ 	import InstanceUiSync from '$lib/components/InstanceUiSync.svelte'
+@@ -19,6 +19,6 @@
+ 	let itemPath: string | undefined = $state(undefined)
+ 	let itemKind: 'script' | 'flow' | 'app' = $state('script')
+-	let clientName = $page.url.searchParams.get('domain') ?? undefined
+-	const redirectURL = parseHttpUrl($page.url.searchParams.get('redirect_uri'))
++	let clientName = page.url.searchParams.get('domain') ?? undefined
++	const redirectURL = parseHttpUrl(page.url.searchParams.get('redirect_uri'))
+
+ 	let userSettings: TokensDrawer | undefined = $state()
+diff --git a/frontend/src/routes/(root)/(logged)/user/(user)/accept_invite/+page.svelte b/frontend/src/routes/(root)/(logged)/user/(user)/accept_invite/+page.svelte
+index 2f8687b..ab1303f 100644
+--- a/frontend/src/routes/(root)/(logged)/user/(user)/accept_invite/+page.svelte
++++ b/frontend/src/routes/(root)/(logged)/user/(user)/accept_invite/+page.svelte
+@@ -6,5 +6,5 @@
+ 	import { SettingService, UserService, WorkspaceService } from '$lib/gen'
+ 	import { validateUsername } from '$lib/utils'
+-	import { page } from '$app/stores'
++	import { page } from '$app/state'
+ 	import { usersWorkspaceStore, workspaceStore } from '$lib/stores'
+ 	import CenteredModal from '$lib/components/CenteredModal.svelte'
+@@ -12,5 +12,5 @@
+ 	import { toSameOriginRelativePath } from '$lib/logoutRedirect'
+
+-	let workspace_id = $page.url.searchParams.get('workspace') ?? ''
++	let workspace_id = page.url.searchParams.get('workspace') ?? ''
+ 	let username = $state('')
+ 	let errorUsername = $state('')
+@@ -26,5 +26,5 @@
+ 		usersWorkspaceStore.set(await WorkspaceService.listUserWorkspaces())
+ 		workspaceStore.set(workspace_id)
+-		goto(toSameOriginRelativePath($page.url.searchParams.get('rd')) ?? '/')
++		goto(toSameOriginRelativePath(page.url.searchParams.get('rd')) ?? '/')
+ 	}
+
+diff --git a/frontend/src/routes/(root)/(logged)/user/(user)/workspaces/+page.svelte b/frontend/src/routes/(root)/(logged)/user/(user)/workspaces/+page.svelte
+index 343b78e..3dfbb1c 100644
+--- a/frontend/src/routes/(root)/(logged)/user/(user)/workspaces/+page.svelte
++++ b/frontend/src/routes/(root)/(logged)/user/(user)/workspaces/+page.svelte
+@@ -5,5 +5,5 @@
+ 	import { goto } from '$lib/navigation'
+ 	import { defaultAppRoute } from '$lib/defaultAppRoute'
+-	import { page } from '$app/stores'
++	import { page } from '$app/state'
+ 	import { sendUserToast } from '$lib/toast'
+ 	import { logout, logoutWithRedirect } from '$lib/logoutKit'
+@@ -68,8 +68,8 @@
+ 	// OAuth callback uses (`toRedirectTarget`: same origin, `*.windmill.dev`, the hub),
+ 	// since honouring one is why those branches exist. Anything else falls back to '/'.
+-	let rd = $derived(toRedirectTarget($page.url.searchParams.get('rd')))
++	let rd = $derived(toRedirectTarget(page.url.searchParams.get('rd')))
+
+ 	run(() => {
+-		userSettings?.openFromHash($page.url.hash)
++		userSettings?.openFromHash(page.url.hash)
+ 	})
+
+@@ -94,5 +94,5 @@
+ 			}
+ 		} else {
+-			const url = $page.url
++			const url = page.url
+ 			console.log('logout 1')
+ 			await logoutWithRedirect(url.href.replace(url.origin, ''))
+diff --git a/frontend/src/routes/(root)/(logged)/workspace_settings/+page.svelte b/frontend/src/routes/(root)/(logged)/workspace_settings/+page.svelte
+index db275c3..99fb1be 100644
+--- a/frontend/src/routes/(root)/(logged)/workspace_settings/+page.svelte
++++ b/frontend/src/routes/(root)/(logged)/workspace_settings/+page.svelte
+@@ -1,5 +1,5 @@
+ <script lang="ts">
+ 	import { goto } from '$lib/navigation'
+-	import { page } from '$app/stores'
++	import { page } from '$app/state'
+ 	import { isCloudHosted } from '$lib/cloud'
+ 	import CenteredPage from '$lib/components/CenteredPage.svelte'
+@@ -216,5 +216,5 @@
+ 	// Opt-in: Slack refuses a connection asking for a scope its app doesn't declare. An agent's page
+ 	// links here with `agents=true`.
+-	let slackAgents = $state($page.url.searchParams.get('agents') === 'true')
++	let slackAgents = $state(page.url.searchParams.get('agents') === 'true')
+ 	let slackAppType: 'instance' | 'workspace' = $state('instance')
+ 	// Agents answer only once Windmill can verify Slack's requests with the signing secret of the
+@@ -557,6 +557,6 @@
+ 	// callback is handled before the admin gate.
+ 	const nativeOAuthService = $derived(
+-		$page.url.searchParams.get('tab') === 'native_triggers' && $page.url.searchParams.has('state')
+-			? ($page.url.searchParams.get('service') as NativeServiceName | null)
++		page.url.searchParams.get('tab') === 'native_triggers' && page.url.searchParams.has('state')
++			? (page.url.searchParams.get('service') as NativeServiceName | null)
+ 			: null
+ 	)
+@@ -624,5 +624,5 @@
+ 			return 'users' as const
+ 		}
+-		const selectedTab = $page.url.searchParams.get('tab') as
++		const selectedTab = page.url.searchParams.get('tab') as
+ 			| 'users'
+ 			| 'slack'
+@@ -659,5 +659,5 @@
+
+ 	let slack_tabs: 'slack_commands' | 'teams_commands' = $derived(
+-		$page.url.searchParams.get('tab') === 'teams' ? 'teams_commands' : 'slack_commands'
++		page.url.searchParams.get('tab') === 'teams' ? 'teams_commands' : 'slack_commands'
+ 	)
+
+@@ -1662,10 +1662,10 @@
+ 	})
+ 	function tabHref(id: string): string {
+-		const params = new URLSearchParams($page.url.searchParams)
++		const params = new URLSearchParams(page.url.searchParams)
+ 		params.set('tab', id)
+ 		return `?${params.toString()}`
+ 	}
+ 	function sectionListHref(): string {
+-		const params = new URLSearchParams($page.url.searchParams)
++		const params = new URLSearchParams(page.url.searchParams)
+ 		params.delete('tab')
+ 		const query = params.toString()
+@@ -1713,5 +1713,5 @@
+ 		let deadline: number | undefined
+ 		const reveal = () => {
+-			if ($page.url.searchParams.get('tab') !== item.tabId) {
++			if (page.url.searchParams.get('tab') !== item.tabId) {
+ 				if (Date.now() < tabDeadline) scrollTimeout = setTimeout(reveal, 100)
+ 				return
+@@ -1734,5 +1734,5 @@
+ 	// The URL says which page is on screen, so the browser's back button returns to the list and
+ 	// a link to a section opens on it. Wide, a missing `tab` still means the default section.
+-	const sectionOpen = $derived($page.url.searchParams.has('tab'))
++	const sectionOpen = $derived(page.url.searchParams.has('tab'))
+ 	// The list and the section slide between each other the way `PagedContent` pages do: the
+ 	// page arriving travels a quarter of the box and fades in, the page leaving vanishes at once
+@@ -1972,5 +1972,5 @@
+ 									selected={slack_tabs}
+ 									on:selected={(e) => {
+-										const params = new URLSearchParams($page.url.searchParams)
++										const params = new URLSearchParams(page.url.searchParams)
+ 										if (e.detail === 'teams_commands') {
+ 											params.set('tab', 'teams')
+diff --git a/frontend/svelte.config.js b/frontend/svelte.config.js
+deleted file mode 100644
+index a2ddca5..0000000
+--- a/frontend/svelte.config.js
++++ /dev/null
+@@ -1,55 +0,0 @@
+-import preprocess from 'svelte-preprocess'
+-import adapter from '@sveltejs/adapter-static'
+-import { preprocessMeltUI, sequence } from '@melt-ui/pp'
+-import { readFileSync } from 'fs'
+-import { fileURLToPath } from 'url'
+-
+-const pkg = JSON.parse(
+-	readFileSync(fileURLToPath(new URL('package.json', import.meta.url)), 'utf8')
+-)
+-
+-/** @type {import('@sveltejs/kit').Config} */
+-const config = {
+-	// Consult https://github.com/sveltejs/svelte-preprocess
+-	// for more information about preprocessors
+-	preprocess: sequence([
+-		preprocess({
+-			postcss: true
+-		}),
+-		preprocessMeltUI()
+-	]),
+-
+-	kit: {
+-		adapter:
+-			process.env.CLOUDFLARE || process.env.NOCATCHALL
+-				? adapter({ pages: 'build', assets: 'build', fallback: 'index.html', precompress: false })
+-				: adapter({
+-						// default options are shown
+-						pages: 'build',
+-						assets: 'build',
+-						fallback: '200.html'
+-					}),
+-		// Same for every build of one revision (SvelteKit's Date.now() default is not, so
+-		// the per-architecture images disagreed on content-hashed asset filenames and
+-		// mixed-arch clusters 404ed on each other's chunks), and different between
+-		// revisions (SvelteKit only full-page reloads on a missing chunk if this changed).
+-		version: { name: process.env.WM_BUILD_VERSION || pkg.version },
+-		prerender: { entries: [] },
+-		alias: {
+-			$system_prompts: '../system_prompts/auto-generated',
+-			$oauth_connect_registry: '../backend/oauth_connect.json',
+-			// The flow chat runs on the published SDK's source, so the product and the
+-			// package share one implementation (vite.config.js allows serving it).
+-			'windmill-chat': '../chat-sdk/src/index.ts',
+-			// Source shared with the CLI. Import modules, not the index: the index reaches
+-			// `src/gen`, which is generated and absent from a fresh checkout.
+-			'windmill-utils-internal': '../cli/windmill-utils-internal/src'
+-		}
+-	},
+-
+-	vitePlugin: {
+-		inspector: true
+-	}
+-}
+-
+-export default config
+diff --git a/frontend/vite.config.js b/frontend/vite.config.js
+index 6b118ca..ff74150 100644
+--- a/frontend/vite.config.js
++++ b/frontend/vite.config.js
+@@ -4,4 +4,5 @@ import { fileURLToPath } from 'url'
+ import { searchForWorkspaceRoot } from 'vite'
+ import mkcert from 'vite-plugin-mkcert'
++import kitConfig from './kit.config.js'
+
+ const file = fileURLToPath(new URL('package.json', import.meta.url))
+@@ -459,5 +460,5 @@ const config = {
+ 		},
+ 		cors: { origin: '*' },
+-		// The `windmill-chat` and `windmill-utils-internal` aliases (svelte.config.js) live
++		// The `windmill-chat` and `windmill-utils-internal` aliases (kit.config.js) live
+ 		// outside the frontend root.
+ 		fs: {
+@@ -536,5 +537,5 @@ const config = {
+ 			})
+ 		},
+-		sveltekit(),
++		sveltekit(kitConfig),
+ 		...(process.env.HTTPS === 'true' ? [mkcert()] : []),
+ 		plugin,

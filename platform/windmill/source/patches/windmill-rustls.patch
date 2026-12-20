@@ -1,0 +1,30 @@
+--- a/backend/Cargo.toml
++++ b/backend/Cargo.toml
+@@ -233,4 +233,5 @@
+
+ [patch.crates-io]
++deno_tls = { path = "vendor/deno_tls-0.246.0" }
+ deno_fetch = { path = "vendor/deno_fetch-0.283.0" }
+ deno_net = { path = "vendor/deno_net-0.251.0" }
+@@ -559,11 +560,10 @@
+ # so the pin leaves the feature set deno_core picks untouched.
+ v8 = { version = "=150.4.0", default-features = false }
+-# These release as a matched set: each pins its siblings, deno_error exactly,
+-# and deno_tls pins rustls exactly (=0.23.40, the workspace `rustls` pin below
+-# must equal it). A bump moves all of them at once.
++# Keep this matched Deno release set. The local deno_tls and deno_fetch
++# patches align their exact rustls pins with the workspace below.
+ # deno_ast is independent of that set and stays at 0.51.0: a newer one pulls
+ # swc_common 17, which would force bumping every swc_* pin the parsers use.
+ deno_fetch = "=0.283.0"
+-deno_tls = "0.246.0"
++deno_tls = "=0.246.0"
+ deno_webidl = "0.259.0"
+ deno_web = "0.290.0"
+@@ -718,5 +718,5 @@
+ aws-sdk-sso = "=1.77.0"
+ aws-sdk-ssooidc = "=1.78.0"
+-rustls = "=0.23.40"
++rustls = "=0.23.48"
+ async-once-cell = "0.5.4"
+ size = "0.5.0"

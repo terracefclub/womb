@@ -1,0 +1,2 @@
+# Unified diff context uses a space before the original indentation.
+*.patch whitespace=-space-before-tab

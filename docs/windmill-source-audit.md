@@ -1,0 +1,167 @@
+# Windmill candidate source audit
+
+This is a standalone migration candidate. The service definition continues to use
+the pinned upstream image. In v1.917.0 the public implementation in
+`backend/windmill-api/src/oauth2_oss.rs` constructs empty provider lists.
+The candidate cannot take over the approved users' native Keycloak sign-in.
+Keep it confined to disposable guests.
+
+## Build the candidate
+
+Run in the shared build queue on x86-64 Linux. Start with a clean Womb
+checkout, the normal repository shell and a private scratch directory.
+Use the pinned scanner and database preparation in [release audit](release-audit.md).
+The commands below avoid creating a result symlink or pushing a build to a
+different host. Keep one build active at a time.
+
+```sh
+set -eu
+umask 077
+recipe=platform/windmill/source
+candidate_output() {
+  timeout --kill-after=45 5000 nix build --builders "" --option post-build-hook "" \
+    --impure --no-link --print-out-paths -j 1 --cores 6 -f "$recipe" "$1"
+}
+WINDMILL_NIX_SOURCE=$(candidate_output src)
+wasm=$(candidate_output wasm)
+image=$(candidate_output image)
+app=$(candidate_output app)
+candidate_output extractor >/dev/null
+```
+
+The recipe pins the public source archive, Cargo dependencies, three patched
+Deno crates, npm dependencies and a separate build-time OpenAPI generator.
+The SvelteKit 3 build keeps both path validators and runs the client-only
+bundle checks against Vite's client environment. The Rust build selects
+the Terrace workflow features, scopes them to the Windmill package, uses
+an offline lock and embeds Cargo metadata. The pinned cargo-auditable
+override passes package-qualified features to its nested metadata query
+when compiling Windmill. Otherwise Cargo applies OAuth and SQLx options to
+unrelated workspace members. The override leaves rustc arguments intact. Nix assembles the application,
+its runtime and non-root UID 44123 into a Docker archive. The candidate
+does not include the separately distributed raw-app editor, Native TypeScript
+via Deno/V8, or the full upstream connector set.
+
+Inspect `$wasm/match.json` and `$wasm/inventory.json`. Those outputs match
+each emitted WebAssembly module to a lockfile package and the bytes installed
+from its integrity-checked npm archive. The count is pinned to 17. Rebuilding
+the parser, Oniguruma and QuickJS WASM from their own sources is separate
+work. The build also consumes Nixpkgs dependencies and cached outputs.
+Neither layer construction nor an npm integrity pin proves a source rebuild
+of every transitive input.
+
+## Scan the locks
+
+Run this from a clean Womb checkout on the Linux builder. The pinned scanner
+must already be realized and the Trivy version 2 database must be populated
+and less than 48 hours old. Pass the exact Nix source output consumed by
+the Windmill build, including the patched source and all four Cargo and npm
+scopes. Use a new private output path outside the repository and Nix store.
+
+```sh
+direnv allow .
+direnv exec . python3 tools/windmill-source-audit.py \
+  --source "$WINDMILL_NIX_SOURCE" \
+  --cache "$TRIVY_CACHE" \
+  --output "$WINDMILL_AUDIT_OUTPUT"
+```
+
+The wrapper evaluates `platform/windmill/source` offline and reads
+`src.outPath`, `version` and `rev` from that same expression. Its source
+path must match `--source` exactly. Use `--source-recipe` to select a
+different local Nix expression with the same interface. Optional
+`--version` and `--revision` arguments assert the expression's values.
+The candidate manifest records the source recipe, registered store path
+and NAR hash, and the exact size, SHA-256 and Git blob checksum of each
+input file. Compare that source path with the package derivation's actual
+source before using the result as release evidence.
+
+The wrapper passes the generated manifest to the existing release scanner
+as a Windmill candidate. The existing primary Cargo and frontend npm
+checks run in full. The wrapper also scans the nested frontend codegen npm
+lock and the parser WASM Cargo lock in separate source scopes using the
+same scanner and a private database snapshot. It reports npm inventory by
+name and version, and external Cargo packages by name, version and
+source. A Cargo pair shared by multiple sources remains a coverage gap
+when the scanner only supplies the pair.
+
+The candidate patches `deno_fetch 0.283.0`, `deno_net 0.251.0` and
+`deno_tls 0.246.0` under `backend/vendor`. The wrapper requires each
+exact version to appear once as a local package in the backend lock,
+checks the corresponding Cargo patch path and package manifest, and
+scans a separate crates.io identity projection with the upstream archive
+SHA-256 pins. The original backend lock remains intact and goes through
+the full primary coverage checks. The projection and its checksum are
+retained for replay. Its findings describe upstream package identities,
+even when bytes in the vendored source have been locally modified.
+
+The combined `summary.json` references the candidate manifest, each raw
+scan and SBOM digest, the database snapshot and the pinned scanner digest.
+Use exit 0 for covered scopes without high or critical findings, exit 1
+for high or critical findings with complete coverage, and exit 2 for
+coverage gaps or incomplete execution. Incomplete execution can leave
+partial output without a combined summary.
+
+To replay the primary scan from the saved manifest and its SHA-256, run
+the following with the same source/version/revision and a private fresh
+output directory. The wrapper command above also reruns both nested
+scopes and the vendored crate projection, and produces a new manifest for comparison.
+Use the manifest’s version key and its `commit` value for the replay flags.
+
+```sh
+direnv exec . python3 tools/release-audit.py \
+  --windmill-candidate \
+  --windmill-source "$WINDMILL_NIX_SOURCE" \
+  --windmill-source-version "$WINDMILL_SOURCE_VERSION" \
+  --windmill-revision "$WINDMILL_SOURCE_REVISION" \
+  --windmill-manifest "$WINDMILL_AUDIT_OUTPUT/windmill-candidate.json" \
+  --windmill-manifest-sha256 "$WINDMILL_MANIFEST_SHA256" \
+  --cache "$TRIVY_CACHE" \
+  --output "$WINDMILL_PRIMARY_REPLAY_OUTPUT"
+```
+
+Set `WINDMILL_MANIFEST_SHA256` from the combined summary and compare the
+recorded scanner and database digests for evidence from the same scan inputs.
+The source-lock scan establishes inventory and advisories for the source
+graphs. Release qualification also needs the matched compiled artifacts,
+including the parser WASM and any separately supplied frontend assets.
+
+```sh
+direnv exec . python3 -B -m unittest discover -s tests/platform \
+  -p 'test_windmill_source_audit.py'
+```
+
+## Check the compiled application and archive
+
+After a successful source scan, use the same checkout and store outputs.
+The ELF checker obtains the inner executable, source, release identity and
+extractor from the pinned Nix recipe. It matches the embedded Cargo graph to
+the lock and the primary and supplemental Trivy inventories. Missing metadata,
+an unknown graph format, an ambiguous package or stale reports block the gate.
+The receipt includes build and runtime crates. It does not establish which
+code paths each workflow executes.
+
+```sh
+direnv exec . python3 -B tools/audit-windmill-elf.py \
+  --source-audit "$WINDMILL_AUDIT_OUTPUT/primary" \
+  > "$WINDMILL_AUDIT_OUTPUT/compiled.json"
+direnv exec . python3 -B tools/check-windmill-image.py \
+  --archive "$image" --app "$app" \
+  --version "$(nix eval --offline --impure --raw -f "$recipe" version)" \
+  --revision "$(nix eval --offline --impure --raw -f "$recipe" rev)" \
+  --compiled-audit "$WINDMILL_AUDIT_OUTPUT/compiled.json" \
+  > "$WINDMILL_AUDIT_OUTPUT/image.json"
+```
+
+The archive check streams the Docker archive without unpacking or running it.
+It checks config and layer digests, tag, launch settings and identities of the
+audited binary and its wrapper. Keep private reports together. Check operating
+system packages and other executables separately. Require a separate migration, restore and rollback proof before a release.
+
+To exercise these checks without a build or a registry, run the synthetic tests.
+
+```sh
+for suite in windmill_source_audit windmill_elf windmill_image wasm_provenance; do
+  direnv exec . python3 -B "tests/platform/test_$suite.py" || exit 1
+done
+```

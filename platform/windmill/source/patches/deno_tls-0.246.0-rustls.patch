@@ -1,0 +1,9 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -50,5 +50,5 @@
+
+ [dependencies.rustls]
+-version = "=0.23.40"
++version = "=0.23.48"
+ features = [
+     "logging",

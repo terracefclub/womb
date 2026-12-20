@@ -1,0 +1,82 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -90,7 +90,7 @@
+ version = "0.4.6"
+
+ [dependencies.hickory-resolver]
+-version = "0.25.2"
++version = "=0.26.4"
+ features = [
+     "tokio",
+     "serde",
+--- a/dns.rs
++++ b/dns.rs
+@@ -11,7 +11,7 @@
+ use std::vec;
+
+ use deno_permissions::PermissionsContainer;
+-use hickory_resolver::name_server::TokioConnectionProvider;
++use hickory_resolver::net::runtime::TokioRuntimeProvider;
+ use http::Uri;
+ use http::uri::Scheme;
+ use hyper_util::client::legacy::connect::HttpConnector;
+@@ -33,7 +33,7 @@
+   /// A resolver using blocking `getaddrinfo` calls in a threadpool.
+   Gai(GaiResolver),
+   /// hickory-resolver's userspace resolver.
+-  Hickory(hickory_resolver::Resolver<TokioConnectionProvider>),
++  Hickory(hickory_resolver::Resolver<TokioRuntimeProvider>),
+   /// A custom resolver that implements `Resolve`.
+   Custom(Arc<dyn Resolve>),
+ }
+@@ -68,16 +68,16 @@
+   }
+
+   /// Create a [`AsyncResolver`] from system conf.
+-  pub fn hickory() -> Result<Self, hickory_resolver::ResolveError> {
++  pub fn hickory() -> Result<Self, hickory_resolver::net::NetError> {
+     Ok(Self {
+       kind: ResolverKind::Hickory(
+-        hickory_resolver::Resolver::builder_tokio()?.build(),
++        hickory_resolver::Resolver::builder_tokio()?.build()?,
+       ),
+     })
+   }
+
+   pub fn hickory_from_resolver(
+-    resolver: hickory_resolver::Resolver<TokioConnectionProvider>,
++    resolver: hickory_resolver::Resolver<TokioRuntimeProvider>,
+   ) -> Self {
+     Self {
+       kind: ResolverKind::Hickory(resolver),
+@@ -144,7 +144,7 @@
+         tokio::spawn(async move {
+           let result = resolver.lookup_ip(name.as_str()).await?;
+           let addrs: Vec<_> =
+-            result.into_iter().map(|x| SocketAddr::new(x, 0)).collect();
++            result.iter().map(|x| SocketAddr::new(x, 0)).collect();
+           Ok(addrs.into_iter())
+         })
+       }
+--- a/lib.rs
++++ b/lib.rs
+@@ -253,7 +253,7 @@
+   Io(#[from] std::io::Error),
+   #[class(generic)]
+   #[error(transparent)]
+-  Dns(hickory_resolver::ResolveError),
++  Dns(hickory_resolver::net::NetError),
+   #[class(generic)]
+   #[error(transparent)]
+   PermissionCheck(PermissionCheckError),
+--- a/tests.rs
++++ b/tests.rs
+@@ -70,7 +70,7 @@
+     // use `localhost` to ensure dns step happens.
+     let addr = format!("localhost:{}", src_addr.port());
+
+-    let hickory = hickory_resolver::Resolver::builder_tokio().unwrap().build();
++    let hickory = hickory_resolver::Resolver::builder_tokio().unwrap().build().unwrap();
+
+     assert_eq!(thread_counter.load(SeqCst), 0);
+     run_test_client_with_resolver(
