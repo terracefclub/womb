@@ -214,6 +214,17 @@ class StorageLeaseTests(unittest.TestCase):
         self.addCleanup(scratch.cleanup)
         return Fixture(Path(scratch.name).resolve())
 
+    def test_storage_writer_entrypoint_registers_signals_before_preview(self):
+        previous = os.umask(0o077)
+        self.addCleanup(os.umask, previous)
+        with (patch.object(storage.sys, "platform", "linux"), patch("signal.signal") as register,
+              patch.object(storage, "StorageLease") as constructor):
+            code = storage.main(["/test/config.json", "a" * 64, "foundation", "preview", "900"])
+            self.assertEqual(code, 0)
+            self.assertEqual([row.args[0] for row in register.call_args_list], list(pair.SIGNALS))
+            constructor.return_value._writer.assert_called_once()
+            self.assertEqual(constructor.return_value._writer.call_args.args[:4], ("foundation", "preview", 900, None))
+
     def test_signed_storage_acquisition_and_exact_cleanup(self):
         fixture = self.fixture()
         with fixture.isolated():

@@ -241,7 +241,7 @@ class PairInstaller:
         return current
 
     def _refresh(self, call, host, creds):
-        def refresh():
+        def refresh(abort):
             self._fresh_binding(call, host, creds, abort=abort, foreground=False)
 
         return refresh_binding(call.interrupted, refresh)

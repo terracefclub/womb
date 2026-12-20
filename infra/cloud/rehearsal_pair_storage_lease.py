@@ -12,6 +12,7 @@ import math
 import os
 from pathlib import Path
 import shutil
+import signal
 import stat
 import sys
 import time
@@ -425,6 +426,7 @@ def main(argv=None):
         nonlocal interrupted
         interrupted = True
 
+    args = None
     try:
         args, extra = parser.parse_known_args(argv)
         require(not extra and sys.platform == "linux", "storage writer arguments or operating system rejected")
@@ -436,7 +438,13 @@ def main(argv=None):
             storage._refresh_binding(storage._call("start", args.deadline, lambda: interrupted))
         else:
             storage._writer(args.phase, args.action, args.deadline, args.review_sha256, lambda: interrupted)
-    except (Exception, KeyboardInterrupt):
+    except (Exception, KeyboardInterrupt) as exc:
+        if args is not None:
+            try:
+                directory = lease.private_directory(Path(args.config_path).parent)
+                lease.write_private(directory / f"{args.phase}-{args.action}-failure.json", pair.failure_site(exc))
+            except (OSError, ValueError):
+                pass
         print("Storage lease writer failed. Inspect protected evidence and retain expiry.", file=sys.stderr)
         return 1
     return 0
