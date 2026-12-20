@@ -27,7 +27,7 @@ check_secret() {
 
 # Point restic at one configured target. Sets ROPTS (global restic options).
 select_target() {
-  local t=$1
+  local t=$1 sftp_args
   [[ -n ${T_REPO[$t]:-} ]] || die "unknown or disabled target: $t"
   unset RESTIC_PASSWORD RESTIC_PASSWORD_COMMAND RESTIC_REPOSITORY_FILE RESTIC_FROM_REPOSITORY \
     AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN B2_ACCOUNT_ID B2_ACCOUNT_KEY
@@ -46,7 +46,12 @@ select_target() {
   if [[ -n ${T_SFTP_KEY[$t]:-} ]]; then
     check_secret "${T_SFTP_KEY[$t]}"
     [[ -f ${T_SFTP_KNOWN_HOSTS[$t]} ]] || die "known_hosts file missing: ${T_SFTP_KNOWN_HOSTS[$t]}"
-    ROPTS+=(-o "sftp.args=-i ${T_SFTP_KEY[$t]} -p ${T_SFTP_PORT[$t]} -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${T_SFTP_KNOWN_HOSTS[$t]} -o ServerAliveInterval=30 -o ServerAliveCountMax=10")
+    sftp_args="-i ${T_SFTP_KEY[$t]} -p ${T_SFTP_PORT[$t]} -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${T_SFTP_KNOWN_HOSTS[$t]} -o ServerAliveInterval=30 -o ServerAliveCountMax=10"
+    if [[ ${T_SFTP_HYBRID[$t]:-} == 1 ]]; then
+      # An existing multiplexed connection would skip this session's KEX.
+      sftp_args+=" -o KexAlgorithms=mlkem768x25519-sha256 -o ControlMaster=no -o ControlPath=none -o ControlPersist=no"
+    fi
+    ROPTS+=(-o "sftp.args=$sftp_args")
   fi
   if [[ -n ${UPLOAD_LIMIT_KIB:-} ]]; then
     ROPTS+=(--limit-upload "$UPLOAD_LIMIT_KIB")

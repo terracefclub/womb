@@ -11,14 +11,19 @@
   '';
   # Throwaway secrets are generated inside the VM at test time; only their paths are configured.
   secrets = "/var/lib/backup-test-secrets";
+  hybridKex = "mlkem768x25519-sha256";
+  classicalKex = "curve25519-sha256";
+  kexOverride = "/run/terrace-backup-test-kex.conf";
   sftpTarget = name: {
     enable = true;
     repository = "sftp:restic@target:restic-${name}";
     passwordFile = "${secrets}/${name}-password";
-    sftp = {
-      identityFile = "${secrets}/id_ed25519";
-      knownHostsFile = "${secrets}/known_hosts";
-    };
+    sftp =
+      {
+        identityFile = "${secrets}/id_ed25519";
+        knownHostsFile = "${secrets}/known_hosts";
+      }
+      // pkgs.lib.optionalAttrs (name == "primary") {requireHybridKex = true;};
   };
 in {
   name = "terrace-backups";
@@ -62,7 +67,11 @@ in {
       # Stands in for a Storage Box: SFTP only, no shell.
       services.openssh = {
         enable = true;
+        # Set this in extraConfig so the runtime Include can take precedence.
+        settings.KexAlgorithms = null;
         extraConfig = ''
+          Include ${kexOverride}
+          KexAlgorithms ${hybridKex},${classicalKex}
           Match User restic
             ForceCommand internal-sftp
             AllowTcpForwarding no
@@ -204,6 +213,30 @@ in {
         source.fail("test -e /var/lib/terrace-backup/dumps")
         source.succeed("terrace-backup init primary >/dev/null 2>&1")
         source.succeed("terrace-backup init secondary >/dev/null 2>&1")
+
+    with subtest("strict SFTP refuses a classical-only peer while the default target still works"):
+        def check_kex(expected):
+            algorithms = target.succeed(
+                "set -o pipefail; ${pkgs.openssh}/bin/sshd -T -f /etc/ssh/sshd_config "
+                "| awk 'tolower($1) == \"kexalgorithms\" { print $2 }'"
+            ).strip()
+            assert algorithms == expected, f"unexpected SSH exchange policy {algorithms!r}"
+
+        check_kex("${hybridKex},${classicalKex}")
+        try:
+            target.succeed("printf '%s\n' 'KexAlgorithms ${classicalKex}' > ${kexOverride}")
+            target.succeed("systemctl restart sshd.service")
+            target.wait_for_open_port(22)
+            check_kex("${classicalKex}")
+            failure = source.fail("timeout 15 terrace-backup restic primary snapshots --json 2>&1")
+            assert "no matching key exchange method found" in failure.lower()
+            assert "their offer: ${classicalKex}" in failure.lower()
+            assert snapshots("secondary") == []
+        finally:
+            target.succeed("rm -f ${kexOverride} && systemctl restart sshd.service")
+            target.wait_for_open_port(22)
+        check_kex("${hybridKex},${classicalKex}")
+        assert snapshots("primary") == []
 
     with subtest("timers, resource bounds and monitoring units are declared"):
         timers = source.succeed("systemctl list-timers --all --no-legend")
