@@ -206,7 +206,7 @@ def sbom_coverage(report, runtime_ids, identity):
             "additionalOutputPaths": len(output_ids - runtime_ids)}
 
 
-def findings(report, archive=False):
+def finding_index(report, archive=False):
     descriptor, source = report["descriptor"], report["source"]
     require(descriptor["name"] == "grype" and isinstance(descriptor["version"], str)
             and descriptor["version"].strip())
@@ -225,18 +225,140 @@ def findings(report, archive=False):
                 and severity.upper() in LEVELS)
         severity = severity.upper()
         fix = vulnerability.get("fix", {})
-        versions = fix.get("versions") or []
+        versions = fix.get("versions")
+        if versions is None:
+            versions = []
         require(isinstance(versions, list) and all(isinstance(v, str) and v.strip() for v in versions))
         previous, was_fixed = unique.get(key, (severity, False))
         unique[key] = min(previous, severity, key=LEVELS.index), was_fixed or bool(versions)
 
+    return unique
+
+
+def finding_totals(entries):
     counts = dict.fromkeys(LEVELS, 0)
     fixable = dict.fromkeys(LEVELS, 0)
-    for severity, fixed in unique.values():
+    for severity, fixed in entries:
         counts[severity] += 1
         fixable[severity] += fixed
     return {"findings": counts, "fixable": fixable,
             "blocked": bool(counts["CRITICAL"] or counts["HIGH"])}
+
+
+def findings(report, archive=False):
+    return finding_totals(finding_index(report, archive).values())
+
+
+def checked_digest(value):
+    require(isinstance(value, str) and SHA256.fullmatch(value))
+    return value
+
+
+def comparable_database(database):
+    require(isinstance(database, dict) and database)
+    if "status" not in database:
+        return database
+    status = database["status"]
+    require(isinstance(status, dict))
+    if "valid" in status:
+        require(status["valid"] is True)
+    if "path" in status:
+        path = status["path"]
+        require(isinstance(path, str) and path.strip())
+        if re.fullmatch(r"/(?:[^/\x00-\x1f\x7f]+/)*\.scan-[a-zA-Z0-9_-]+/db/6/vulnerability\.db", path):
+            return {**database, "status": {**status, "path": None}}
+    return database
+
+
+def audited_findings(directory):
+    require(not directory.is_symlink() and directory.is_dir())
+    summary, _ = read_json(directory / "summary.json")
+    common = {"schemaVersion", "databaseArchiveSha256", "databaseMetadataSha256",
+              "toolsSha256", "blocked", "closure"}
+    require(set(summary) in (common, common | {"archive"}))
+    require(type(summary["schemaVersion"]) is int and summary["schemaVersion"] == 1)
+    require(set(summary["toolsSha256"]) == {"nix", "sbomnix", "grype"})
+    for value in summary["toolsSha256"].values():
+        checked_digest(value)
+    metadata_hash = checked_digest(summary["databaseMetadataSha256"])
+    provenance = {"databaseArchiveSha256": checked_digest(summary["databaseArchiveSha256"]),
+                  "toolsSha256": summary["toolsSha256"]}
+
+    closure = summary["closure"]
+    for key in ("rootId", "inventorySha256", "sbomSha256"):
+        checked_digest(closure[key])
+    for key in ("runtimePaths", "totalNarBytes", "components"):
+        require(type(closure[key]) is int and closure[key] > 0)
+    # Coverage counts were added to schema 1 after the first scan receipts.
+    coverage = {"coveredRuntimePaths", "additionalOutputPaths"}
+    if coverage & closure.keys():
+        require(coverage <= closure.keys())
+        require(type(closure["coveredRuntimePaths"]) is int
+                and closure["coveredRuntimePaths"] == closure["runtimePaths"]
+                and type(closure["additionalOutputPaths"]) is int and closure["additionalOutputPaths"] >= 0)
+    sbom, sbom_hash = read_json(directory / "closure.cdx.json")
+    require(sbom_hash == closure["sbomSha256"] and sbom["bomFormat"] == "CycloneDX"
+            and isinstance(sbom["components"], list) and len(sbom["components"]) == closure["components"])
+
+    scopes = ("closure", "archive") if "archive" in summary else ("closure",)
+    indexed, blocked, raw_database = {}, False, None
+    for scope in scopes:
+        evidence = summary[scope]
+        if scope == "archive":
+            for key in ("archiveSha256", "dockerTarSha256"):
+                checked_digest(evidence[key])
+        raw, report_hash = read_json(directory / (scope + ".grype.json"))
+        require(report_hash == checked_digest(evidence["reportSha256"]))
+        database = raw["descriptor"]["db"]
+        metadata = json.dumps(database, sort_keys=True, separators=(",", ":")).encode()
+        require(hashlib.sha256(metadata).hexdigest() == metadata_hash)
+        require(raw_database is None or metadata == raw_database)
+        raw_database = metadata
+        index = finding_index(raw, archive=scope == "archive")
+        totals = finding_totals(index.values())
+        for key in ("findings", "fixable"):
+            require(isinstance(evidence[key], dict) and all(type(n) is int for n in evidence[key].values())
+                    and evidence[key] == totals[key])
+        require(evidence["blocked"] is totals["blocked"])
+        indexed[scope] = index
+        blocked |= totals["blocked"]
+    require(summary["blocked"] is blocked)
+    provenance["database"] = json.dumps(comparable_database(database), sort_keys=True, separators=(",", ":"))
+    return provenance, indexed, blocked
+
+
+def public_keys(keys):
+    # Never include scanner locations, PURLs, descriptions, or free-form values.
+    rows = []
+    for advisory, kind, name, version in sorted(keys):
+        if (re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,12}|GHSA(?:-[a-z0-9]{4}){3}|RUSTSEC-[0-9]{4}-[0-9]{4}",
+                         advisory)
+                and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_.-]{0,31}", kind)
+                and re.fullmatch(r"(?:@[a-zA-Z0-9_.-]{1,40}/)?[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,79}", name)
+                and re.fullmatch(r"[0-9][a-zA-Z0-9.+:~_-]{0,63}", version)):
+            rows.append({"advisory": advisory, "packageType": kind, "package": name, "version": version})
+    return rows
+
+
+def compare(old, new):
+    before_context, before, _ = audited_findings(old)
+    after_context, after, blocked = audited_findings(new)
+    require(before_context == after_context and before.keys() == after.keys())
+    result = {}
+    for scope in before:
+        previous, current = before[scope], after[scope]
+        added = current.keys() - previous.keys()
+        removed = previous.keys() - current.keys()
+        present = previous.keys() & current.keys()
+        result[scope] = {
+            "added": {**finding_totals(current[key] for key in added), "identifiers": public_keys(added)},
+            "removed": {**finding_totals(previous[key] for key in removed), "identifiers": public_keys(removed)},
+            "stillPresent": {"old": finding_totals(previous[key] for key in present),
+                             "new": finding_totals(current[key] for key in present),
+                             "identifiers": public_keys(present)},
+        }
+    print(json.dumps({"blocked": blocked, "scopes": result}))
+    return int(blocked)
 
 
 def scan(args):
@@ -319,18 +441,28 @@ def main():
     for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(signum, cancel)
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compare", nargs=2, type=Path, metavar=("OLD", "NEW"))
     for option in ("tools", "db-archive", "output", "archive"):
-        parser.add_argument("--" + option, type=Path, required=option != "archive")
+        parser.add_argument("--" + option, type=Path)
     for option in ("closure", "db-sha256", "archive-sha256"):
-        parser.add_argument("--" + option, required=option != "archive-sha256")
+        parser.add_argument("--" + option)
     args = parser.parse_args()
-    if (args.archive is None) != (args.archive_sha256 is None):
-        parser.error("the optional archive requires its SHA-256")
+    scan_options = (args.tools, args.db_archive, args.output, args.closure, args.db_sha256)
     try:
+        if args.compare:
+            require(all(option is None for option in (*scan_options, args.archive, args.archive_sha256)))
+            return compare(*args.compare)
+        if any(option is None for option in scan_options):
+            parser.error("scan requires --tools, --closure, --db-archive, --db-sha256 and --output")
+        if (args.archive is None) != (args.archive_sha256 is None):
+            parser.error("the optional archive requires its SHA-256")
         return scan(args)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, EOFError, OverflowError,
             RecursionError, zlib.error, subprocess.SubprocessError):
-        print(f"SBOM audit incomplete during {STAGE}; scanner output suppressed.", file=sys.stderr)
+        if args.compare:
+            print("SBOM audit comparison incomplete; check the input receipts.", file=sys.stderr)
+        else:
+            print(f"SBOM audit incomplete during {STAGE}; scanner output suppressed.", file=sys.stderr)
         return 2
 
 

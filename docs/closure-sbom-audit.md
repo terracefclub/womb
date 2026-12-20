@@ -64,3 +64,29 @@ audit stops before advisory matching if a runtime path is missing.
 
 Run the synthetic checks with
 `direnv exec . python3 -B tests/platform/test_closure_sbom_audit.py -v`.
+
+## Compare completed audits offline
+
+Pass the two private output directories in chronological order:
+
+```sh
+direnv exec . python3 tools/closure-sbom-audit.py --compare "$old_audit" "$new_audit"
+```
+
+The comparison reads existing receipts only. Both runs need the same
+database archive hash, scanner executable hashes, and scopes. It checks
+the saved report and SBOM digests and recomputes finding totals. Within
+each run, the original database metadata must match its recorded hash
+and agree across reports. Across runs, metadata must match except for
+Grype's private temporary `status.path` ending in
+`/.scan-<id>/db/6/vulnerability.db`. The field must be present in both runs
+or absent from both. A reported database validity flag must be true.
+Suppressed findings or incomplete evidence fail the comparison.
+
+Each scope reports added, removed and still-present findings by severity
+and fix availability. A package version change yields separate old and
+new identities. Still-present findings include both old and new counts.
+Recognized advisory IDs and package identifiers use a restricted format.
+Other findings contribute counts without exposing raw identifiers, paths or
+scanner descriptions. Exit 1 means the new audit is blocked. Exit 2 means
+the comparison could not be verified.

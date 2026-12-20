@@ -1,6 +1,6 @@
 """Synthetic tests of closure and Docker archive audit receipts."""
 import argparse
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import gzip
 import hashlib
 import io
@@ -191,6 +191,165 @@ else:
 
     def test_changed_database_metadata_fails_without_receipt(self):
         self.staged_scan(archive_db={"schemaVersion": 6, "built": "2026-12-21T00:00:00Z"})
+
+
+class CompareTests(unittest.TestCase):
+    def setUp(self):
+        private = tempfile.TemporaryDirectory()
+        self.addCleanup(private.cleanup)
+        self.private = Path(private.name)
+
+    def receipt(self, name, closure_matches=(), archive_matches=None, db=DATABASE):
+        directory = self.private / name
+        directory.mkdir()
+        document = {"bomFormat": "CycloneDX", "components": [{"name": "app"}]}
+        sbom = directory / "closure.cdx.json"
+        sbom.write_text(json.dumps(document))
+        summary = {"schemaVersion": 1, "databaseArchiveSha256": "a" * 64,
+                   "databaseMetadataSha256": sha(json.dumps(db, sort_keys=True,
+                                                          separators=(",", ":")).encode()),
+                   "toolsSha256": dict.fromkeys(("nix", "sbomnix", "grype"), "b" * 64)}
+        for scope, matches in (("closure", closure_matches), ("archive", archive_matches)):
+            if matches is None:
+                continue
+            archive = scope == "archive"
+            raw = report(matches, source="image" if archive else "sbom-file", db=db)
+            path = directory / f"{scope}.grype.json"
+            path.write_text(json.dumps(raw))
+            evidence = {"reportSha256": sha(path.read_bytes()), **audit["findings"](raw, archive=archive)}
+            if archive:
+                evidence.update(archiveSha256="c" * 64, dockerTarSha256="d" * 64)
+            else:
+                evidence.update(rootId="e" * 64, inventorySha256="f" * 64, runtimePaths=1,
+                                totalNarBytes=64, components=1, sbomSha256=sha(sbom.read_bytes()))
+            summary[scope] = evidence
+        summary["blocked"] = any(summary[scope]["blocked"] for scope in ("closure", "archive") if scope in summary)
+        (directory / "summary.json").write_text(json.dumps(summary))
+        return directory, summary
+
+    def vulnerability(self, advisory, severity, *, fixed=False, package="app"):
+        row = match(severity, fixed)
+        row["vulnerability"]["id"] = advisory
+        row["artifact"]["name"] = package
+        return row
+
+    def test_compare_distinguishes_scopes_and_deduplicates_worst_severity(self):
+        persistent_old = self.vulnerability("CVE-2026-12345", "high")
+        persistent_new = self.vulnerability("CVE-2026-12345", "critical")
+        duplicate = self.vulnerability("CVE-2026-12345", "low", fixed=True)
+        removed = self.vulnerability("CVE-2026-22222", "medium")
+        added = self.vulnerability("CVE-2026-33333", "high", package="/private/example")
+        old, _ = self.receipt("old", [persistent_old, removed], [])
+        new, _ = self.receipt("new", [persistent_new, duplicate, added], [removed])
+        with redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(audit["compare"](old, new), 1)
+        self.assertNotIn("/private/", output.getvalue())
+        scopes = json.loads(output.getvalue())["scopes"]
+        closure = scopes["closure"]
+        self.assertEqual(closure["added"]["findings"]["HIGH"], 1)
+        self.assertEqual(closure["added"]["identifiers"], [])
+        self.assertEqual(closure["removed"]["identifiers"][0]["advisory"], "CVE-2026-22222")
+        self.assertEqual(closure["stillPresent"]["old"]["findings"]["HIGH"], 1)
+        self.assertEqual(closure["stillPresent"]["new"]["fixable"]["CRITICAL"], 1)
+        self.assertEqual(len(closure["stillPresent"]["identifiers"]), 1)
+        self.assertEqual(scopes["archive"]["added"]["findings"]["MEDIUM"], 1)
+
+    def test_cli_clean_comparison_runs_no_scanner(self):
+        old, _ = self.receipt("old", [match("high")])
+        new, _ = self.receipt("new")
+        with patch.object(sys, "argv", [sys.argv[0], "--compare", str(old), str(new)]):
+            with patch("subprocess.Popen", side_effect=AssertionError("unexpected process")):
+                with redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(audit["main"](), 0)
+        self.assertFalse(json.loads(output.getvalue())["blocked"])
+
+    def test_cli_rejects_mismatched_receipts_silently(self):
+        old, _ = self.receipt("old")
+        new, summary = self.receipt("new")
+        mutations = (
+            ("database archive", lambda s: s.update(databaseArchiveSha256="c" * 64)),
+            ("scanner tools", lambda s: s["toolsSha256"].update(grype="d" * 64)),
+            ("missing scope", lambda s: s.pop("closure")),
+            ("summary findings", lambda s: s["closure"]["findings"].update(LOW=1)),
+            ("wrong report digest", lambda s: s["closure"].update(reportSha256="e" * 64)),
+            ("wrong db metadata", lambda s: s.update(databaseMetadataSha256="f" * 64)),
+        )
+        pristine = json.dumps(summary)
+        for label, mutate in mutations:
+            with self.subTest(label=label):
+                modified = json.loads(pristine)
+                mutate(modified)
+                (new / "summary.json").write_text(json.dumps(modified))
+                with patch.object(sys, "argv", [sys.argv[0], "--compare", str(old), str(new)]):
+                    with redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()) as err:
+                        self.assertEqual(audit["main"](), 2)
+                self.assertEqual(output.getvalue(), "")
+                self.assertEqual(err.getvalue(), "SBOM audit comparison incomplete; check the input receipts.\n")
+
+    def test_different_private_database_paths_compare_without_rewriting_receipts(self):
+        old_db = {**DATABASE, "status": {"valid": True, "path": "/audit/old/.scan-a1/db/6/vulnerability.db"}}
+        new_db = {**DATABASE, "status": {"valid": True, "path": "/tmp/new/.scan-z2/db/6/vulnerability.db"}}
+        old, old_summary = self.receipt("old", archive_matches=[], db=old_db)
+        new, new_summary = self.receipt("new", archive_matches=[], db=new_db)
+        self.assertNotEqual(old_summary["databaseMetadataSha256"], new_summary["databaseMetadataSha256"])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(audit["compare"](old, new), 0)
+        self.assertEqual(json.loads((old / "summary.json").read_text()), old_summary)
+        self.assertEqual(json.loads((new / "summary.json").read_text()), new_summary)
+
+        archive = new / "archive.grype.json"
+        archive.write_text(json.dumps(report(db=old_db)))
+        new_summary["archive"]["reportSha256"] = sha(archive.read_bytes())
+        (new / "summary.json").write_text(json.dumps(new_summary))
+        with self.assertRaises(ValueError):
+            audit["compare"](old, new)
+
+    def test_rejects_other_metadata_changes_or_invalid_status(self):
+        status = {"valid": True, "path": "/audit/.scan-a1/db/6/vulnerability.db"}
+        old_db = {**DATABASE, "status": status, "providers": ["provider-a"]}
+        old, _ = self.receipt("old", db=old_db)
+        cases = (
+            {"providers": ["provider-b"]},
+            {"built": "2026-12-22T00:00:00Z"},
+            {"other": "changed"},
+            {"status": {"valid": True}},
+            {"status": {**status, "valid": False}},
+            {"status": {**status, "valid": 1}},
+            {"status": {**status, "path": " "}},
+            {"status": {**status, "path": "/shared/db/6/vulnerability.db"}},
+        )
+        for number, changes in enumerate(cases):
+            new, _ = self.receipt(f"new-{number}", db={**old_db, **changes})
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                audit["compare"](old, new)
+
+    def test_rejects_fifo_and_symlink_receipt_inputs(self):
+        old, _ = self.receipt("old")
+        new, _ = self.receipt("new")
+        item = new / "closure.grype.json"
+        item.unlink()
+        os.mkfifo(item)
+        with self.assertRaises((OSError, ValueError)):
+            audit["compare"](old, new)
+        item.unlink()
+        item.symlink_to(old / item.name)
+        with self.assertRaises((OSError, ValueError)):
+            audit["compare"](old, new)
+
+    def test_rejects_unpaired_archive_and_ignored_results_even_with_valid_hash(self):
+        old, _ = self.receipt("old")
+        new, summary = self.receipt("new", archive_matches=[])
+        with self.assertRaises(ValueError):
+            audit["compare"](old, new)
+        summary.pop("archive")
+        raw = report(source="sbom-file")
+        raw["ignoredMatches"] = [match("critical")]
+        report_path = new / "closure.grype.json"
+        report_path.write_text(json.dumps(raw))
+        summary["closure"]["reportSha256"] = sha(report_path.read_bytes())
+        (new / "summary.json").write_text(json.dumps(summary))
+        with self.assertRaises(ValueError):
+            audit["compare"](old, new)
 
 
 if __name__ == "__main__":
