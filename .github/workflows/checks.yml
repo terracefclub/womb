@@ -75,6 +75,7 @@ jobs:
           python3 -B tests/platform/test_monitor_capacity.py -v
           python3 -B tests/platform/test_monitor_deliver.py -v
           python3 -B tests/platform/test_monitor_receive.py -v
+          python3 -B tests/platform/test_monitor_pair_sessions.py -v
           python3 -B tests/platform/test_monitor_heartbeat.py -v
           python3 -B tools/monitor_collect.py --help
       - name: Run encrypted recovery with verified Restic
