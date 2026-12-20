@@ -31,6 +31,8 @@ NIX_SHA = "0c3960a9792331a22081c3c7a5d8465db9b17c50b3acdf18587fa4c6f2cb1158"
 NIX_STORE = "/nix/store/irfrbndi76zhkvqsfhmsn4a99iafck29-nix-2.35.2/bin/nix-store"
 NIX_SERVE = "/run/terrace-rescue-nix-serve"
 TARGET_COPY_SECONDS = {"app": 1800, "relay": 720}
+STORE_SERVE_SECONDS = {role: str(seconds + 10) for role, seconds in TARGET_COPY_SECONDS.items()}
+STORE_SERVE_GUARD = 'case "$1" in ' + "|".join(STORE_SERVE_SECONDS.values()) + ") ;; *) exit 1;; esac"
 MAX_FACTS = 65536
 DISK = re.compile(r"/dev/(?:sd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme[0-9]+n[0-9]+)")
 BY_ID = re.compile(r"/dev/disk/by-id/[A-Za-z0-9][A-Za-z0-9_.:+-]{0,220}")
@@ -217,7 +219,7 @@ PROBE_FAILURE = re.compile(rb"probe-failed ([1-9][0-9]{0,2}) ([1-9][0-9]{0,2})\n
 BOOTSTRAP = f"""
 set -euo pipefail
 umask 077
-case "$1" in 430|1810) ;; *) exit 1;; esac
+{STORE_SERVE_GUARD}
 test ! -e /nix
 test ! -L /nix
 test ! -e {NIX_SERVE}
@@ -239,7 +241,7 @@ chmod 0700 {NIX_SERVE}
 RAM_SERVE = f"""
 set -euo pipefail
 umask 077
-case "$1" in 430|1810) ;; *) exit 1;; esac
+{STORE_SERVE_GUARD}
 test -x /run/current-system/sw/bin/nix-store
 set -o noclobber
 printf '#!/bin/sh\nexec timeout --kill-after=10 %s /run/current-system/sw/bin/nix-store "$@"\n' "$1" >{NIX_SERVE}
@@ -638,7 +640,7 @@ def install(directory, phase, role, approved, archive):
                 "Rescue disk identity changed")
     with install_stage("store-service"):
         if ram:
-            remote(ssh, remaining(directory, binding, 20), RAM_SERVE, str(target_seconds + 10))
+            remote(ssh, remaining(directory, binding, 20), RAM_SERVE, STORE_SERVE_SECONDS[role])
         else:
             require(archive is not None, "Rescue Nix archive is required")
             descriptor = os.open(archive, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -648,7 +650,7 @@ def install(directory, phase, role, approved, archive):
                         and hashlib.file_digest(source, "sha256").hexdigest() == NIX_SHA,
                         "Rescue Nix archive rejected")
                 source.seek(0)
-                remote(ssh, remaining(directory, binding, 120), BOOTSTRAP, str(target_seconds + 10), stdin=source)
+                remote(ssh, remaining(directory, binding, 120), BOOTSTRAP, STORE_SERVE_SECONDS[role], stdin=source)
     with install_stage("store-copy"):
         copy_store(binding, options, remaining(directory, binding, 240), [plan["disko"], plan["installer"]])
     with install_stage("recheck"):

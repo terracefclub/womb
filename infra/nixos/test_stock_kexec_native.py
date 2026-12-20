@@ -999,7 +999,7 @@ def exercise(args, directory, seed, overlay, facts):
             install.require(install.STORE.fullmatch(store) and 1 <= Path(store).stat().st_size <= 4096,
                             "store probe is not a small Nix store file")
             install.remote(ssh, 5, 'test ! -e "$1"', store)
-            install.remote(ssh, 20, install.RAM_SERVE, "430")
+            install.remote(ssh, 20, install.RAM_SERVE, install.STORE_SERVE_SECONDS["relay"])
             try:
                 install.copy_store(binding, wrong_options, 30, [store])
             except install.Rejected:
