@@ -53,6 +53,18 @@ def require(condition, reason):
         raise Refused(reason)
 
 
+def failure_site(error):
+    """Return only implementation file names and line numbers, never values or exception text."""
+    site = []
+    frame = error.__traceback__
+    while frame is not None:
+        name = Path(frame.tb_frame.f_code.co_filename).name
+        if re.fullmatch(r"rehearsal_[a-z_]+[.]py", name):
+            site.append([name, frame.tb_lineno])
+        frame = frame.tb_next
+    return site[-8:]
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
@@ -326,6 +338,7 @@ class Workflow:
         self.installs = []
         self.original_review_binding = None
         self.cleanup_failures = []
+        self.failures = {}
         self.recovery = None
 
     def on_signal(self, _signum, _frame):
@@ -484,7 +497,8 @@ class Workflow:
 
         try:
             self.boundary(step, operation, check=checked)
-        except (Exception, SystemExit, KeyboardInterrupt):  # adapter errors can contain protected values
+        except (Exception, SystemExit, KeyboardInterrupt) as exc:
+            self.failures[step] = failure_site(exc)
             self.cleanup_failures.append(step)
             return False
         return True
@@ -547,8 +561,9 @@ class Workflow:
             except (InterruptedError, KeyboardInterrupt):
                 failed = self.step
                 self.interrupted = True
-            except (Exception, SystemExit):
+            except (Exception, SystemExit) as exc:
                 failed = self.step
+                self.failures[failed] = failure_site(exc)
             finally:
                 self.teardown()
         finally:
@@ -559,6 +574,8 @@ class Workflow:
         result = {"run": self.plan.run, "status": status, "failedStep": failed, "passedSteps": self.passed,
                   "teardownFailures": self.cleanup_failures, "recovery": self.recovery,
                   "storageDisposition": "preserve-run-storage"}
+        if self.failures:
+            result["failedSites"] = self.failures
         try:
             lease.write_private(self.directory / RESULT, result)
         except OSError:

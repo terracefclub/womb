@@ -75,7 +75,7 @@ class EncryptedPair(LocalPair):
         role = host.role
         password = self.bundle / "escrow" / role
         with os.fdopen(os.open(password, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
-            f.write(secrets.token_hex(32) + "\n")
+            f.write(secrets.token_hex(32))
         source = self.disk(host)
         restic(self.bundle, role, "init", writer=source)
         restic(self.bundle, role, "backup", "--host", role, "--tag", "terrace", *pair.ROLE_DATA[role], writer=source)

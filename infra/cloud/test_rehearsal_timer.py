@@ -67,6 +67,20 @@ class TimerTest(unittest.TestCase):
         with self.assertRaises(lease.Rejected):
             self.ready()
 
+    def test_arm_and_failed_readiness_cleanup_use_nixos_sudo_wrapper(self):
+        with (patch.object(timer.time, "time", return_value=1000),
+              patch.object(timer, "timer_settings", return_value=(self.unit, "operator", self.argv)),
+              patch.object(timer, "read_property", return_value="not-found"),
+              patch.object(timer, "check_ready", side_effect=lease.Rejected("readiness failed")),
+              patch.object(timer, "system") as system):
+            with self.assertRaisesRegex(lease.Rejected, "readiness failed"):
+                timer.arm(self.directory, self.manifest, self.credential)
+        arm, stop = system.call_args_list
+        self.assertEqual(arm.args[:3], ("/run/wrappers/bin/sudo", "-n", timer.SYSTEMD / "systemd-run"))
+        self.assertEqual(stop.args, ("/run/wrappers/bin/sudo", "-n", timer.SYSTEMD / "systemctl", "stop",
+                                     self.unit + ".timer", self.unit + ".service"))
+        self.assertEqual(stop.kwargs, {"allow_inactive": True})
+
     def test_disarm_refuses_without_final_absence(self):
         with patch.object(timer, "system") as system:
             for closed in (False, True):
@@ -91,7 +105,7 @@ class TimerTest(unittest.TestCase):
         cgroup = self.directory / (self.unit + ".service")
         cgroup.mkdir()
         with (patch.object(timer, "timer_settings", return_value=(self.unit, "operator", self.argv)),
-              patch.object(timer, "CGROUP", self.directory), patch.object(timer, "system"),
+              patch.object(timer, "CGROUP", self.directory), patch.object(timer, "system") as system,
               patch.object(timer, "read_property", side_effect=lambda _unit, key: "inactive" if key == "ActiveState" else "")):
             with self.assertRaises(lease.Rejected):
                 timer.disarm(self.directory, self.manifest, self.credential)
@@ -100,6 +114,8 @@ class TimerTest(unittest.TestCase):
                 timer.disarm(self.directory, self.manifest, self.credential)
             (cgroup / "cgroup.events").write_text("populated 0\nfrozen 0\n")
             timer.disarm(self.directory, self.manifest, self.credential)
+        self.assertEqual(system.call_args.args[:4],
+                         ("/run/wrappers/bin/sudo", "-n", timer.SYSTEMD / "systemctl", "stop"))
 
 
 if __name__ == "__main__":

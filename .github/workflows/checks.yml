@@ -50,6 +50,15 @@ jobs:
           python3 -B infra/cloud/test_rehearsal_pair_stage.py -v
           python3 -B infra/cloud/test_rehearsal_pair_peers.py -v
           python3 -B infra/cloud/test_rehearsal_pair_repository.py -v
+          python3 -B infra/cloud/test_rehearsal_pair_channel.py -v
+          python3 -B infra/cloud/test_rehearsal_pair_launch.py -v
+          python3 -B infra/cloud/test_rehearsal_pair_live.py -v
+          python3 -B infra/cloud/test_rehearsal_pair_observer.py -v
+          python3 -B infra/cloud/test_rehearsal_pair_operator.py -v
+          python3 -B infra/cloud/test_rehearsal_pair_remote.py -v
+          python3 -B infra/cloud/test_rehearsal_timer.py -v
+          python3 -B infra/cloud/test_rehearsal_pair_review.py -v
+          python3 -B infra/cloud/test_rehearsal_pair_witness.py -v
           python3 -B platform/backup/test-rehearsal-files.py -v
           python3 -B infra/nixos/test_lease_install_plan.py -v
           python3 -B infra/nixos/test_lease_host_steps.py -v
@@ -94,7 +103,7 @@ jobs:
           chmod 700 "$tools/restic"
           export PATH="$tools:$PATH"
           restic version
-          for suite in restic reader readback integrated operations export_integration; do
+          for suite in restic reader readback integrated operations export_integration witness_integration; do
             python3 -B "infra/cloud/test_rehearsal_pair_$suite.py" -v
           done
       - name: Run the pinned contract environment

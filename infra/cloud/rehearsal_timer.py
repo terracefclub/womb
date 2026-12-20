@@ -17,6 +17,7 @@ import rehearsal_lease as lease
 
 
 SYSTEMD = Path("/run/current-system/sw/bin")
+SUDO = "/run/wrappers/bin/sudo"
 TRANSIENT = Path("/run/systemd/transient")
 SERVICE_DEADLINE = "420s"
 CREATE_RESERVE = 300
@@ -107,7 +108,7 @@ def arm(directory, manifest, credential):
         raise lease.Rejected("timer identity already in use")
     script_sha = hashlib.sha256(lease.read_private(directory / "rehearsal_lease.py", 65536)).hexdigest()
     try:
-        system("sudo", "-n", SYSTEMD / "systemd-run", "--quiet", "--collect", "--unit=" + unit,
+        system(SUDO, "-n", SYSTEMD / "systemd-run", "--quiet", "--collect", "--unit=" + unit,
                "--on-calendar=" + calendar(manifest["expires"]), "--timer-property=AccuracySec=1s",
                "--timer-property=RemainAfterElapse=no", "--property=Type=exec", "--property=User=" + user,
                "--property=RuntimeMaxSec=" + SERVICE_DEADLINE, "--property=TimeoutStopSec=10s",
@@ -118,7 +119,7 @@ def arm(directory, manifest, credential):
         lease.write_private(proof, {"run": manifest["run"], "expires": manifest["expires"], "scriptSha256": script_sha})
         check_ready(directory, manifest, credential)
     except (OSError, ValueError, subprocess.TimeoutExpired):
-        system("sudo", "-n", SYSTEMD / "systemctl", "stop", unit + ".timer", unit + ".service", allow_inactive=True)
+        system(SUDO, "-n", SYSTEMD / "systemctl", "stop", unit + ".timer", unit + ".service", allow_inactive=True)
         raise
 
 
@@ -135,7 +136,7 @@ def disarm(directory, manifest, credential):
         raise lease.Rejected("final absence rejected")
     unit, _, _ = timer_settings(directory, manifest, credential)
     names = (unit + ".timer", unit + ".service")
-    system("sudo", "-n", SYSTEMD / "systemctl", "stop", *names, allow_inactive=True)
+    system(SUDO, "-n", SYSTEMD / "systemctl", "stop", *names, allow_inactive=True)
     if any(read_property(name, "ActiveState") != "inactive" for name in names):
         raise lease.Rejected("timer or cleanup service remains active")
     for key in ("MainPID", "ControlPID"):

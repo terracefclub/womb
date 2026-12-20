@@ -3,7 +3,7 @@
 
 import argparse
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, fields, replace
 import fcntl
 import hashlib
 import ipaddress
@@ -20,7 +20,7 @@ import rehearsal_apply as apply
 import rehearsal_lease as lease
 import rehearsal_lease_driver as driver
 import rehearsal_pair_guard as guard
-from rehearsal_pair_install import rescue
+from rehearsal_pair_install import STOP_ALLOWANCE, refresh_binding, rescue
 from rehearsal_pair_writer import (absolute, approval_key, exact_keys, require, tool, tool_path,
                                    verify_signature)
 import rehearsal_production_pair as pair
@@ -36,6 +36,8 @@ PHASES = ("foundation", "original")
 SITES = {"fsn1": "DE", "nbg1": "DE", "hel1": "FI"}
 START_BUDGET = 1500
 CLEANUP_BUDGET = 600
+STOCK_PROOF_SECONDS = 320
+BINDING_OBSERVATION_SECONDS = 80
 DRIVER_KEYS = {"run_directory", "source", "python", "credential_file", "manifest_sha256",
                "sudo", "unit_path", "child_path", "ssh_keygen"}
 BOUNDS = {"start": START_BUDGET, "cleanup": CLEANUP_BUDGET}
@@ -316,8 +318,14 @@ class StorageLease:
     def _refresh_binding(self, call):
         with storage_lock(self.directory):
             manifest = self._current()
-            api = self._api(min(call.deadline, call.monotonic() + 80), call.interrupted)
+            api = self._api(min(call.deadline, call.monotonic() + BINDING_OBSERVATION_SECONDS), call.interrupted)
             binding = apply.observe_server(api, self.directory, manifest, "original", "relay")
+            if any(self.directory.glob("original-relay-binding-*.json")):
+                previous = rescue.lease_binding(self.directory, "original", "relay", time.time())
+                require(previous == {key: value for key, value in binding.items() if key != "observedAt"},
+                        "storage provider binding changed")
+            if call.interrupted():
+                raise InterruptedError
             lease.write_private(self.directory / f"original-relay-binding-{time.time_ns()}.json", binding)
 
     def _pin(self, call):
@@ -325,9 +333,19 @@ class StorageLease:
         pin = self.cfg.py("infra", "nixos", "stock_kexec.py") + [
             str(self.directory), "original", "relay", "--pin-proof",
         ]
-        pin_call = pair.Call(call.plan, call.directory, call.step, call.timeout_seconds, call.interrupted,
-                             min(call.deadline, call.monotonic() + rescue.BINDING_MAX_AGE - 5), call.monotonic)
-        self.guard._command(pin_call, pin)
+        pin_call = replace(call, deadline=min(call.deadline,
+                                              call.monotonic() + STOCK_PROOF_SECONDS + STOP_ALLOWANCE))
+
+        def refresh(abort):
+            # ProviderTransport forks only in a single-threaded main process.
+            deadline = min(pin_call.deadline, call.monotonic() + BINDING_OBSERVATION_SECONDS + STOP_ALLOWANCE)
+            child = self.cfg.py("infra", "cloud", "rehearsal_pair_storage_lease.py") + [
+                str(self.path), self.sha, "original", "refresh-binding", str(deadline - STOP_ALLOWANCE),
+            ]
+            self.guard._command(replace(call, deadline=deadline, interrupted=abort), child, foreground=False)
+
+        with refresh_binding(call.interrupted, refresh) as abort:
+            self.guard._command(replace(pin_call, interrupted=abort), pin)
         self._refresh_binding(call)
         binding, _, _, _ = rescue.bootstrap_authority(self.directory, "original", "relay")
         _, owned = self._inventory(call.deadline, call.interrupted, complete=True)
@@ -397,7 +415,7 @@ def main(argv=None):
     parser.add_argument("config_path")
     parser.add_argument("config_sha256")
     parser.add_argument("phase", choices=PHASES)
-    parser.add_argument("action", choices=("preview", "apply"))
+    parser.add_argument("action", choices=("preview", "apply", "refresh-binding"))
     parser.add_argument("deadline", type=float)
     parser.add_argument("review_sha256", nargs="?")
     os.umask(0o077)
@@ -412,9 +430,12 @@ def main(argv=None):
         require(not extra and sys.platform == "linux", "storage writer arguments or operating system rejected")
         for sig in pair.SIGNALS:
             signal.signal(sig, stop)
-        StorageLease(args.config_path, args.config_sha256, driver.Runner())._writer(
-            args.phase, args.action, args.deadline, args.review_sha256, lambda: interrupted,
-        )
+        storage = StorageLease(args.config_path, args.config_sha256, driver.Runner())
+        if args.action == "refresh-binding":
+            require(args.phase == "original" and args.review_sha256 is None, "storage refresh scope rejected")
+            storage._refresh_binding(storage._call("start", args.deadline, lambda: interrupted))
+        else:
+            storage._writer(args.phase, args.action, args.deadline, args.review_sha256, lambda: interrupted)
     except (Exception, KeyboardInterrupt):
         print("Storage lease writer failed. Inspect protected evidence and retain expiry.", file=sys.stderr)
         return 1
