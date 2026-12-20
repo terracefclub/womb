@@ -1,0 +1,371 @@
+--- a/backend/Cargo.lock
++++ b/backend/Cargo.lock
+@@ -4445,6 +4445,4 @@
+ name = "deno_tls"
+ version = "0.246.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "6229f7a00441b2acbf7fae58dd14bded0e835f212653402083430826e640f99d"
+ dependencies = [
+  "deno_core",
+@@ -11698,7 +11696,7 @@
+ [[package]]
+ name = "rustls"
+-version = "0.23.40"
++version = "0.23.48"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ef86cd5876211988985292b91c96a8f2d298df24e75989a43a3c73f2d4d8168b"
++checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
+ dependencies = [
+  "aws-lc-rs",
+--- a/backend/parsers/windmill-parser-wasm/Cargo.lock
++++ b/backend/parsers/windmill-parser-wasm/Cargo.lock
+@@ -318,7 +318,7 @@
+ [[package]]
+ name = "aws-lc-rs"
+-version = "1.16.3"
++version = "1.20.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "0ec6fb3fe69024a75fa7e1bfb48aa6cf59706a101658ea01bfd33b2b248a038f"
++checksum = "2dbbdc8722ddc7f6da71858a981715a41419aec33c97fee383567cece1b67ba8"
+ dependencies = [
+  "aws-lc-sys",
+@@ -329,12 +329,12 @@
+ [[package]]
+ name = "aws-lc-sys"
+-version = "0.40.0"
++version = "0.48.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "f50037ee5e1e41e7b8f9d161680a725bd1626cb6f8c7e901f91f942850852fe7"
++checksum = "82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563"
+ dependencies = [
+  "cc",
+  "cmake",
+  "dunce",
+- "fs_extra",
++ "pkg-config",
+ ]
+
+@@ -757,14 +757,4 @@
+
+ [[package]]
+-name = "chrono-tz"
+-version = "0.10.4"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a6139a8597ed92cf816dfb33f5dd6cf0bb93a6adc938f11039f371bc5bcd26c3"
+-dependencies = [
+- "chrono",
+- "phf 0.12.1",
+-]
+-
+-[[package]]
+ name = "cipher"
+ version = "0.3.0"
+@@ -1462,10 +1452,4 @@
+
+ [[package]]
+-name = "fs_extra"
+-version = "1.3.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
+-
+-[[package]]
+ name = "funty"
+ version = "2.0.0"
+@@ -2235,4 +2219,57 @@
+
+ [[package]]
++name = "jiff"
++version = "0.2.46"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
++dependencies = [
++ "jiff-core",
++ "jiff-static",
++ "jiff-tzdb",
++ "jiff-tzdb-platform",
++ "log",
++ "portable-atomic",
++ "portable-atomic-util",
++ "serde_core",
++ "windows-link",
++]
++
++[[package]]
++name = "jiff-core"
++version = "0.1.8"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e599b80292e597019b8b3e392de3f4bea2959ddfb8c7dff60e035e9e311a2c1b"
++dependencies = [
++ "log",
++]
++
++[[package]]
++name = "jiff-static"
++version = "0.2.46"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c7b1af7547d47354bc438d797e3854601bde8f8d185780c5ba4ab27afa54f1ba"
++dependencies = [
++ "jiff-core",
++ "proc-macro2",
++ "quote",
++ "syn 2.0.117",
++]
++
++[[package]]
++name = "jiff-tzdb"
++version = "0.1.10"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0980fca2cc272465bd60e82397607ba9f33add9e48defd77923301bbd03808f2"
++
++[[package]]
++name = "jiff-tzdb-platform"
++version = "0.1.3"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "875a5a69ac2bab1a891711cf5eccbec1ce0341ea805560dcd90b7a2e925132e8"
++dependencies = [
++ "jiff-tzdb",
++]
++
++[[package]]
+ name = "jni"
+ version = "0.21.1"
+@@ -2694,4 +2731,15 @@
+ [[package]]
+ name = "nix"
++version = "0.27.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2eb04e9c688eff1c89d72b407f168cf79bb9e867a9d3323ed6c01519eb9cc053"
++dependencies = [
++ "bitflags",
++ "cfg-if",
++ "libc",
++]
++
++[[package]]
++name = "nix"
+ version = "0.29.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -2811,5 +2859,5 @@
+  "lru",
+  "miette",
+- "nix",
++ "nix 0.29.0",
+  "nu-derive-value",
+  "nu-path",
+@@ -2836,5 +2884,5 @@
+  "log",
+  "mach2",
+- "nix",
++ "nix 0.29.0",
+  "ntapi",
+  "procfs",
+@@ -2853,5 +2901,5 @@
+  "log",
+  "lscolors",
+- "nix",
++ "nix 0.29.0",
+  "num-format",
+  "serde",
+@@ -3110,13 +3158,4 @@
+ [[package]]
+ name = "phf"
+-version = "0.12.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "913273894cec178f401a31ec4b656318d95473527be05c0752cc41cdc32be8b7"
+-dependencies = [
+- "phf_shared 0.12.1",
+-]
+-
+-[[package]]
+-name = "phf"
+ version = "0.13.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -3171,13 +3210,4 @@
+ [[package]]
+ name = "phf_shared"
+-version = "0.12.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "06005508882fb681fd97892ecff4b7fd0fee13ef1aa569f8695dae7ab9099981"
+-dependencies = [
+- "siphasher 1.0.2",
+-]
+-
+-[[package]]
+-name = "phf_shared"
+ version = "0.13.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -3257,8 +3287,23 @@
+
+ [[package]]
++name = "portable-atomic"
++version = "1.15.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
++
++[[package]]
++name = "portable-atomic-util"
++version = "0.2.8"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "10ab3eb7f3becc3a1cbc4f2c6f20267996cfc1a6467a873763411b136a122715"
++dependencies = [
++ "portable-atomic",
++]
++
++[[package]]
+ name = "postgres-native-tls"
+-version = "0.5.1"
++version = "0.5.3"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a1f39498473c92f7b6820ae970382c1d83178a3454c618161cb772e8598d9f6f"
++checksum = "fef4de47bb81477e0c3deaf153a1b10ae176484713ff1640969f4cb96b653ebc"
+ dependencies = [
+  "native-tls",
+@@ -4101,11 +4146,10 @@
+ [[package]]
+ name = "rustls"
+-version = "0.23.37"
++version = "0.23.48"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "758025cb5fccfd3bc2fd74708fd4682be41d99e5dff73c377c0646c6012c73a4"
++checksum = "86c8de8f13bac4bb046743409c751e2343621c0293a805c143ede57c5c95c3f8"
+ dependencies = [
+  "aws-lc-rs",
+  "once_cell",
+- "ring",
+  "rustls-pki-types",
+  "rustls-webpki",
+@@ -4165,7 +4209,7 @@
+ [[package]]
+ name = "rustls-webpki"
+-version = "0.103.13"
++version = "0.103.17"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "61c429a8649f110dddef65e2a5ad240f747e85f7758a6bccc7e5777bd33f756e"
++checksum = "e3a0760a887c14823fca5a1c970b01d47c328c696c0c64829d1df50e8f853fd5"
+ dependencies = [
+  "aws-lc-rs",
+@@ -4411,5 +4455,4 @@
+ ]
+
+-
+ [[package]]
+ name = "sha1"
+@@ -5465,7 +5508,7 @@
+ [[package]]
+ name = "tokio-util"
+-version = "0.7.17"
++version = "0.7.18"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2efa149fe76073d6e8fd97ef4f4eca7b67f599660115591483572e406e165594"
++checksum = "9ae9cec805b01e8fc3fd2fe289f89149a9b66dd16786abd8b19cfa7b48cb0098"
+ dependencies = [
+  "bytes",
+@@ -5917,5 +5960,4 @@
+ checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
+
+-
+ [[package]]
+ name = "unscanny"
+@@ -6352,5 +6394,4 @@
+  "bytes",
+  "chrono",
+- "chrono-tz",
+  "const-str",
+  "const_format",
+@@ -6369,7 +6410,11 @@
+  "hkdf",
+  "hmac 0.12.1",
++ "http",
+  "hyper",
+  "indexmap",
++ "ipnet",
+  "itertools 0.14.0",
++ "jiff",
++ "jiff-tzdb",
+  "jsonwebtoken",
+  "lazy_static",
+@@ -6377,4 +6422,5 @@
+  "memchr",
+  "native-tls",
++ "nix 0.27.1",
+  "once_cell",
+  "pep440_rs",
+@@ -6418,4 +6464,5 @@
+  "uuid",
+  "windmill-macros",
++ "windmill-parse-helper",
+  "windmill-parser",
+  "windmill-parser-sql",
+@@ -6438,7 +6485,30 @@
+
+ [[package]]
++name = "windmill-parse-helper"
++version = "1.917.0"
++dependencies = [
++ "anyhow",
++ "libc",
++ "serde",
++ "serde_json",
++ "serde_yaml_ng",
++ "tokio",
++ "tracing",
++ "windmill-parser",
++ "windmill-parser-go",
++ "windmill-parser-py",
++ "windmill-parser-py-asset",
++ "windmill-parser-sql-asset",
++ "windmill-parser-ts",
++ "windmill-parser-ts-asset",
++ "windmill-parser-yaml",
++ "yaml-rust",
++]
++
++[[package]]
+ name = "windmill-parser"
+ version = "1.917.0"
+ dependencies = [
++ "chrono",
+  "convert_case",
+  "serde",
+@@ -6534,6 +6604,11 @@
+  "anyhow",
+  "itertools 0.14.0",
++ "lazy_static",
++ "phf 0.11.3",
++ "regex",
++ "regex-lite",
+  "ruff_python_ast",
+  "ruff_python_parser",
++ "serde",
+  "serde_json",
+  "windmill-parser",
+@@ -6560,9 +6635,5 @@
+  "lazy_static",
+  "pep440_rs",
+- "phf 0.11.3",
+  "regex",
+- "regex-lite",
+- "ruff_python_ast",
+- "ruff_python_parser",
+  "serde",
+  "serde_json",
+@@ -6571,5 +6642,7 @@
+  "tracing",
+  "windmill-common",
++ "windmill-parse-helper",
+  "windmill-parser",
++ "windmill-parser-py",
+ ]
+
+@@ -6579,4 +6652,5 @@
+ dependencies = [
+  "anyhow",
++ "serde",
+  "serde_json",
+  "tree-sitter",
+@@ -6608,4 +6682,5 @@
+  "itertools 0.14.0",
+  "lazy_static",
++ "proc-macro2",
+  "pulldown-cmark",
+  "quote",

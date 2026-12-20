@@ -1,0 +1,1135 @@
+--- a/frontend/package-lock.json
++++ b/frontend/package-lock.json
+@@ -84,7 +84,7 @@
+ 				"remark-rehype": "^11.1.2",
+ 				"rfc4648": "^1.5.3",
+-				"runed": "^0.36.0",
++				"runed": "0.38.0",
+ 				"style-to-object": "^0.4.1",
+-				"svelte": "^5.55.7",
++				"svelte": "5.57.1",
+ 				"svelte-awesome-color-picker": "^3.0.4",
+ 				"svelte-carousel": "^1.0.25",
+@@ -128,10 +128,9 @@
+ 			},
+ 			"devDependencies": {
+-				"@hey-api/openapi-ts": "^0.43.0",
+ 				"@melt-ui/pp": "^0.3.2",
+ 				"@playwright/test": "^1.57.0",
+-				"@sveltejs/adapter-static": "^3.0.6",
+-				"@sveltejs/kit": "^2.69.1",
+-				"@sveltejs/package": "^2.5.7",
++				"@sveltejs/adapter-static": "4.0.1",
++				"@sveltejs/kit": "3.1.1",
++				"@sveltejs/package": "3.0.3",
+ 				"@sveltejs/vite-plugin-svelte": "^7.0.0",
+ 				"@tailwindcss/forms": "^0.5.3",
+@@ -158,9 +157,9 @@
+ 				"svelte-check": "^4.4.3",
+ 				"svelte-fast-check": "^0.4.5",
+-				"svelte-preprocess": "^6.0.0",
++				"svelte-preprocess": "6.0.4",
+ 				"tailwindcss": "^3.4.1",
+ 				"tar": "^8.0.2",
+ 				"tslib": "^2.6.1",
+-				"typescript": "^5.5.0",
++				"typescript": "6.0.3",
+ 				"vite": "8.2.6",
+ 				"vite-plugin-mkcert": "^2.0.0",
+@@ -219,22 +218,4 @@
+ 			}
+ 		},
+-		"node_modules/@apidevtools/json-schema-ref-parser": {
+-			"version": "11.6.1",
+-			"resolved": "https://registry.npmjs.org/@apidevtools/json-schema-ref-parser/-/json-schema-ref-parser-11.6.1.tgz",
+-			"integrity": "sha512-DxjgKBCoyReu4p5HMvpmgSOfRhhBcuf5V5soDDRgOTZMwsA4KSFzol1abFZgiCTE11L2kKGca5Md9GwDdXVBwQ==",
+-			"dev": true,
+-			"license": "MIT",
+-			"dependencies": {
+-				"@jsdevtools/ono": "^7.1.3",
+-				"@types/json-schema": "^7.0.15",
+-				"js-yaml": "^4.1.0"
+-			},
+-			"engines": {
+-				"node": ">= 16"
+-			},
+-			"funding": {
+-				"url": "https://github.com/sponsors/philsturgeon"
+-			}
+-		},
+ 		"node_modules/@asamuzakjp/css-color": {
+ 			"version": "5.1.11",
+@@ -1107,4 +1088,5 @@
+ 			"resolved": "https://registry.npmjs.org/@emnapi/core/-/core-2.0.0-beta.2.tgz",
+ 			"integrity": "sha512-MzCVoWtcg4Pm2B3je5mMvYMvj3MmBKw+fU7vbsJc9/iT8ip6/eYIHo/Dsm/mr+wsHB6SEyJDuxB09Yy6r/8+4A==",
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -1118,4 +1100,5 @@
+ 			"resolved": "https://registry.npmjs.org/@emnapi/runtime/-/runtime-2.0.0-beta.2.tgz",
+ 			"integrity": "sha512-JcrSPzPvZuNZvJqPTF9Fw25LbOJ8avzFVlaf2grmH4Cku0oGP47tRgqPZadcfj3YoZMHkFVnCYFbQM8I+i5QEw==",
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -1128,4 +1111,5 @@
+ 			"resolved": "https://registry.npmjs.org/@emnapi/wasi-threads/-/wasi-threads-2.2.0.tgz",
+ 			"integrity": "sha512-JP7OYH38Q7+pyTAe14raZHLQIK7BDKbdwji+Xi3pcd/6QkJYQH3SX4wu6EplGrGJWRepoNzedfm0G3B9Z4e9Rw==",
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -1192,27 +1176,4 @@
+ 			"license": "MIT"
+ 		},
+-		"node_modules/@hey-api/openapi-ts": {
+-			"version": "0.43.2",
+-			"resolved": "https://registry.npmjs.org/@hey-api/openapi-ts/-/openapi-ts-0.43.2.tgz",
+-			"integrity": "sha512-o1/w+9tk1Ty/LJBy/VrHvDzA8YkCSRi1rr567aABlLwa9pbl2WP5fsUQbXGOgZ1HsLieVXo6qwcNMNqC6v2oxw==",
+-			"dev": true,
+-			"license": "MIT",
+-			"dependencies": {
+-				"@apidevtools/json-schema-ref-parser": "11.6.1",
+-				"c12": "1.10.0",
+-				"camelcase": "8.0.0",
+-				"commander": "12.0.0",
+-				"handlebars": "4.7.8"
+-			},
+-			"bin": {
+-				"openapi-ts": "bin/index.cjs"
+-			},
+-			"engines": {
+-				"node": "^18.0.0 || >=20.0.0"
+-			},
+-			"peerDependencies": {
+-				"typescript": "^5.x"
+-			}
+-		},
+ 		"node_modules/@iconify/types": {
+ 			"version": "2.0.0",
+@@ -1358,7 +1319,7 @@
+ 		},
+ 		"node_modules/@jridgewell/sourcemap-codec": {
+-			"version": "1.5.5",
+-			"resolved": "https://registry.npmjs.org/@jridgewell/sourcemap-codec/-/sourcemap-codec-1.5.5.tgz",
+-			"integrity": "sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og==",
++			"version": "1.6.0",
++			"resolved": "https://registry.npmjs.org/@jridgewell/sourcemap-codec/-/sourcemap-codec-1.6.0.tgz",
++			"integrity": "sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==",
+ 			"license": "MIT"
+ 		},
+@@ -1373,11 +1334,4 @@
+ 			}
+ 		},
+-		"node_modules/@jsdevtools/ono": {
+-			"version": "7.1.3",
+-			"resolved": "https://registry.npmjs.org/@jsdevtools/ono/-/ono-7.1.3.tgz",
+-			"integrity": "sha512-4JQNk+3mVzK3xh2rqd6RB4J46qUR19azEHBneZyTZM+c456qOrbbM/5xcR8huNCCcbVt7+UmizG6GuUvPvKUYg==",
+-			"dev": true,
+-			"license": "MIT"
+-		},
+ 		"node_modules/@json2csv/formatters": {
+ 			"version": "7.0.6",
+@@ -1495,4 +1449,5 @@
+ 			"resolved": "https://registry.npmjs.org/@napi-rs/wasm-runtime/-/wasm-runtime-1.2.6.tgz",
+ 			"integrity": "sha512-mRyDmEw9/fCDXCGfL1sbgIw/GUK0PVxRW4YwgPN61F3LQ+fSyoBFarJVzgGyhF6kRzEQZ0FejDqm4WLXSeqQmw==",
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -1969,4 +1924,5 @@
+ 				"arm"
+ 			],
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -1985,4 +1941,5 @@
+ 				"arm64"
+ 			],
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -2001,4 +1958,5 @@
+ 				"arm64"
+ 			],
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -2017,4 +1975,5 @@
+ 				"x64"
+ 			],
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -2033,4 +1992,5 @@
+ 				"x64"
+ 			],
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -2049,4 +2009,5 @@
+ 				"arm"
+ 			],
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -2065,7 +2026,5 @@
+ 				"arm64"
+ 			],
+-			"libc": [
+-				"glibc"
+-			],
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -2084,7 +2043,5 @@
+ 				"arm64"
+ 			],
+-			"libc": [
+-				"musl"
+-			],
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -2103,7 +2060,5 @@
+ 				"ppc64"
+ 			],
+-			"libc": [
+-				"glibc"
+-			],
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -2122,7 +2077,5 @@
+ 				"s390x"
+ 			],
+-			"libc": [
+-				"glibc"
+-			],
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -2141,7 +2094,5 @@
+ 				"x64"
+ 			],
+-			"libc": [
+-				"glibc"
+-			],
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -2160,7 +2111,5 @@
+ 				"x64"
+ 			],
+-			"libc": [
+-				"musl"
+-			],
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -2179,4 +2128,5 @@
+ 				"arm64"
+ 			],
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -2195,4 +2145,5 @@
+ 				"wasm32"
+ 			],
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -2213,4 +2164,5 @@
+ 				"arm64"
+ 			],
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -2229,4 +2181,5 @@
+ 				"x64"
+ 			],
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -2306,32 +2259,28 @@
+ 		},
+ 		"node_modules/@sveltejs/adapter-static": {
+-			"version": "3.0.10",
+-			"resolved": "https://registry.npmjs.org/@sveltejs/adapter-static/-/adapter-static-3.0.10.tgz",
+-			"integrity": "sha512-7D9lYFWJmB7zxZyTE/qxjksvMqzMuYrrsyh1f4AlZqeZeACPRySjbC3aFiY55wb1tWUaKOQG9PVbm74JcN2Iew==",
++			"version": "4.0.1",
++			"resolved": "https://registry.npmjs.org/@sveltejs/adapter-static/-/adapter-static-4.0.1.tgz",
++			"integrity": "sha512-svOU1OcBiJ9Kn1cdxHDmJIsBy1/iQe9STPvUFkO2/iinxPFS7r8fc9TiCaWWUgbrE+7ox6Bt4MURv3RPi7sunQ==",
+ 			"dev": true,
+ 			"license": "MIT",
+ 			"peerDependencies": {
+-				"@sveltejs/kit": "^2.0.0"
++				"@sveltejs/kit": "^3.0.0-next.0"
+ 			}
+ 		},
+ 		"node_modules/@sveltejs/kit": {
+-			"version": "2.70.3",
+-			"resolved": "https://registry.npmjs.org/@sveltejs/kit/-/kit-2.70.3.tgz",
+-			"integrity": "sha512-UDvEYuZqAMbfB/oXIoqKvbKcb7YczK5zYrzmsGV1zRJk03jntwp8dXiYoIJotxAndsKvcPFtx9H1GRSKFdSHgg==",
++			"version": "3.1.1",
++			"resolved": "https://registry.npmjs.org/@sveltejs/kit/-/kit-3.1.1.tgz",
++			"integrity": "sha512-BiEMvekYXE9Gu/YhWJ/yJ0WDLH1PX/dmjuAeFp5rrtdmgdzkjt7DvimlSP+/U4tgposl7pkE20luHpcnc6BgRw==",
+ 			"devOptional": true,
+ 			"license": "MIT",
+ 			"dependencies": {
+-				"@standard-schema/spec": "^1.0.0",
+-				"@sveltejs/acorn-typescript": "^1.0.9",
+-				"@types/cookie": "^0.6.0",
+-				"acorn": "^8.16.0",
+-				"cookie": "^0.6.0",
+-				"devalue": "^5.8.1",
++				"@rolldown/pluginutils": "^1.0.1",
++				"@standard-schema/spec": "^1.1.0",
++				"cookie": "^2.0.1",
++				"devalue": "^5.9.4",
+ 				"esm-env": "^1.2.2",
+-				"kleur": "^4.1.5",
+-				"magic-string": "^0.30.5",
+-				"mrmime": "^2.0.0",
+-				"set-cookie-parser": "^3.0.0",
+-				"sirv": "^3.0.0"
++				"magic-string": "^1.2.3",
++				"mrmime": "^2.0.1",
++				"sirv": "^3.0.2"
+ 			},
+ 			"bin": {
+@@ -2339,12 +2288,12 @@
+ 			},
+ 			"engines": {
+-				"node": ">=18.13"
++				"node": ">=22.17"
+ 			},
+ 			"peerDependencies": {
+ 				"@opentelemetry/api": "^1.0.0",
+-				"@sveltejs/vite-plugin-svelte": "^3.0.0 || ^4.0.0-next.1 || ^5.0.0 || ^6.0.0-next.0 || ^7.0.0",
+-				"svelte": "^4.0.0 || ^5.0.0-next.0",
+-				"typescript": "^5.3.3 || ^6.0.0",
+-				"vite": "^5.0.3 || ^6.0.0 || ^7.0.0-beta.0 || ^8.0.0"
++				"@sveltejs/vite-plugin-svelte": "^7.0.0",
++				"svelte": "^5.57.1",
++				"typescript": "^6.0.0",
++				"vite": "^8.0.12"
+ 			},
+ 			"peerDependenciesMeta": {
+@@ -2357,16 +2306,34 @@
+ 			}
+ 		},
++		"node_modules/@sveltejs/kit/node_modules/magic-string": {
++			"version": "1.5.1",
++			"resolved": "https://registry.npmjs.org/magic-string/-/magic-string-1.5.1.tgz",
++			"integrity": "sha512-moag5MKy0yEu7j9XCuhob2sKCCnflNEAS3hIDi1Pra8zmU+V+A2rLXYzIvibdYWyAXW6ZPhYBMcgGsweR+uEWA==",
++			"devOptional": true,
++			"license": "MIT",
++			"dependencies": {
++				"@jridgewell/sourcemap-codec": "^1.6.0"
++			}
++		},
++		"node_modules/@sveltejs/load-config": {
++			"version": "0.2.4",
++			"resolved": "https://registry.npmjs.org/@sveltejs/load-config/-/load-config-0.2.4.tgz",
++			"integrity": "sha512-7DhNT+Yc8xTaWsMpTRokkpr1WBuI/LGK2EI+s5m2f/5YkfP2IhRP6e6fzf3Q5CeuwFmBD64rNWxPPVdtCpcybQ==",
++			"dev": true,
++			"license": "MIT",
++			"engines": {
++				"node": ">= 18.0.0"
++			}
++		},
+ 		"node_modules/@sveltejs/package": {
+-			"version": "2.5.7",
+-			"resolved": "https://registry.npmjs.org/@sveltejs/package/-/package-2.5.7.tgz",
+-			"integrity": "sha512-qqD9xa9H7TDiGFrF6rz7AirOR8k15qDK/9i4MIE8te4vWsv5GEogPks61rrZcLy+yWph+aI6pIj2MdoK3YI8AQ==",
++			"version": "3.0.3",
++			"resolved": "https://registry.npmjs.org/@sveltejs/package/-/package-3.0.3.tgz",
++			"integrity": "sha512-aOEPwEPZfsWau3RvtEQCORKpfwlJNBmIPY34hvhO4ZwqQMSqvP+FQRLvlgHbSdXervl88SapjlFoMim+l8IAXQ==",
+ 			"dev": true,
+ 			"license": "MIT",
+ 			"dependencies": {
+-				"chokidar": "^5.0.0",
+-				"kleur": "^4.1.5",
+-				"sade": "^1.8.1",
+-				"semver": "^7.5.4",
+-				"svelte2tsx": "~0.7.33"
++				"@sveltejs/load-config": "^0.2.3",
++				"chokidar": "^6.0.0",
++				"svelte2tsx": "~0.7.60"
+ 			},
+ 			"bin": {
+@@ -2374,18 +2341,24 @@
+ 			},
+ 			"engines": {
+-				"node": "^16.14 || >=18"
++				"node": ">=22"
+ 			},
+ 			"peerDependencies": {
+-				"svelte": "^3.44.0 || ^4.0.0 || ^5.0.0-next.1"
++				"svelte": "^3.44.0 || ^4.0.0 || ^5.0.0-next.1",
++				"typescript": "^6.0.0"
++			},
++			"peerDependenciesMeta": {
++				"typescript": {
++					"optional": true
++				}
+ 			}
+ 		},
+ 		"node_modules/@sveltejs/package/node_modules/chokidar": {
+-			"version": "5.0.0",
+-			"resolved": "https://registry.npmjs.org/chokidar/-/chokidar-5.0.0.tgz",
+-			"integrity": "sha512-TQMmc3w+5AxjpL8iIiwebF73dRDF4fBIieAqGn9RGCWaEVwQ6Fb2cGe31Yns0RRIzii5goJ1Y7xbMwo1TxMplw==",
++			"version": "6.0.1",
++			"resolved": "https://registry.npmjs.org/chokidar/-/chokidar-6.0.1.tgz",
++			"integrity": "sha512-DdCUGv60+pqzfkIoaZhg1n+tbyRB7BpSoBgcTX0d+rIVjrOqOC0VjBjkqMN207DzuCyzSpKOS4rqNCTS7VMCpA==",
+ 			"dev": true,
+ 			"license": "MIT",
+ 			"dependencies": {
+-				"readdirp": "^5.0.0"
++				"readdirp": "^5.1.1"
+ 			},
+ 			"engines": {
+@@ -2397,7 +2370,7 @@
+ 		},
+ 		"node_modules/@sveltejs/package/node_modules/readdirp": {
+-			"version": "5.0.0",
+-			"resolved": "https://registry.npmjs.org/readdirp/-/readdirp-5.0.0.tgz",
+-			"integrity": "sha512-9u/XQ1pvrQtYyMpZe7DXKv2p5CNvyVwzUB6uhLAnQwHMSgKMBR62lc7AHljaeteeHXn11XTAaLLUVZYVZyuRBQ==",
++			"version": "5.1.1",
++			"resolved": "https://registry.npmjs.org/readdirp/-/readdirp-5.1.1.tgz",
++			"integrity": "sha512-Kko+Y5XQ6fM+Ce3dq3m9YGxnacYZYl9cA1wZjaF3Vbry2L3i1qVg8+CAgNPsXRArPMUMCaOR7oa9Nqntc43JKA==",
+ 			"dev": true,
+ 			"license": "MIT",
+@@ -2510,4 +2483,5 @@
+ 			"resolved": "https://registry.npmjs.org/@tybys/wasm-util/-/wasm-util-0.10.5.tgz",
+ 			"integrity": "sha512-dOGOPxlaNV+G046mZzN+9C0dAcQZeSKcXiVaM0TYy/LM4ttTmgSBDxYfovcYI8Em3+eAbiAYpvWLOv8+ZVRJKA==",
++			"dev": true,
+ 			"license": "MIT",
+ 			"optional": true,
+@@ -2527,11 +2501,4 @@
+ 			}
+ 		},
+-		"node_modules/@types/cookie": {
+-			"version": "0.6.0",
+-			"resolved": "https://registry.npmjs.org/@types/cookie/-/cookie-0.6.0.tgz",
+-			"integrity": "sha512-4Kh9a6B2bQciAhf7FSuMRRkUWecJgJu9nPnx3yzpsfXX/c50REIqpHY4C82bXP90qrLtXtkDxTZosYO3UpOwlA==",
+-			"devOptional": true,
+-			"license": "MIT"
+-		},
+ 		"node_modules/@types/d3": {
+ 			"version": "7.4.3",
+@@ -2830,11 +2797,4 @@
+ 			}
+ 		},
+-		"node_modules/@types/json-schema": {
+-			"version": "7.0.15",
+-			"resolved": "https://registry.npmjs.org/@types/json-schema/-/json-schema-7.0.15.tgz",
+-			"integrity": "sha512-5+fP8P8MFNC+AyZCDxrB2pkZFPGzqQWUzpSeuuVLvm8VMcorNYavBqoFcxK8bQz4Qsbn4oUEEem4wDLfcysGHA==",
+-			"dev": true,
+-			"license": "MIT"
+-		},
+ 		"node_modules/@types/lodash": {
+ 			"version": "4.17.20",
+@@ -3440,5 +3400,6 @@
+ 			"integrity": "sha512-8+9WqebbFzpX9OR+Wa6O29asIogeRMzcGtAINdpMHHyAg10f05aSFVBbcEqGf/PXw1EjAZ+q2/bEBg3DvurK3Q==",
+ 			"dev": true,
+-			"license": "Python-2.0"
++			"license": "Python-2.0",
++			"peer": true
+ 		},
+ 		"node_modules/aria-query": {
+@@ -3759,89 +3720,4 @@
+ 			}
+ 		},
+-		"node_modules/c12": {
+-			"version": "1.10.0",
+-			"resolved": "https://registry.npmjs.org/c12/-/c12-1.10.0.tgz",
+-			"integrity": "sha512-0SsG7UDhoRWcuSvKWHaXmu5uNjDCDN3nkQLRL4Q42IlFy+ze58FcCoI3uPwINXinkz7ZinbhEgyzYFw9u9ZV8g==",
+-			"dev": true,
+-			"license": "MIT",
+-			"dependencies": {
+-				"chokidar": "^3.6.0",
+-				"confbox": "^0.1.3",
+-				"defu": "^6.1.4",
+-				"dotenv": "^16.4.5",
+-				"giget": "^1.2.1",
+-				"jiti": "^1.21.0",
+-				"mlly": "^1.6.1",
+-				"ohash": "^1.1.3",
+-				"pathe": "^1.1.2",
+-				"perfect-debounce": "^1.0.0",
+-				"pkg-types": "^1.0.3",
+-				"rc9": "^2.1.1"
+-			}
+-		},
+-		"node_modules/c12/node_modules/chokidar": {
+-			"version": "3.6.0",
+-			"resolved": "https://registry.npmjs.org/chokidar/-/chokidar-3.6.0.tgz",
+-			"integrity": "sha512-7VT13fmjotKpGipCW9JEQAusEPE+Ei8nl6/g4FBAmIm0GOOLMua9NDDo/DWp0ZAxCr3cPq5ZpBqmPAQgDda2Pw==",
+-			"dev": true,
+-			"license": "MIT",
+-			"dependencies": {
+-				"anymatch": "~3.1.2",
+-				"braces": "~3.0.2",
+-				"glob-parent": "~5.1.2",
+-				"is-binary-path": "~2.1.0",
+-				"is-glob": "~4.0.1",
+-				"normalize-path": "~3.0.0",
+-				"readdirp": "~3.6.0"
+-			},
+-			"engines": {
+-				"node": ">= 8.10.0"
+-			},
+-			"funding": {
+-				"url": "https://paulmillr.com/funding/"
+-			},
+-			"optionalDependencies": {
+-				"fsevents": "~2.3.2"
+-			}
+-		},
+-		"node_modules/c12/node_modules/glob-parent": {
+-			"version": "5.1.2",
+-			"resolved": "https://registry.npmjs.org/glob-parent/-/glob-parent-5.1.2.tgz",
+-			"integrity": "sha512-AOIgSQCepiJYwP3ARnGx+5VnTu2HBYdzbGP45eLw1vr3zB3vZLeyed1sC9hnbcOc9/SrMyM5RPQrkGz4aS9Zow==",
+-			"dev": true,
+-			"license": "ISC",
+-			"dependencies": {
+-				"is-glob": "^4.0.1"
+-			},
+-			"engines": {
+-				"node": ">= 6"
+-			}
+-		},
+-		"node_modules/c12/node_modules/picomatch": {
+-			"version": "2.3.2",
+-			"resolved": "https://registry.npmjs.org/picomatch/-/picomatch-2.3.2.tgz",
+-			"integrity": "sha512-V7+vQEJ06Z+c5tSye8S+nHUfI51xoXIXjHQ99cQtKUkQqqO1kO/KCJUfZXuB47h/YBlDhah2H3hdUGXn8ie0oA==",
+-			"dev": true,
+-			"license": "MIT",
+-			"engines": {
+-				"node": ">=8.6"
+-			},
+-			"funding": {
+-				"url": "https://github.com/sponsors/jonschlinkert"
+-			}
+-		},
+-		"node_modules/c12/node_modules/readdirp": {
+-			"version": "3.6.0",
+-			"resolved": "https://registry.npmjs.org/readdirp/-/readdirp-3.6.0.tgz",
+-			"integrity": "sha512-hOS089on8RduqdbhvQ5Z37A0ESjsqz6qnRcffsMU3495FuTdqSm+7bhJ29JvIOsBDEEnan5DPu9t3To9VRlMzA==",
+-			"dev": true,
+-			"license": "MIT",
+-			"dependencies": {
+-				"picomatch": "^2.2.1"
+-			},
+-			"engines": {
+-				"node": ">=8.10.0"
+-			}
+-		},
+ 		"node_modules/call-bind-apply-helpers": {
+ 			"version": "1.0.2",
+@@ -3886,17 +3762,4 @@
+ 			}
+ 		},
+-		"node_modules/camelcase": {
+-			"version": "8.0.0",
+-			"resolved": "https://registry.npmjs.org/camelcase/-/camelcase-8.0.0.tgz",
+-			"integrity": "sha512-8WB3Jcas3swSvjIeA2yvCJ+Miyz5l1ZmB6HFb9R1317dt9LCQoswg/BGrmAmkWVEszSrrg4RwmO46qIm2OEnSA==",
+-			"dev": true,
+-			"license": "MIT",
+-			"engines": {
+-				"node": ">=16"
+-			},
+-			"funding": {
+-				"url": "https://github.com/sponsors/sindresorhus"
+-			}
+-		},
+ 		"node_modules/camelcase-css": {
+ 			"version": "2.0.1",
+@@ -4121,14 +3984,4 @@
+ 			}
+ 		},
+-		"node_modules/citty": {
+-			"version": "0.1.6",
+-			"resolved": "https://registry.npmjs.org/citty/-/citty-0.1.6.tgz",
+-			"integrity": "sha512-tskPPKEs8D2KPafUypv2gxwJP8h/OaJmC82QQGGDQcHvXX43xF2VDACcJVmZ0EuSxkpO9Kc4MlrA3q0+FG58AQ==",
+-			"dev": true,
+-			"license": "MIT",
+-			"dependencies": {
+-				"consola": "^3.2.3"
+-			}
+-		},
+ 		"node_modules/cleye": {
+ 			"version": "2.2.1",
+@@ -4251,14 +4104,4 @@
+ 			}
+ 		},
+-		"node_modules/commander": {
+-			"version": "12.0.0",
+-			"resolved": "https://registry.npmjs.org/commander/-/commander-12.0.0.tgz",
+-			"integrity": "sha512-MwVNWlYjDTtOjX5PiD7o5pK0UrFU/OYgcJfjjK4RaHZETNtjJqrZa9Y9ds88+A+f+d5lv+561eZ+yCKoS3gbAA==",
+-			"dev": true,
+-			"license": "MIT",
+-			"engines": {
+-				"node": ">=18"
+-			}
+-		},
+ 		"node_modules/component-emitter": {
+ 			"version": "1.3.1",
+@@ -4279,21 +4122,4 @@
+ 			"peer": true
+ 		},
+-		"node_modules/confbox": {
+-			"version": "0.1.8",
+-			"resolved": "https://registry.npmjs.org/confbox/-/confbox-0.1.8.tgz",
+-			"integrity": "sha512-RMtmw0iFkeR4YV+fUOSucriAQNb9g8zFR52MWCtl+cCZOFRNL6zeB395vPzFhEjjn4fMxXudmELnl/KF/WrK6w==",
+-			"dev": true,
+-			"license": "MIT"
+-		},
+-		"node_modules/consola": {
+-			"version": "3.4.2",
+-			"resolved": "https://registry.npmjs.org/consola/-/consola-3.4.2.tgz",
+-			"integrity": "sha512-5IKcdX0nnYavi6G7TtOhwkYzyjfJlatbjMjuLSfE2kYT5pMDOilZ4OvMhi637CcDICTmz3wARPoyhqyX1Y+XvA==",
+-			"dev": true,
+-			"license": "MIT",
+-			"engines": {
+-				"node": "^14.18.0 || >=16.10.0"
+-			}
+-		},
+ 		"node_modules/convert-source-map": {
+ 			"version": "2.0.0",
+@@ -5332,11 +5158,4 @@
+ 			}
+ 		},
+-		"node_modules/defu": {
+-			"version": "6.1.7",
+-			"resolved": "https://registry.npmjs.org/defu/-/defu-6.1.7.tgz",
+-			"integrity": "sha512-7z22QmUWiQ/2d0KkdYmANbRUVABpZ9SNYyH5vx6PZ+nE5bcC0l7uFvEfHlyld/HcGBFTL536ClDt3DEcSlEJAQ==",
+-			"dev": true,
+-			"license": "MIT"
+-		},
+ 		"node_modules/delaunator": {
+ 			"version": "5.1.0",
+@@ -5367,11 +5186,4 @@
+ 			}
+ 		},
+-		"node_modules/destr": {
+-			"version": "2.0.5",
+-			"resolved": "https://registry.npmjs.org/destr/-/destr-2.0.5.tgz",
+-			"integrity": "sha512-ugFTXCtDZunbzasqBxrK93Ik/DRYsO6S/fedkWEMKqt04xZ4csmnmwGDBAb07QWNaGMAmnTIemsYZCksjATwsA==",
+-			"dev": true,
+-			"license": "MIT"
+-		},
+ 		"node_modules/detect-libc": {
+ 			"version": "2.1.2",
+@@ -5385,7 +5197,7 @@
+ 		},
+ 		"node_modules/devalue": {
+-			"version": "5.9.3",
+-			"resolved": "https://registry.npmjs.org/devalue/-/devalue-5.9.3.tgz",
+-			"integrity": "sha512-xRumYOCUZN/EesqHEU3WOXanOZNvfZFZ/o1AHVFDX1yI0UAkZkOgDXt341CzKoBVIkgQba55/+DjGBKrIoKcHw==",
++			"version": "5.9.4",
++			"resolved": "https://registry.npmjs.org/devalue/-/devalue-5.9.4.tgz",
++			"integrity": "sha512-sPAT4pztbu6586/hrhOnMKS17IJrvg12mXiSPSS3W5qDeN2RGgvZ0diZCm31dBbnevfVmujNO3IM2wrS4Y2Rhg==",
+ 			"license": "MIT"
+ 		},
+@@ -5532,17 +5344,4 @@
+ 			}
+ 		},
+-		"node_modules/dotenv": {
+-			"version": "16.6.1",
+-			"resolved": "https://registry.npmjs.org/dotenv/-/dotenv-16.6.1.tgz",
+-			"integrity": "sha512-uBq4egWHTcTt33a72vpSG0z3HnPuIl6NqYcTrKEg2azoEyl2hpW0zqlxysq2pK9HlDIHyHyakeYaYnSAwd8bow==",
+-			"dev": true,
+-			"license": "BSD-2-Clause",
+-			"engines": {
+-				"node": ">=12"
+-			},
+-			"funding": {
+-				"url": "https://dotenvx.com"
+-			}
+-		},
+ 		"node_modules/driver.js": {
+ 			"version": "1.8.0",
+@@ -6202,30 +6001,4 @@
+ 			}
+ 		},
+-		"node_modules/giget": {
+-			"version": "1.2.5",
+-			"resolved": "https://registry.npmjs.org/giget/-/giget-1.2.5.tgz",
+-			"integrity": "sha512-r1ekGw/Bgpi3HLV3h1MRBIlSAdHoIMklpaQ3OQLFcRw9PwAj2rqigvIbg+dBUI51OxVI2jsEtDywDBjSiuf7Ug==",
+-			"dev": true,
+-			"license": "MIT",
+-			"dependencies": {
+-				"citty": "^0.1.6",
+-				"consola": "^3.4.0",
+-				"defu": "^6.1.4",
+-				"node-fetch-native": "^1.6.6",
+-				"nypm": "^0.5.4",
+-				"pathe": "^2.0.3",
+-				"tar": "^6.2.1"
+-			},
+-			"bin": {
+-				"giget": "dist/cli.mjs"
+-			}
+-		},
+-		"node_modules/giget/node_modules/pathe": {
+-			"version": "2.0.3",
+-			"resolved": "https://registry.npmjs.org/pathe/-/pathe-2.0.3.tgz",
+-			"integrity": "sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w==",
+-			"dev": true,
+-			"license": "MIT"
+-		},
+ 		"node_modules/github-from-package": {
+ 			"version": "0.0.0",
+@@ -6406,26 +6179,4 @@
+ 			}
+ 		},
+-		"node_modules/handlebars": {
+-			"version": "4.7.10",
+-			"resolved": "https://registry.npmjs.org/handlebars/-/handlebars-4.7.10.tgz",
+-			"integrity": "sha512-P5VJMVM7qgBn6vjXMw8WG9uVI+ncf2pi72j4de4yz5ZULLj2RGqLYaKOYGsgyrViQ0tePOVlN1tDCCXXtFqXKg==",
+-			"dev": true,
+-			"license": "MIT",
+-			"dependencies": {
+-				"minimist": "^1.2.8",
+-				"neo-async": "^2.6.2",
+-				"source-map": "^0.6.1",
+-				"wordwrap": "^1.0.0"
+-			},
+-			"bin": {
+-				"handlebars": "bin/handlebars"
+-			},
+-			"engines": {
+-				"node": ">=0.4.7"
+-			},
+-			"optionalDependencies": {
+-				"uglify-js": "^3.1.4"
+-			}
+-		},
+ 		"node_modules/hard-rejection": {
+ 			"version": "2.1.0",
+@@ -7099,5 +6850,5 @@
+ 			"resolved": "https://registry.npmjs.org/jiti/-/jiti-1.21.7.tgz",
+ 			"integrity": "sha512-/imKNG4EbWNrVjoNC/1H5/9GFy+tqjGBHCaSsN+P2RnPqjsLmv6UD3Ej+Kj8nBWaRAwyk7kK5ZUc+OEatnTR3A==",
+-			"devOptional": true,
++			"dev": true,
+ 			"license": "MIT",
+ 			"bin": {
+@@ -7135,4 +6886,5 @@
+ 			],
+ 			"license": "MIT",
++			"peer": true,
+ 			"dependencies": {
+ 				"argparse": "^2.0.1"
+@@ -7522,14 +7274,4 @@
+ 			}
+ 		},
+-		"node_modules/kleur": {
+-			"version": "4.1.5",
+-			"resolved": "https://registry.npmjs.org/kleur/-/kleur-4.1.5.tgz",
+-			"integrity": "sha512-o+NO+8WrRiQEE4/7nwRJhN1HWpVmJm511pBHUxPLtp0BUISzlBplORYSmTclCnJvQq2tKu/sgl3xVpkc7ZWuQQ==",
+-			"devOptional": true,
+-			"license": "MIT",
+-			"engines": {
+-				"node": ">=6"
+-			}
+-		},
+ 		"node_modules/layout-base": {
+ 			"version": "1.0.2",
+@@ -7779,4 +7521,5 @@
+ 				"arm64"
+ 			],
++			"dev": true,
+ 			"license": "MPL-2.0",
+ 			"optional": true,
+@@ -7799,4 +7542,5 @@
+ 				"arm64"
+ 			],
++			"dev": true,
+ 			"license": "MPL-2.0",
+ 			"optional": true,
+@@ -7819,4 +7563,5 @@
+ 				"x64"
+ 			],
++			"dev": true,
+ 			"license": "MPL-2.0",
+ 			"optional": true,
+@@ -7839,4 +7584,5 @@
+ 				"x64"
+ 			],
++			"dev": true,
+ 			"license": "MPL-2.0",
+ 			"optional": true,
+@@ -7859,4 +7605,5 @@
+ 				"arm"
+ 			],
++			"dev": true,
+ 			"license": "MPL-2.0",
+ 			"optional": true,
+@@ -7879,4 +7626,5 @@
+ 				"arm64"
+ 			],
++			"dev": true,
+ 			"license": "MPL-2.0",
+ 			"optional": true,
+@@ -7899,4 +7647,5 @@
+ 				"arm64"
+ 			],
++			"dev": true,
+ 			"license": "MPL-2.0",
+ 			"optional": true,
+@@ -7919,4 +7668,5 @@
+ 				"x64"
+ 			],
++			"dev": true,
+ 			"license": "MPL-2.0",
+ 			"optional": true,
+@@ -7939,4 +7689,5 @@
+ 				"x64"
+ 			],
++			"dev": true,
+ 			"license": "MPL-2.0",
+ 			"optional": true,
+@@ -7959,4 +7710,5 @@
+ 				"arm64"
+ 			],
++			"dev": true,
+ 			"license": "MPL-2.0",
+ 			"optional": true,
+@@ -7979,4 +7731,5 @@
+ 				"x64"
+ 			],
++			"dev": true,
+ 			"license": "MPL-2.0",
+ 			"optional": true,
+@@ -9272,24 +9025,4 @@
+ 			"optional": true
+ 		},
+-		"node_modules/mlly": {
+-			"version": "1.8.0",
+-			"resolved": "https://registry.npmjs.org/mlly/-/mlly-1.8.0.tgz",
+-			"integrity": "sha512-l8D9ODSRWLe2KHJSifWGwBqpTZXIXTeo8mlKjY+E2HAakaTeNpqAyBZ8GSqLzHgw4XmHmC8whvpjJNMbFZN7/g==",
+-			"dev": true,
+-			"license": "MIT",
+-			"dependencies": {
+-				"acorn": "^8.15.0",
+-				"pathe": "^2.0.3",
+-				"pkg-types": "^1.3.1",
+-				"ufo": "^1.6.1"
+-			}
+-		},
+-		"node_modules/mlly/node_modules/pathe": {
+-			"version": "2.0.3",
+-			"resolved": "https://registry.npmjs.org/pathe/-/pathe-2.0.3.tgz",
+-			"integrity": "sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w==",
+-			"dev": true,
+-			"license": "MIT"
+-		},
+ 		"node_modules/monaco-editor": {
+ 			"name": "@codingame/monaco-vscode-editor-api",
+@@ -9434,11 +9167,4 @@
+ 			"license": "MIT"
+ 		},
+-		"node_modules/neo-async": {
+-			"version": "2.6.2",
+-			"resolved": "https://registry.npmjs.org/neo-async/-/neo-async-2.6.2.tgz",
+-			"integrity": "sha512-Yd3UES5mWCSqR+qNT93S3UoYUkqAZ9lLg8a7g9rimsWmYGK8cVToA4/sF3RrshdyV3sAGMXVUmpMYOw+dLpOuw==",
+-			"dev": true,
+-			"license": "MIT"
+-		},
+ 		"node_modules/ngraph.events": {
+ 			"version": "1.4.0",
+@@ -9487,11 +9213,4 @@
+ 			}
+ 		},
+-		"node_modules/node-fetch-native": {
+-			"version": "1.6.7",
+-			"resolved": "https://registry.npmjs.org/node-fetch-native/-/node-fetch-native-1.6.7.tgz",
+-			"integrity": "sha512-g9yhqoedzIUm0nTnTqAQvueMPVOuIY16bqgAJJC8XOOubYFNwz6IER9qs0Gq2Xd0+CecCKFjtdDTMA4u4xG06Q==",
+-			"dev": true,
+-			"license": "MIT"
+-		},
+ 		"node_modules/node-gyp-build": {
+ 			"version": "4.1.1",
+@@ -9566,32 +9285,4 @@
+ 			}
+ 		},
+-		"node_modules/nypm": {
+-			"version": "0.5.4",
+-			"resolved": "https://registry.npmjs.org/nypm/-/nypm-0.5.4.tgz",
+-			"integrity": "sha512-X0SNNrZiGU8/e/zAB7sCTtdxWTMSIO73q+xuKgglm2Yvzwlo8UoC5FNySQFCvl84uPaeADkqHUZUkWy4aH4xOA==",
+-			"dev": true,
+-			"license": "MIT",
+-			"dependencies": {
+-				"citty": "^0.1.6",
+-				"consola": "^3.4.0",
+-				"pathe": "^2.0.3",
+-				"pkg-types": "^1.3.1",
+-				"tinyexec": "^0.3.2",
+-				"ufo": "^1.5.4"
+-			},
+-			"bin": {
+-				"nypm": "dist/cli.mjs"
+-			},
+-			"engines": {
+-				"node": "^14.16.0 || >=16.10.0"
+-			}
+-		},
+-		"node_modules/nypm/node_modules/pathe": {
+-			"version": "2.0.3",
+-			"resolved": "https://registry.npmjs.org/pathe/-/pathe-2.0.3.tgz",
+-			"integrity": "sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w==",
+-			"dev": true,
+-			"license": "MIT"
+-		},
+ 		"node_modules/object-assign": {
+ 			"version": "4.1.1",
+@@ -9638,11 +9329,4 @@
+ 			"license": "MIT"
+ 		},
+-		"node_modules/ohash": {
+-			"version": "1.1.6",
+-			"resolved": "https://registry.npmjs.org/ohash/-/ohash-1.1.6.tgz",
+-			"integrity": "sha512-TBu7PtV8YkAZn0tSxobKY2n2aAQva936lhRrj6957aDaCf9IEtqsKbgMzXE/F/sjqYOwmrukeORHNLe5glk7Cg==",
+-			"dev": true,
+-			"license": "MIT"
+-		},
+ 		"node_modules/ol": {
+ 			"version": "7.5.2",
+@@ -10018,11 +9702,4 @@
+ 			}
+ 		},
+-		"node_modules/pathe": {
+-			"version": "1.1.2",
+-			"resolved": "https://registry.npmjs.org/pathe/-/pathe-1.1.2.tgz",
+-			"integrity": "sha512-whLdWMYL2TwI08hn8/ZqAbrVemu0LNaNNJZX73O6qaIdCTfXutsLhMkjdENX0qhsQ9uIimo4/aQOmXkoon2nDQ==",
+-			"dev": true,
+-			"license": "MIT"
+-		},
+ 		"node_modules/pbf": {
+ 			"version": "3.2.1",
+@@ -10051,11 +9728,4 @@
+ 			}
+ 		},
+-		"node_modules/perfect-debounce": {
+-			"version": "1.0.0",
+-			"resolved": "https://registry.npmjs.org/perfect-debounce/-/perfect-debounce-1.0.0.tgz",
+-			"integrity": "sha512-xCy9V055GLEqoFaHoC1SoLIaLmWctgCUaBaWxDZ7/Zx4CTyX7cJQLJOok/orfjZAh9kEYpjJa4d0KcJmCbctZA==",
+-			"dev": true,
+-			"license": "MIT"
+-		},
+ 		"node_modules/picocolors": {
+ 			"version": "1.1.1",
+@@ -10098,23 +9768,4 @@
+ 			}
+ 		},
+-		"node_modules/pkg-types": {
+-			"version": "1.3.1",
+-			"resolved": "https://registry.npmjs.org/pkg-types/-/pkg-types-1.3.1.tgz",
+-			"integrity": "sha512-/Jm5M4RvtBFVkKWRu2BLUTNP8/M2a+UwuAX+ae4770q1qVGtfjG+WTCupoZixokjmHiry8uI+dlY8KXYV5HVVQ==",
+-			"dev": true,
+-			"license": "MIT",
+-			"dependencies": {
+-				"confbox": "^0.1.8",
+-				"mlly": "^1.7.4",
+-				"pathe": "^2.0.1"
+-			}
+-		},
+-		"node_modules/pkg-types/node_modules/pathe": {
+-			"version": "2.0.3",
+-			"resolved": "https://registry.npmjs.org/pathe/-/pathe-2.0.3.tgz",
+-			"integrity": "sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w==",
+-			"dev": true,
+-			"license": "MIT"
+-		},
+ 		"node_modules/playwright": {
+ 			"version": "1.57.0",
+@@ -11213,15 +10864,4 @@
+ 			}
+ 		},
+-		"node_modules/rc9": {
+-			"version": "2.1.2",
+-			"resolved": "https://registry.npmjs.org/rc9/-/rc9-2.1.2.tgz",
+-			"integrity": "sha512-btXCnMmRIBINM2LDZoEmOogIZU7Qe7zn4BpomSKZ/ykbLObuBdvG+mFq11DL6fjH1DRwHhrlgtYWG96bJiC7Cg==",
+-			"dev": true,
+-			"license": "MIT",
+-			"dependencies": {
+-				"defu": "^6.1.4",
+-				"destr": "^2.0.3"
+-			}
+-		},
+ 		"node_modules/read-cache": {
+ 			"version": "1.0.0",
+@@ -11642,7 +11282,7 @@
+ 		},
+ 		"node_modules/runed": {
+-			"version": "0.36.0",
+-			"resolved": "https://registry.npmjs.org/runed/-/runed-0.36.0.tgz",
+-			"integrity": "sha512-CK84KPwAausPQEyWF9t6miCuNW5isAKPMswDsz7jhdueiZZ9du/UrgWc/aggLts8QuppT8KucryrHDFBAqk9Ww==",
++			"version": "0.38.0",
++			"resolved": "https://registry.npmjs.org/runed/-/runed-0.38.0.tgz",
++			"integrity": "sha512-FHFj57uf23ORgObMisLloEsFSqP2TMzu7aGmbZSpX9NgVw1+HGoOnKTPuS4vZJ3Rk2QuFoLjt3osXAQdbMfgOw==",
+ 			"funding": [
+ 				"https://github.com/sponsors/huntabyte",
+@@ -11656,5 +11296,5 @@
+ 			},
+ 			"peerDependencies": {
+-				"@sveltejs/kit": "^2.21.0",
++				"@sveltejs/kit": "^3.0.0",
+ 				"svelte": "^5.7.0",
+ 				"zod": "^4.1.0"
+@@ -11756,11 +11396,4 @@
+ 			}
+ 		},
+-		"node_modules/set-cookie-parser": {
+-			"version": "3.0.1",
+-			"resolved": "https://registry.npmjs.org/set-cookie-parser/-/set-cookie-parser-3.0.1.tgz",
+-			"integrity": "sha512-n7Z7dXZhJbwuAHhNzkTti6Aw9QDDjZtm3JTpTGATIdNzdQz5GuFs22w90BcvF4INfnrL5xrX3oGsuqO5Dx3A1Q==",
+-			"devOptional": true,
+-			"license": "MIT"
+-		},
+ 		"node_modules/setimmediate": {
+ 			"version": "1.0.5",
+@@ -12007,14 +11640,4 @@
+ 			}
+ 		},
+-		"node_modules/source-map": {
+-			"version": "0.6.1",
+-			"resolved": "https://registry.npmjs.org/source-map/-/source-map-0.6.1.tgz",
+-			"integrity": "sha512-UjgapumWlbMhkBgzT7Ykc5YXUT46F0iKu8SGXq0bcwP5dz/h0Plj6enJqjz1Zbq2l5WaqYnrVbwWOWMyF3F47g==",
+-			"dev": true,
+-			"license": "BSD-3-Clause",
+-			"engines": {
+-				"node": ">=0.10.0"
+-			}
+-		},
+ 		"node_modules/source-map-js": {
+ 			"version": "1.3.0",
+@@ -12554,20 +12177,20 @@
+ 		},
+ 		"node_modules/svelte": {
+-			"version": "5.57.0",
+-			"resolved": "https://registry.npmjs.org/svelte/-/svelte-5.57.0.tgz",
+-			"integrity": "sha512-NdbDn7fl4be1ViUG0oq/lvG6OZy3oENolV2ONjiqqsfVoeAfzaQAKUcEX3MrQod/Bebv1PgwET9rfXhgn9s4Kg==",
++			"version": "5.57.1",
++			"resolved": "https://registry.npmjs.org/svelte/-/svelte-5.57.1.tgz",
++			"integrity": "sha512-Uqj49lWKB+iSSnneuwiYYJ7MZgkB+eXr0LXBhv4uDuAkXqnWmq65Sxflfvp0Lc6MdKjMUxGaeOKWJqz5SNiVIA==",
+ 			"license": "MIT",
+ 			"dependencies": {
+-				"@jridgewell/remapping": "^2.3.4",
+-				"@jridgewell/sourcemap-codec": "^1.5.0",
+-				"@sveltejs/acorn-typescript": "^1.0.10",
+-				"@types/estree": "^1.0.5",
+-				"acorn": "^8.12.1",
++				"@jridgewell/remapping": "^2.3.5",
++				"@jridgewell/sourcemap-codec": "^1.6.0",
++				"@sveltejs/acorn-typescript": "^1.0.13",
++				"@types/estree": "^1.0.9",
++				"acorn": "^8.18.0",
+ 				"aria-query": "5.3.1",
+ 				"axobject-query": "^4.1.0",
+ 				"clsx": "^2.1.1",
+-				"devalue": "^5.8.1",
++				"devalue": "^5.9.2",
+ 				"esm-env": "^1.2.1",
+-				"esrap": "^2.2.12",
++				"esrap": "^2.3.6",
+ 				"is-reference": "^3.0.3",
+ 				"locate-character": "^3.0.0",
+@@ -12729,7 +12352,7 @@
+ 		},
+ 		"node_modules/svelte-preprocess": {
+-			"version": "6.0.3",
+-			"resolved": "https://registry.npmjs.org/svelte-preprocess/-/svelte-preprocess-6.0.3.tgz",
+-			"integrity": "sha512-PLG2k05qHdhmRG7zR/dyo5qKvakhm8IJ+hD2eFRQmMLHp7X3eJnjeupUtvuRpbNiF31RjVw45W+abDwHEmP5OA==",
++			"version": "6.0.4",
++			"resolved": "https://registry.npmjs.org/svelte-preprocess/-/svelte-preprocess-6.0.4.tgz",
++			"integrity": "sha512-tevT2/vapolduA23Gp3pFr6qkKakh6TYtXKvWXNaZK67ho9sfV9OSRYb4xsZJsXX7QwtEdpiR63Vbae60rS1qg==",
+ 			"dev": true,
+ 			"hasInstallScript": true,
+@@ -12749,5 +12372,5 @@
+ 				"sugarss": "^2.0.0 || ^3.0.0 || ^4.0.0",
+ 				"svelte": "^4.0.0 || ^5.0.0-next.100 || ^5.0.0",
+-				"typescript": "^5.0.0"
++				"typescript": "^5.0.0 || ^6.0.0"
+ 			},
+ 			"peerDependenciesMeta": {
+@@ -12802,4 +12425,10 @@
+ 			}
+ 		},
++		"node_modules/svelte/node_modules/@types/estree": {
++			"version": "1.0.11",
++			"resolved": "https://registry.npmjs.org/@types/estree/-/estree-1.0.11.tgz",
++			"integrity": "sha512-YBdNe5JcjYR0sPhJW1QIeRCmI11YhYvaRuGCs9+WCeTTb+Yhb2BE2XMe5/wAqF10FK5g3+q1PDhQABfT7aX0gg==",
++			"license": "MIT"
++		},
+ 		"node_modules/svelte/node_modules/esrap": {
+ 			"version": "2.3.7",
+@@ -12820,7 +12449,7 @@
+ 		},
+ 		"node_modules/svelte2tsx": {
+-			"version": "0.7.49",
+-			"resolved": "https://registry.npmjs.org/svelte2tsx/-/svelte2tsx-0.7.49.tgz",
+-			"integrity": "sha512-dMX/KwCAF70PE32WJo9qvUkAkOBy66Rl3TP3pExEa/pEtqMW1WT1AeUj/Hcjpf0hKbFYjnkQendMaZnLN/oF0g==",
++			"version": "0.7.55",
++			"resolved": "https://registry.npmjs.org/svelte2tsx/-/svelte2tsx-0.7.55.tgz",
++			"integrity": "sha512-JWzgeM3lqySRNfqcsesvVEh8LhTWBxQJ9RMjzJ+VepdmXtVnNd0SbtGctG6+/fbHq0N6mhwSd823gszw9JHeGQ==",
+ 			"dev": true,
+ 			"license": "MIT",
+@@ -12831,5 +12460,5 @@
+ 			"peerDependencies": {
+ 				"svelte": "^3.55 || ^4.0.0-next.0 || ^4.0 || ^5.0.0-next.0",
+-				"typescript": "^4.9.4 || ^5.0.0"
++				"typescript": "^4.9.4 || ^5.0.0 || ^6.0.0"
+ 			}
+ 		},
+@@ -13127,11 +12756,4 @@
+ 			"license": "MIT"
+ 		},
+-		"node_modules/tinyexec": {
+-			"version": "0.3.2",
+-			"resolved": "https://registry.npmjs.org/tinyexec/-/tinyexec-0.3.2.tgz",
+-			"integrity": "sha512-KQQR9yN7R5+OSwaK0XQoj22pwHoTlgYqmUscPYoknOoWCWfj/5/ABTMRi69FrKU5ffPVh5QcFikpWJI/P1ocHA==",
+-			"dev": true,
+-			"license": "MIT"
+-		},
+ 		"node_modules/tinyglobby": {
+ 			"version": "0.2.17",
+@@ -13321,8 +12943,8 @@
+ 		},
+ 		"node_modules/typescript": {
+-			"version": "5.9.3",
+-			"resolved": "https://registry.npmjs.org/typescript/-/typescript-5.9.3.tgz",
+-			"integrity": "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==",
+-			"devOptional": true,
++			"version": "6.0.3",
++			"resolved": "https://registry.npmjs.org/typescript/-/typescript-6.0.3.tgz",
++			"integrity": "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw==",
++			"dev": true,
+ 			"license": "Apache-2.0",
+ 			"bin": {
+@@ -13334,25 +12956,4 @@
+ 			}
+ 		},
+-		"node_modules/ufo": {
+-			"version": "1.6.1",
+-			"resolved": "https://registry.npmjs.org/ufo/-/ufo-1.6.1.tgz",
+-			"integrity": "sha512-9a4/uxlTWJ4+a5i0ooc1rU7C7YOw3wT+UGqdeNNHWnOF9qcMBgLRS+4IYUqbczewFx4mLEig6gawh7X6mFlEkA==",
+-			"dev": true,
+-			"license": "MIT"
+-		},
+-		"node_modules/uglify-js": {
+-			"version": "3.19.3",
+-			"resolved": "https://registry.npmjs.org/uglify-js/-/uglify-js-3.19.3.tgz",
+-			"integrity": "sha512-v3Xu+yuwBXisp6QYTcH4UbH+xYJXqnq2m/LtQVWKWzYc1iehYnLixoQDN9FH6/j9/oybfd6W9Ghwkl8+UMKTKQ==",
+-			"dev": true,
+-			"license": "BSD-2-Clause",
+-			"optional": true,
+-			"bin": {
+-				"uglifyjs": "bin/uglifyjs"
+-			},
+-			"engines": {
+-				"node": ">=0.8.0"
+-			}
+-		},
+ 		"node_modules/undici": {
+ 			"version": "8.12.2",

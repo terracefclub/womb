@@ -1,0 +1,110 @@
+--- a/backend/Cargo.toml
++++ b/backend/Cargo.toml
+@@ -232,6 +232,8 @@
+    "windmill-git-sync/all_sqlx_features"]
+
+ [patch.crates-io]
++deno_fetch = { path = "vendor/deno_fetch-0.283.0" }
++deno_net = { path = "vendor/deno_net-0.251.0" }
+ # v0.8.6 plus the two fixes below and two `#[sqlx::test]`-only changes, both set in .cargo/config.toml:
+ # `SQLX_TEST_TEMPLATE` clones each test database from a template migrated once per migration
+ # set instead of migrating it per test, and `SQLX_TEST_MAX_CONNECTIONS` lifts the cap on the
+@@ -523,7 +525,7 @@
+ php-parser-rs = { git = "https://github.com/php-rust-tools/parser", rev = "ec4cb411dec09450946ef57920b7ffced7f6495d" }
+ cron = "^0"
+ # Feature-trimmed: only plain lookups through the system resolver.
+-hickory-resolver = { version = "0.25.2", default-features = false, features = ["system-config", "tokio"] }
++hickory-resolver = { version = "=0.26.4", default-features = false, features = ["system-config", "tokio"] }
+ mail-send = { version = "0.4.0", features = ["builder"], default-features=false }
+ urlencoding = "^2"
+ quick-xml = { version = "^0.37", features = ["serialize"] }
+@@ -561,12 +563,12 @@
+ # must equal it). A bump moves all of them at once.
+ # deno_ast is independent of that set and stays at 0.51.0: a newer one pulls
+ # swc_common 17, which would force bumping every swc_* pin the parsers use.
+-deno_fetch = "0.283.0"
++deno_fetch = "=0.283.0"
+ deno_tls = "0.246.0"
+ deno_webidl = "0.259.0"
+ deno_web = "0.290.0"
+ deno_crypto = "0.273.0"
+-deno_net = "0.251.0"
++deno_net = "=0.251.0"
+ deno_core = "0.412.0"
+ deno_ast = { version = "=0.51.0", features = ["transpiling"] }
+ deno_permissions = "0.118.0"
+--- a/backend/windmill-api-settings/src/email_domain_check.rs
++++ b/backend/windmill-api-settings/src/email_domain_check.rs
+@@ -5,8 +5,7 @@
+
+ use axum::{extract::Path, Extension, Json};
+ use hickory_resolver::{
+-    proto::{op::ResponseCode, ProtoErrorKind},
+-    ResolveError, TokioResolver,
++    proto::rr::RData, TokioResolver,
+ };
+ use serde::{Deserialize, Serialize};
+ use tokio::{
+@@ -74,7 +73,8 @@
+     };
+     let resolver = TokioResolver::builder_tokio()
+         .map_err(|e| Error::internal_err(format!("Could not read the DNS configuration: {e}")))?
+-        .build();
++        .build()
++        .map_err(|e| Error::internal_err(format!("Could not initialize the DNS resolver: {e}")))?;
+     let (mx_step, host) = mx_step(&resolver, &domain).await;
+     steps.push(mx_step);
+     if let Some(host) = host {
+@@ -106,18 +106,6 @@
+     Some(CheckStep::new("Receiving emails", status, message))
+ }
+
+-/// Whether the DNS answered that there is no such record. hickory reports a resolver failure
+-/// (SERVFAIL, REFUSED) as "no records found" too, told apart by the response code only.
+-fn is_absent(e: &ResolveError) -> bool {
+-    matches!(
+-        e.proto().map(|e| e.kind()),
+-        Some(ProtoErrorKind::NoRecordsFound {
+-            response_code: ResponseCode::NoError | ResponseCode::NXDomain,
+-            ..
+-        })
+-    )
+-}
+-
+ /// The MX step, and the host senders try first.
+ async fn mx_step(resolver: &TokioResolver, domain: &str) -> (CheckStep, Option<String>) {
+     const LABEL: &str = "MX record";
+@@ -125,16 +113,20 @@
+     let records = match resolver.mx_lookup(format!("{domain}.")).await {
+         Ok(mx) => {
+             let mut records = mx
++                .answers()
+                 .iter()
+-                .map(|mx| {
+-                    let host = mx.exchange().to_ascii();
+-                    (mx.preference(), host.trim_end_matches('.').to_string())
++                .filter_map(|record| match &record.data {
++                    RData::MX(mx) => {
++                        let host = mx.exchange.to_ascii();
++                        Some((mx.preference, host.trim_end_matches('.').to_string()))
++                    }
++                    _ => None,
+                 })
+                 .collect::<Vec<_>>();
+             records.sort();
+             records
+         }
+-        Err(e) if is_absent(&e) => vec![],
++        Err(e) if e.is_no_records_found() => vec![],
+         Err(e) => {
+             let message = format!("Could not look up the MX record of {domain}: {e}");
+             return (CheckStep::new(LABEL, CheckStatus::Warning, message), None);
+@@ -185,7 +177,7 @@
+     }
+     let addrs = match resolver.lookup_ip(format!("{host}.")).await {
+         Ok(ips) => ips.iter().map(|ip| (ip, 25).into()).collect::<Vec<_>>(),
+-        Err(e) if is_absent(&e) => {
++        Err(e) if e.is_no_records_found() => {
+             let message = format!(
+                 "{host} does not resolve to an address. Add an A or CNAME record for it at your \
+                  DNS provider."

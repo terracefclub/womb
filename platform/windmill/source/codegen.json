@@ -1,0 +1,13 @@
+{
+  "name": "windmill-legacy-openapi-codegen",
+  "version": "1.917.0",
+  "private": true,
+  "dependencies": {
+    "@hey-api/openapi-ts": "0.43.2",
+    "typescript": "5.9.3"
+  },
+  "overrides": {
+    "handlebars": "4.7.10",
+    "tar": "8.0.2"
+  }
+}

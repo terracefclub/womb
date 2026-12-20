@@ -1,0 +1,192 @@
+let
+  nixpkgs = builtins.fetchTree {
+    type = "github";
+    owner = "nixos";
+    repo = "nixpkgs";
+    rev = "a349d4b3ce421fa2a68b233bf13609665ebf0884";
+    narHash = "sha256-CiN1yJeCXmymj87irCF6TEvUCqZU7dRwN0C91bQ5t/Y=";
+  };
+  pkgs = import nixpkgs {
+    system = "x86_64-linux";
+    config = {};
+    overlays = [];
+  };
+  version = "1.917.0";
+  rev = "e7fdc4a6f7c4afaa993f59f17353252bf4b647e3";
+  denoCrate = name: version: hash: changes:
+    pkgs.applyPatches {
+      src = pkgs.fetchurl {
+        name = "${name}-${version}.tar.gz";
+        url = "https://static.crates.io/crates/${name}/${name}-${version}.crate";
+        inherit hash;
+      };
+      patches = map (change: ./patches + "/${name}-${version}-${change}.patch") changes;
+    };
+  fetch = denoCrate "deno_fetch" "0.283.0" "sha256-IOeS921F4gz28a1GFXu+GgqJWm8J7E2ZsJEREr6OBeM=" ["hickory" "rustls"];
+  net = denoCrate "deno_net" "0.251.0" "sha256-GboCFS2XjzDi61+NB0s0M2P1PLE2S1wwSzF22pFqBsA=" ["hickory"];
+  tls = denoCrate "deno_tls" "0.246.0" "sha256-Yin3oARBsqy/f65Y3RS97Q6DXyEmU0Agg0MIJuZA+Z0=" ["rustls"];
+  src = pkgs.applyPatches {
+    name = "source";
+    src = pkgs.fetchurl {
+      name = "windmill-${rev}.tar.gz";
+      url = "https://codeload.github.com/windmill-labs/windmill/tar.gz/${rev}";
+      hash = "sha256-hwIIf83sbnX7ShOehmXSm4uRf8y/chLiJetbhRFL1kQ=";
+    };
+    patches = [
+      ./patches/backend-candle-1.917.0.patch
+      ./patches/aws-both-candidate3.patch
+      ./patches/postgres-native-tls-coverage-candidate4.patch
+      ./patches/frontend-npm-security-1.917.0.patch
+      ./patches/frontend-tar8-from-candidate2.patch
+      ./patches/yaml-ng-dual-lock-after-postgres.patch
+      ./patches/windmill-tls.patch
+      ./patches/windmill-hickory.patch
+      ./patches/upgrade-cargo-lock.patch
+      ./patches/windmill-rustls.patch
+      ./patches/upgrade-rustls-lock.patch
+      ./patches/kit3.patch
+      ./patches/upgrade-npm-lock.patch
+      ./patches/upgrade-web-tools.patch
+      ./patches/upgrade-ui-deps.patch
+    ];
+    postPatch = ''
+      mkdir -p backend/vendor frontend/codegen
+      cp -R ${fetch} backend/vendor/deno_fetch-0.283.0
+      cp -R ${tls} backend/vendor/deno_tls-0.246.0
+      cp -R ${net} backend/vendor/deno_net-0.251.0
+      cp ${./codegen.json} frontend/codegen/package.json
+      cp ${./codegen-lock.json} frontend/codegen/package-lock.json
+    '';
+  };
+  npmDepsHash = "sha256-vFahbKv88LENjX5+EGyQeL4jHfAXzUwV5C/37CIEIp4=";
+  cargoHash = "sha256-8EFSvmmGrgCOv4CQ5L+S4qQg0IuQf8dQnC0GeyWkOxk=";
+  npmDeps = pkgs.fetchNpmDeps {
+    inherit src;
+    name = "terrace-windmill-ui-${version}-npm-deps";
+    sourceRoot = "source/frontend";
+    hash = npmDepsHash;
+  };
+  codegen = pkgs.buildNpmPackage {
+    pname = "windmill-codegen";
+    inherit version src;
+    sourceRoot = "source/frontend/codegen";
+    npmDepsHash = "sha256-1Tu5SDTt4+c+cCsW9NMhb4ZKBzQscVk4zYAdAKTU+44=";
+    npmFlags = ["--ignore-scripts"];
+    dontNpmBuild = true;
+    installPhase = ''
+      mkdir -p $out
+      cp -r node_modules "$out/"
+    '';
+  };
+  ui = pkgs.windmill.passthru.web-ui.overrideAttrs (_: {
+    inherit version src npmDepsHash npmDeps;
+    sourceRoot = "source/frontend";
+    preBuild = ''
+      ln -s ${codegen}/node_modules codegen/node_modules
+      substituteInPlace tsconfig.json --replace-fail './.svelte-kit/tsconfig.json' '$app/tsconfig' --replace-fail '["vite/client"]' '["vite/client", "$app/types"]'
+      substituteInPlace node_modules/svelte-preprocess/dist/autoProcess.js \
+        --replace-fail './transformers/''${name}`' './transformers/''${name}.js`'
+      # Kit 3 builds multiple environments from the same resolved config.
+      substituteInPlace vite.config.js \
+        --replace-fail 'if (ssr ||' "if (this.environment.name !== 'client' ||" \
+        --replace-fail 'if (!ssr && patched' "if (this.environment.name === 'client' && patched" \
+        --replace-fail 'if (ssr) return' "if (this.environment.name !== 'client') return"
+      # Kit 3 expects one named registry. Keep both upstream validators.
+      cat >src/params.ts <<'EOF'
+      import { isItemPath as itemPath } from './lib/itemPath.ts'
+      import { isWorkspaceId as workspaceId } from './lib/utils/workspaceId.ts'
+      export const params = { itemPath, workspaceId }
+      EOF
+      npm run generate-backend-client
+      node_modules/.bin/svelte-kit sync
+    '';
+    # The separately published raw-app editor is not part of this source.
+    installPhase = ''
+      runHook preInstall
+      mkdir -p "$out/share"
+      mv build "$out/share/windmill-frontend"
+      test -f "$out/share/windmill-frontend/200.html"
+      test ! -e "$out/share/windmill-frontend/ui_builder"
+      test ! -e "$out/share/windmill-frontend/static/ui_builder"
+      runHook postInstall
+    '';
+    postUnpack = ''
+      cp ${src}/openflow.openapi.yaml .
+    '';
+  });
+  features = ["http_trigger" "oauth2" "openidconnect" "postgres_trigger" "python" "quickjs" "run_inline" "sqlx" "static_frontend" "zip"];
+  # Cargo metadata evaluates the whole workspace. Qualify Windmill's
+  # features so unrelated packages with hidden optional deps stay untouched.
+  auditCargo = pkgs.cargo-auditable-cargo-wrapper.override {
+    cargo-auditable = pkgs.cargo-auditable.overrideAttrs (old: {
+      postPatch =
+        (old.postPatch or "")
+        + ''
+          substituteInPlace cargo-auditable/src/collect_audit_data.rs \
+            --replace-fail 'let owned_features: Vec<String> = features.iter().map(|s| s.to_string()).collect();' \
+              'let owned_features: Vec<String> = features.iter().map(|s| {
+                  if std::env::var("CARGO_PKG_NAME").as_deref() == Ok("windmill") {
+                      format!("windmill/{s}")
+                  } else {
+                      s.to_string()
+                  }
+              }).collect();'
+        '';
+    });
+  };
+  app = pkgs.windmill.overrideAttrs (old: {
+    inherit version src cargoHash;
+    sourceRoot = "source/backend";
+    nativeBuildInputs = [auditCargo] ++ old.nativeBuildInputs;
+    cargoBuildFlags = ["-p" "windmill" "--locked"];
+    # cargo-auditable also resolves metadata for workspace members.
+    cargoBuildFeatures = map (feature: "windmill/${feature}") features;
+    cargoCheckFeatures = features;
+    env =
+      (removeAttrs old.env ["RUSTY_V8_ARCHIVE"])
+      // {
+        FRONTEND_BUILD_DIR = "${ui}/share/windmill-frontend";
+        CARGO_PROFILE_RELEASE_LTO = "false";
+        CARGO_PROFILE_RELEASE_DEBUG = "0";
+        CARGO_PROFILE_RELEASE_OPT_LEVEL = "1";
+      };
+    postFixup = ''
+      wrapProgram "$out/bin/windmill" \
+        --prefix PATH : ${pkgs.lib.makeBinPath [pkgs.python312 pkgs.coreutils pkgs.procps]} \
+        --set PYTHON_PATH "${pkgs.python312}/bin/python3" \
+        --set BUN_PATH "${pkgs.bun}/bin/bun" \
+        --set FLOCK_PATH "${pkgs.util-linux}/bin/flock" \
+        --set UV_PATH "${pkgs.uv}/bin/uv" \
+        --set BASH_PATH "${pkgs.bash}/bin/bash"
+    '';
+    postPatch =
+      builtins.replaceStrings [old.version] [version] old.postPatch
+      + ''
+        # Do not return the SPA shell for missing raw-app builder documents.
+        substituteInPlace windmill-api/src/static_assets.rs \
+          --replace-fail 'if path.starts_with("api/") {' \
+          'if path.starts_with("api/") || path.starts_with("ui_builder/") || path.starts_with("static/ui_builder/") || path.starts_with("apps_raw/edit/") || path == "apps_raw/add" {'
+      '';
+    passthru = old.passthru // {web-ui = ui;};
+  });
+in {
+  inherit app ui src npmDeps codegen version rev auditCargo;
+  image = import ./image.nix {inherit pkgs app version rev;};
+  cargoDeps = app.cargoDeps;
+  extractor = pkgs.rust-audit-info;
+  wasm = pkgs.buildNpmPackage {
+    pname = "windmill-frontend-wasm-evidence";
+    inherit version src npmDepsHash npmDeps;
+    sourceRoot = "source/frontend";
+    npmFlags = ["--ignore-scripts"];
+    dontNpmBuild = true;
+    installPhase = let
+      command = "${pkgs.python3}/bin/python3 -B ${../../../tools/wasm-provenance.py}";
+    in ''
+      mkdir -p "$out"
+      ${command} inventory --lock package-lock.json --node-modules node_modules > "$out/inventory.json"
+      ${command} match --lock package-lock.json --inventory "$out/inventory.json" \
+        --build "${ui}/share/windmill-frontend" --expect-count 17 > "$out/match.json"
+    '';
+  };
+}
