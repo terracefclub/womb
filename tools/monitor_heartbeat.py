@@ -22,7 +22,8 @@ def _integer(value, minimum=0):
     return type(value) is int and minimum <= value <= 2**53 - 1
 
 
-def _validate_payload(payload, monitor, pair_run, not_before, expires_at, now):
+def validate_heartbeat_payload(payload):
+    """Validate the wire schema before accepting or transmitting a heartbeat."""
     if (
         type(payload) is not dict
         or payload.keys() != {"schema", "monitor", "pair_run", "sequence", "observed_at"}
@@ -30,12 +31,20 @@ def _validate_payload(payload, monitor, pair_run, not_before, expires_at, now):
         or type(payload["schema"]) is not int
         or not isinstance(payload["monitor"], str)
         or re.fullmatch(LABEL, payload["monitor"]) is None
-        or payload["monitor"] != monitor
-        or payload["pair_run"] != pair_run
-        or type(pair_run) is not str
-        or re.fullmatch(RUN, pair_run) is None
+        or type(payload["pair_run"]) is not str
+        or re.fullmatch(RUN, payload["pair_run"]) is None
         or not _integer(payload["sequence"], 1)
         or not _integer(payload["observed_at"], 1)
+    ):
+        raise HeartbeatError("heartbeat payload rejected")
+    return payload
+
+
+def _validate_payload(payload, monitor, pair_run, not_before, expires_at, now):
+    validate_heartbeat_payload(payload)
+    if (
+        payload["monitor"] != monitor
+        or payload["pair_run"] != pair_run
         or not _integer(not_before, 1)
         or not _integer(expires_at, not_before + 1)
         or not _integer(now, 1)

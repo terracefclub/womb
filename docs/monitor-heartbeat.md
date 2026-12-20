@@ -35,3 +35,6 @@ These tests cover fresh and stale heartbeats, missing state, pre-start and
 post-expiry behavior, late delivery, replay, scope mismatch, corruption and a
 simulated durable receiver write failure. They do not open a network listener
 or generate external alerts.
+
+For an independently hosted observer and checker, use the
+[mTLS heartbeat transport runbook](monitor-external.md#checker-heartbeat-across-hosts).
