@@ -74,6 +74,8 @@ def cycle(args, *, deadline, wall_deadline, monotonic=time.monotonic, wall=time.
                            monotonic=monotonic, wall=wall, timeout=timeout, stopped=stopped)
     collect = [sys.executable, "-B", str(COLLECT), "--monitor", args.monitor,
                "--state", str(args.state), "--scope", args.scope, "--config", str(args.probes)]
+    if getattr(args, "probe_only", False):
+        collect.append("--probe-only")
     if args.ca_file:
         collect.extend(("--ca-file", str(args.ca_file)))
     try:
@@ -84,7 +86,8 @@ def cycle(args, *, deadline, wall_deadline, monotonic=time.monotonic, wall=time.
     # Delivery runs even after an empty healthy cycle, so any existing pending
     # events are retried on every scheduled tick.
     delivery = [sys.executable, "-B", str(DELIVER), "--state", str(args.state),
-                "--monitor", args.monitor, "--source", "evaluate", "--config", str(args.delivery)]
+                "--monitor", args.monitor, "--source", "probe" if getattr(args, "probe_only", False) else "evaluate",
+                "--config", str(args.delivery)]
     try:
         delivered = invoke(delivery, 40)
         return collected and delivered.returncode == 0
@@ -145,6 +148,7 @@ def main(argv=None):
     parser.add_argument("--monitor", required=True)
     parser.add_argument("--state", required=True, type=Path)
     parser.add_argument("--scope", choices=("independent", "private"), required=True)
+    parser.add_argument("--probe-only", action="store_true", help="edge-only state; independent scope, edge-* monitor")
     parser.add_argument("--probes", required=True, type=Path)
     parser.add_argument("--delivery", required=True, type=Path)
     parser.add_argument("--ca-file", type=Path)
@@ -153,6 +157,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not 60 <= args.cadence <= MAX_CADENCE or not 1 <= args.expires_at <= 2**53 - 1:
         parser.error("cadence or expiry is outside its permitted bound")
+    if args.probe_only and (args.scope != "independent" or not args.monitor.startswith("edge-")):
+        parser.error("probe-only requires independent scope and an edge-* identity")
     try:
         info = args.state.parent.stat()
         canonical = args.state.resolve()
@@ -174,7 +180,7 @@ def main(argv=None):
         if fd is not None:
             os.close(fd)
         parser.error("another supervisor owns this monitor state")
-    if not HEALTH.is_file() or not os.access(HEALTH, os.X_OK):
+    if not args.probe_only and (not HEALTH.is_file() or not os.access(HEALTH, os.X_OK)):
         os.close(fd)
         parser.error("the observer must have terrace-production health installed; use a configured Terrace host")
     try:

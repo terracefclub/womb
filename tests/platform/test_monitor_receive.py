@@ -36,6 +36,17 @@ class ReceiverTest(unittest.TestCase):
             monitor="fixture", source="evaluate", database=self.database, **kwargs,
         )
 
+    def test_probe_envelope_rejects_private_host_and_watcher_subjects(self):
+        event = dict(self.events[1], event_id="edge-demo:probe:1", incident_id="edge-demo:probe:1")
+        for subject, reason in (("https/private/home", "https_failed"), ("host-health", "host_failed"),
+                                ("checker-heartbeat", "heartbeat_stale")):
+            body = json.dumps({"schema": 1, "monitor": "edge-demo", "source": "probe",
+                               "events": [dict(event, subject=subject, reason=reason)]}).encode()
+            with self.subTest(subject=subject), self.assertRaises(monitor_receive.ReceiveError):
+                monitor_receive.accept_once(body, "Bearer " + self.token.decode(), token=self.token,
+                                            monitor="edge-demo", source="probe", database=self.database)
+        self.assertFalse(self.database.exists())
+
     def test_exact_scope_commit_and_identical_retry_return_durable_receipt(self):
         expected = {"schema": 1, "durable": True,
                     "acceptedEventIds": [event["event_id"] for event in self.events]}
