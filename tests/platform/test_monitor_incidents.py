@@ -72,6 +72,50 @@ class IncidentTest(unittest.TestCase):
             "--heartbeat", self.evaluate_state, "--max-age", 60,
         )
 
+    def test_edge_state_rejects_host_and_private_inputs_and_preserves_original(self):
+        edge = ("evaluate", "--state", self.evaluate_state, "--monitor", "edge-demo",
+                "--probe", self.probe)
+        self.call(BASE, *edge, "--probe-only")
+        original = self.evaluate_state.read_bytes()
+        parsed = json.loads(original)
+        self.assertEqual(parsed["mode"], "probe")
+        self.assertEqual(set(parsed["subjects"]), {"https/origin/home", "probe-input"})
+        for flags in (("--health-exit", 0), ("--probe-only", "--capacity"),
+                      ("--probe-only", "--approval", self.approval)):
+            self.call(BASE + 1, *edge, *flags, expected_code=2)
+        self.probe.write_text(self.probe.read_text().replace("origin", "private"))
+        self.call(BASE + 1, *edge, "--probe-only", expected_code=2)
+        self.assertEqual(self.evaluate_state.read_bytes(), original)
+        for data in ({"subjects": ["https/private/home", "probe-input"]}, {"hold": []},
+                     {"subjects": ["host-health", "probe-input"]}, {"capacity": {}}):
+            with self.assertRaises(ValueError):
+                monitor_incidents.validate_state({**parsed, **data}, "probe", "edge-demo")
+
+    def test_existing_host_state_cannot_be_replaced_by_edge_or_drained_as_edge(self):
+        flags = ("--state", self.evaluate_state, "--monitor", "edge-existing")
+        self.call(BASE, "evaluate", *flags, "--probe", self.probe, "--health-exit", 1)
+        original = self.evaluate_state.read_bytes()
+        self.call(BASE, "evaluate", *flags, "--probe", self.probe, "--probe-only", expected_code=2)
+        self.call(BASE, "drain", *flags, "--source", "probe", expected_code=2)
+        self.assertEqual(self.evaluate_state.read_bytes(), original)
+
+    def test_watch_requires_selected_source_and_observes_stale_and_fresh_probe_state(self):
+        evaluate = ("evaluate", "--state", self.evaluate_state, "--monitor", "edge-demo",
+                    "--probe", self.probe, "--probe-only")
+        watch = ("watch", "--state", self.watch_state, "--monitor", "edge-demo",
+                 "--heartbeat", self.evaluate_state, "--max-age", 10, "--heartbeat-source", "probe")
+        self.call(BASE, *evaluate)
+        self.assertEqual(monitor_incidents.heartbeat_signal(self.evaluate_state, "edge-demo", 10, BASE),
+                         "heartbeat_missing_or_invalid")
+        self.assertEqual(self.call(BASE, *watch), [])
+        opened, = self.call(BASE + 10, *watch)
+        self.assertEqual(opened["reason"], "heartbeat_stale")
+        self.assertEqual(self.call(BASE + 11, *watch), [])
+        self.call(BASE + 12, *evaluate)
+        recovered, = self.call(BASE + 12, *watch)
+        self.assertEqual(recovered["phase"], "recovered")
+        self.assertEqual(recovered["incident_id"], opened["incident_id"])
+
     def test_independent_outage_recovery_and_reopen_has_no_duplicate_events(self):
         self.assertEqual(self.evaluate(BASE), [])
         self.probe_results(https="unexpected_status")

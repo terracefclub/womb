@@ -151,7 +151,7 @@ def _bounded_request(host, address, port, context, token, payload):
 
 
 def deliver_once(state, monitor, source, config):
-    if (not isinstance(source, str) or source not in {"evaluate", "watch"}
+    if (not isinstance(source, str) or source not in {"evaluate", "watch", "probe"}
             or not isinstance(monitor, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", monitor)):
         raise DeliveryError("monitor identity rejected")
     state = Path(state)
@@ -187,7 +187,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", required=True, type=Path)
     parser.add_argument("--monitor", required=True)
-    parser.add_argument("--source", required=True, choices=("evaluate", "watch"))
+    parser.add_argument("--source", required=True, choices=("evaluate", "watch", "probe"))
     parser.add_argument("--config", required=True, type=Path, help="private endpoint and bearer-file configuration")
     args = parser.parse_args(argv)
     try:

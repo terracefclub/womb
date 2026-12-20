@@ -34,17 +34,22 @@ def _scope(value):
     if (not isinstance(value, dict) or value.keys() != {"schema", "monitor", "source", "events"}
             or type(value["schema"]) is not int or value["schema"] != 1
             or not isinstance(value["monitor"], str) or not re.fullmatch(LABEL, value["monitor"])
-            or not isinstance(value["source"], str) or value["source"] not in {"evaluate", "watch"}
+            or not isinstance(value["source"], str) or value["source"] not in {"evaluate", "watch", "probe"}
             or not isinstance(value["events"], list) or not 1 <= len(value["events"]) <= MAX_EVENTS):
         raise ReceiveError("delivery envelope rejected")
     events = value["events"]
     subjects = set(incidents.WATCHER_SUBJECTS)
-    if value["source"] == "evaluate":
-        subjects = incidents.EVALUATOR_SUBJECTS | {incidents.capacity.SUBJECT}
+    if value["source"] in {"evaluate", "probe"}:
+        if value["source"] == "probe" and not value["monitor"].startswith("edge-"):
+            raise ReceiveError("invalid probe identity")
+        subjects = set(incidents.required_subjects(value["source"]))
+        if value["source"] == "evaluate":
+            subjects.add(incidents.capacity.SUBJECT)
+        allowed = len(subjects) + incidents.MAX_CHECKS
         for event in events:
-            if isinstance(event, dict) and incidents.matches(incidents.PROBE_SIGNAL, event.get("subject")):
+            if isinstance(event, dict) and incidents.matches(incidents.probe_pattern(value["source"]), event.get("subject")):
                 subjects.add(event["subject"])
-        if len(subjects) > len(incidents.EVALUATOR_SUBJECTS) + 1 + incidents.MAX_CHECKS:
+        if len(subjects) > allowed:
             raise ReceiveError("too many probe subjects")
     try:
         incidents.validate_events(events, value["source"], value["monitor"], subjects)
@@ -89,7 +94,7 @@ def accept_once(body, authorization, *, token, monitor, source, database):
     if not hmac.compare_digest(supplied, expected_token):
         raise ReceiveError("receiver authentication rejected")
     if (not isinstance(monitor, str) or not re.fullmatch(LABEL, monitor)
-            or not isinstance(source, str) or source not in {"evaluate", "watch"}):
+            or not isinstance(source, str) or source not in {"evaluate", "watch", "probe"}):
         raise ReceiveError("receiver scope rejected")
     if not isinstance(body, bytes) or not 1 <= len(body) <= MAX_BODY:
         raise ReceiveError("delivery body size rejected")

@@ -31,7 +31,7 @@ arguments or print them.
 
 The receiver contract is a JSON POST to
 `/v1/terrace-monitor/events`. The request body is
-`{"schema":1,"monitor":"...","source":"evaluate|watch","events":[...]}`.
+`{"schema":1,"monitor":"...","source":"evaluate|watch|probe","events":[...]}`.
 A successful response must be HTTP 200 with a bounded `Content-Length`, no
 transfer encoding, and exactly
 `{"schema":1,"durable":true,"acceptedEventIds":[<same ordered IDs>]}`.
@@ -50,6 +50,13 @@ synced. The token, monitor and source are fixed for that endpoint; requests with
 another scope are refused. Repeated IDs with identical content return the same
 receipt without another row. A repeated ID with changed content rejects the
 whole batch without committing new rows.
+
+Enroll a probe-only observer with an `edge-` monitor label and
+`source="probe"` on the receiver. Issue a dedicated bearer token for that
+monitor and source. Use a separate local state and delivery configuration
+from the host-health and watcher sources. The cadence wrapper selects
+`probe` automatically with `--probe-only`. For a one-shot delivery,
+pass `--source probe` with the same `edge-` label and probe state.
 
 The database is a private mode-0600 SQLite file in an owner-only directory. The
 receiver operator owns its backup and retention policy; the primitive retains

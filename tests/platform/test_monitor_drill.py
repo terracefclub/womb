@@ -116,7 +116,7 @@ class MonitorDrillTest(unittest.TestCase):
         self.check_clock = write_private(self.checker / "clock", f"{BASE}\n")
         self.watch_clock = write_private(self.observer / "clock", f"{BASE}\n")
         self.approval = self.checker / "hold.json"
-        self.tokens = {source: secrets.token_hex(32) for source in ("evaluate", "watch")}
+        self.tokens = {source: secrets.token_hex(32) for source in ("evaluate", "watch", "probe")}
         self.app_down = threading.Event()
         self.evaluator = write_private(self.root / "clocked_evaluator.py", f"""
 from pathlib import Path
@@ -189,7 +189,8 @@ subjectAltName=DNS:{APP_HOST},DNS:{SINK_HOST}
                 try:
                     receipt = monitor_receive.accept_once(
                         self.rfile.read(int(length)), authorization, token=token,
-                        monitor=MONITOR, source=source, database=ledger,
+                        monitor="edge-fixture" if source == "probe" else MONITOR,
+                        source=source, database=ledger,
                     )
                 except monitor_receive.ReceiveError:
                     self.respond(400)
@@ -204,9 +205,9 @@ subjectAltName=DNS:{APP_HOST},DNS:{SINK_HOST}
             "port": app_port, "path": "/ready", "expect": 200,
         }]))
         self.delivery = {}
-        for source, directory in (("evaluate", self.checker), ("watch", self.observer)):
-            token = write_private(directory / "bearer", self.tokens[source])
-            self.delivery[source] = write_private(directory / "delivery.json", json.dumps({
+        for source, directory in (("evaluate", self.checker), ("watch", self.observer), ("probe", self.checker)):
+            token = write_private(directory / f"bearer-{source}", self.tokens[source])
+            self.delivery[source] = write_private(directory / f"delivery-{source}.json", json.dumps({
                 "schema": 1, "host": SINK_HOST, "address": "127.0.0.1", "port": sink_port,
                 "caFile": str(self.cert), "bearerFile": str(token),
             }))
@@ -226,12 +227,13 @@ subjectAltName=DNS:{APP_HOST},DNS:{SINK_HOST}
         return self.receipt(result.stdout)
 
     def deliver(self, source, events):
-        state = self.state if source == "evaluate" else self.watch_state
+        state = self.state if source == "evaluate" else self.watch_state if source == "watch" else self.edge_state
+        monitor = "edge-fixture" if source == "probe" else MONITOR
         result = self.cli(self.delivery_tools / "monitor_deliver.py", "--config", self.delivery[source],
-                          "--source", source, "--monitor", MONITOR, "--state", state, timeout=35)
+                          "--source", source, "--monitor", monitor, "--state", state, timeout=35)
         self.assertEqual(result, {"status": "delivered" if events else "empty", "delivered": len(events)})
         queue = self.cli(TOOLS / "monitor_incidents.py", "drain", "--source", source,
-                         "--monitor", MONITOR, "--state", state)
+                         "--monitor", monitor, "--state", state)
         self.assertEqual(queue["events"], [])
 
     def collect(self, seconds, health):
@@ -363,6 +365,65 @@ with (
                 rows = database.execute("SELECT event_id, source, payload FROM accepted_events").fetchall()
             self.assertEqual(len(rows), 8)
             self.assertEqual({key: (source, self.receipt(body.encode())) for key, source, body in rows}, expected)
+
+
+    def test_probe_only_edge_schedule_delivers_durable_outage_and_recovery_without_host_health(self):
+        with loopback_tls(self.tls, self.app_handler()) as app, loopback_tls(self.tls, self.sink_handler()) as sink:
+            self.configure(app, sink)
+            state_path = self.checker / "edge.state"
+            monitor = "edge-fixture"
+            route = "https/origin/ready"
+            collector = write_private(self.root / "edge-collector.py", f"""
+import sys
+from unittest.mock import patch
+sys.path.insert(0, {str(TOOLS)!r})
+import monitor_collect
+with (
+    patch.object(monitor_collect, "capture_health", side_effect=AssertionError("host health called")),
+    patch.object(monitor_collect, "EVALUATOR", {str(self.evaluator)!r}),
+):
+    raise SystemExit(monitor_collect.main())
+""")
+            args = Namespace(monitor=monitor, state=state_path, scope="independent", probe_only=True,
+                             probes=self.probe_config, delivery=self.delivery["probe"], ca_file=self.cert)
+
+            def tick(seconds, active):
+                self.check_clock.write_text(f"{BASE + seconds}\n")
+                self.assertTrue(monitor_schedule.cycle(
+                    args, deadline=time.monotonic() + 15, wall_deadline=time.time() + 15,
+                ))
+                state = self.receipt(state_path.read_bytes())
+                self.assertEqual(state["mode"], "probe")
+                self.assertEqual(state["monitor"], monitor)
+                self.assertEqual(state["observed_at"], BASE + seconds)
+                self.assertEqual(state["subjects"], [route, "probe-input"])
+                self.assertEqual(state["active"], active)
+                self.assertEqual(state["sequence"], seconds)
+                self.assertEqual(state["pending_events"], [])
+                self.assertIsNone(state["hold"])
+                self.assertNotIn("capacity", state)
+
+            with (
+                patch.dict(os.environ, self.env, clear=True),
+                patch.object(monitor_schedule, "COLLECT", collector),
+                patch.object(monitor_schedule, "DELIVER", self.delivery_tools / "monitor_deliver.py"),
+            ):
+                self.app_down.set()
+                tick(1, {route: 1})
+                self.app_down.clear()
+                tick(2, {})
+
+            with closing(sqlite3.connect(self.ledger, timeout=2)) as database:
+                rows = database.execute(
+                    "SELECT monitor, source, event_id, payload FROM accepted_events ORDER BY event_id",
+                ).fetchall()
+            prefix = f"{monitor}:probe:"
+            self.assertEqual([(label, source, event_id) for label, source, event_id, _ in rows],
+                             [(monitor, "probe", prefix + "1"), (monitor, "probe", prefix + "2")])
+            opened, recovered = [self.receipt(body.encode()) for _, _, _, body in rows]
+            self.transition([opened], route, "opened", "https_failed", prefix + "1")
+            self.transition([recovered], route, "recovered", "healthy", opened["incident_id"])
+            self.assertEqual([opened["observed_at"], recovered["observed_at"]], [BASE + 1, BASE + 2])
 
 
 if __name__ == "__main__":

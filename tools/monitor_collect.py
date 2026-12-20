@@ -150,10 +150,13 @@ def invoke_evaluator(args, receipt, health_exit):
         "--monitor", args.monitor,
         "--state", str(args.state),
         "--probe", str(receipt),
-        "--health-exit", str(health_exit),
     ]
     if args.capacity:
         command.append("--capacity")
+    if args.probe_only:
+        command.append("--probe-only")
+    else:
+        command.extend(("--health-exit", str(health_exit)))
     if args.approval:
         command.extend(("--approval", str(args.approval)))
     try:
@@ -188,7 +191,11 @@ def main(argv=None):
     parser.add_argument("--warn-days", type=int, choices=range(1, 91), default=14, metavar="DAYS")
     parser.add_argument("--approval", type=Path)
     parser.add_argument("--capacity", action="store_true", help="enable sampling on the checked host")
+    parser.add_argument("--probe-only", action="store_true", help="independent edge mode; uses an edge-* monitor identity")
     args = parser.parse_args(argv)
+    if args.probe_only and (args.scope != "independent" or not args.monitor.startswith("edge-")
+                            or args.capacity or args.approval):
+        parser.error("probe-only requires independent scope, an edge-* identity, and no host options")
 
     try:
         checks = load_checks(args.config, args.scope)
@@ -197,7 +204,7 @@ def main(argv=None):
     try:
         with collector_lock(args.state):
             probe_bytes = capture_probe(args, checks)
-            health_exit = capture_health()
+            health_exit = None if args.probe_only else capture_health()
             with tempfile.TemporaryDirectory(prefix="terrace-monitor-") as temporary:
                 receipt = Path(temporary) / "probe.json"
                 if probe_bytes is not None:

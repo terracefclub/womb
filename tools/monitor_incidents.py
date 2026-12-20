@@ -22,6 +22,7 @@ MAX_STATE_BYTES = MAX_PENDING_EVENT_BYTES + 32_768
 MAX_HOLD_SECONDS = 86_400
 LABEL = r"[a-z][a-z0-9-]{0,31}"
 PROBE_SIGNAL = rf"https/(origin|public|private)/{LABEL}"
+EDGE_SIGNAL = rf"https/(origin|public)/{LABEL}"
 HTTPS_RESULTS = {
     "ok", "unexpected_status", "timeout", "unreachable", "response_error", "not_checked", "probe_error"
 }
@@ -103,12 +104,22 @@ def probe_signals(probes):
     return signals
 
 
+def probe_pattern(mode):
+    return EDGE_SIGNAL if mode == "probe" else PROBE_SIGNAL
+
+
+def required_subjects(mode):
+    return {"probe": {"probe-input"}, "evaluate": EVALUATOR_SUBJECTS, "watch": WATCHER_SUBJECTS}[mode]
+
+
 def evaluate_probes(state, path):
     known = set(state["subjects"]) - EVALUATOR_SUBJECTS - {capacity.SUBJECT}
     try:
         observed = probe_signals(read_json(path))
     except (OSError, ValueError, TypeError, RecursionError):
         return {"probe-input": "probe_receipt_missing_or_invalid"}
+    if any(not matches(probe_pattern(state["mode"]), subject) for subject in observed):
+        raise ValueError
     if not known:
         if not observed:
             return {"probe-input": "probe_receipt_missing_or_invalid"}
@@ -138,10 +149,10 @@ def host_signal(state, health_exit, approval, now):
     return "hold_expired" if now >= state["hold"][1] else None
 
 
-def heartbeat_signal(path, monitor, max_age, now):
+def heartbeat_signal(path, monitor, max_age, now, source="evaluate"):
     try:
         snapshot = read_json(path, MAX_STATE_BYTES)
-        validate_state(snapshot, "evaluate", monitor)
+        validate_state(snapshot, source, monitor)
     except (OSError, ValueError, RecursionError):
         return "heartbeat_missing_or_invalid"
     age = now - snapshot["observed_at"]
@@ -164,7 +175,7 @@ def locked_state(path):
 
 
 def validate_state(state, mode, monitor):
-    required = EVALUATOR_SUBJECTS if mode == "evaluate" else WATCHER_SUBJECTS
+    required = required_subjects(mode)
     keys = {"version", "mode", "monitor", "observed_at", "subjects", "active", "sequence", "hold"}
     if not isinstance(state, dict) or state.keys() - {"pending_events", "capacity"} != keys:
         raise ValueError
@@ -183,7 +194,7 @@ def validate_state(state, mode, monitor):
     extras = set(subjects) - required
     if subjects != sorted(required | extras):
         raise ValueError
-    if extras and (mode != "evaluate" or not all(matches(PROBE_SIGNAL, item) for item in extras)):
+    if extras and (mode not in {"evaluate", "probe"} or not all(matches(probe_pattern(mode), item) for item in extras)):
         raise ValueError
     if not (
         integer(state["version"], 1, 1) and state["mode"] == mode and state["monitor"] == monitor
@@ -246,7 +257,7 @@ def load_state(path, mode, monitor, now):
             raise ValueError
         state = read_json(path, MAX_STATE_BYTES)
     except FileNotFoundError:
-        required = EVALUATOR_SUBJECTS if mode == "evaluate" else WATCHER_SUBJECTS
+        required = required_subjects(mode)
         return {
             "version": 1, "mode": mode, "monitor": monitor, "observed_at": now,
             "subjects": sorted(required), "active": {}, "sequence": 0, "hold": None,
@@ -306,14 +317,17 @@ def main(argv=None):
     subcommands = parser.add_subparsers(dest="mode", required=True)
     evaluator = subcommands.add_parser("evaluate")
     evaluator.add_argument("--probe", type=Path, required=True)
-    evaluator.add_argument("--health-exit", type=int, required=True)
+    signals = evaluator.add_mutually_exclusive_group(required=True)
+    signals.add_argument("--health-exit", type=int)
     evaluator.add_argument("--approval", type=Path)
     evaluator.add_argument("--capacity", action="store_true", help="enable local /var/lib sampling for this state")
+    signals.add_argument("--probe-only", action="store_true", help="isolated independent probe state; no host signals")
     watcher = subcommands.add_parser("watch")
+    watcher.add_argument("--heartbeat-source", choices=("evaluate", "probe"), default="evaluate")
     watcher.add_argument("--heartbeat", type=Path, required=True)
     watcher.add_argument("--max-age", type=int, required=True, metavar="SECONDS")
     drain = subcommands.add_parser("drain")
-    drain.add_argument("--source", choices=("evaluate", "watch"), default="evaluate")
+    drain.add_argument("--source", choices=("evaluate", "watch", "probe"), default="evaluate")
     drain.add_argument("--ack-event", action="append", default=[])
     for command in (evaluator, watcher, drain):
         command.add_argument("--monitor", required=True)
@@ -324,10 +338,14 @@ def main(argv=None):
         if not matches(LABEL, args.monitor):
             raise ValueError
         if args.mode == "evaluate":
-            if not integer(args.health_exit, 0, 255):
+            if not args.probe_only and not integer(args.health_exit, 0, 255):
+                raise ValueError
+            if args.probe_only and (not args.monitor.startswith("edge-") or args.capacity or args.approval):
                 raise ValueError
             inputs = [args.probe, args.approval]
         elif args.mode == "watch":
+            if args.heartbeat_source == "probe" and not args.monitor.startswith("edge-"):
+                raise ValueError
             if not integer(args.max_age, 1, MAX_HOLD_SECONDS):
                 raise ValueError
             inputs = [args.heartbeat]
@@ -338,7 +356,9 @@ def main(argv=None):
 
         with locked_state(args.state):
             now = int(time.time())
-            state_mode = args.source if args.mode == "drain" else args.mode
+            state_mode = args.source if args.mode == "drain" else ("probe" if getattr(args, "probe_only", False) else args.mode)
+            if state_mode == "probe" and not args.monitor.startswith("edge-"):
+                raise ValueError
             state = load_state(args.state, state_mode, args.monitor, now)
             extra = {}
             if args.mode == "drain":
@@ -354,9 +374,11 @@ def main(argv=None):
                 signals = evaluate_probes(state, args.probe)
                 if args.capacity or "capacity" in state:
                     signals[capacity.SUBJECT], extra["capacity"] = capacity.observe(state, now)
-                signals["host-health"] = host_signal(state, args.health_exit, load_approval(args.approval), now)
+                if not args.probe_only:
+                    signals["host-health"] = host_signal(state, args.health_exit, load_approval(args.approval), now)
             else:
-                signals = {"checker-heartbeat": heartbeat_signal(args.heartbeat, args.monitor, args.max_age, now)}
+                signals = {"checker-heartbeat": heartbeat_signal(
+                    args.heartbeat, args.monitor, args.max_age, now, args.heartbeat_source)}
             if args.mode != "drain":
                 events = transitions(state, signals, now)
                 state["observed_at"] = now

@@ -51,9 +51,8 @@ retention policy for incident state and receiver records. Route actionable
 events to a named responder using the [operator response table](monitor-operator-response.md).
 
 For a supervised bounded exercise, run the foreground cadence wrapper on an
-independent Terrace host with `terrace-production health` installed. The current
-collector always samples local Terrace host health and fails closed when that
-command is unavailable; it is not a probe-only tool for a generic external VM.
+independent Terrace host with `terrace-production health` installed. For a
+generic external vantage use the explicit probe-only mode below.
 It runs one cycle immediately, then every five minutes,
 and exits at the required absolute Unix expiry (at most seven days away). Keep it attached to
 the operator's terminal or an explicitly supervised session; it does not
@@ -65,8 +64,8 @@ the exercise, and interrupt the process if the exercise ends early.
 
 ```sh
 python3 -B tools/monitor_schedule.py \
-  --monitor public-edge --scope independent \
-  --state /var/lib/terrace-monitor/incidents.json \
+  --monitor edge-public --scope independent --probe-only \
+  --state /var/lib/terrace-monitor/edge.json \
   --probes /etc/terrace-monitor/https-checks.json \
   --delivery /etc/terrace-monitor/delivery.json \
   --expires-at "$(($(date +%s) + 3600))"
@@ -77,6 +76,19 @@ existing private-file ownership and mode requirements. This wrapper does not
 create credentials, receiver state, or an alert destination; a successful
 delivery still requires the separately operated durable receiver described in
 [delivery](monitor-delivery.md).
+
+Probe-only mode requires an `edge-` monitor label and uses `probe` as its
+durable state and delivery source. Probe-only mode refuses
+host health, capacity, approval and private-scope options. Use a
+different state file and monitor label from every host-health monitor. Existing
+host-mode state cannot be opened as probe-only state, and probe-only state
+cannot be opened by host mode or watcher mode. No host signal is initialized,
+cleared, or represented as healthy in an edge state. Give the receiver a
+separate credential bound to this monitor and the `probe` source. For a
+separately protected copy of this state, run the independent watcher with
+`watch --heartbeat-source probe` and a fresh watcher state path. By default
+the watcher accepts only host-mode snapshots. Keep the checker and watcher
+on different hosts and treat an absent or stale snapshot as an outage.
 
 ## Checker heartbeat across hosts
 
