@@ -263,7 +263,9 @@ persisted heartbeat remains unchanged and fresh. Powering off the checker
 causes one stale alert. The receiver restarts again while the alert is
 queued. The watcher delivers it once to a loopback HTTPS sink and repeats
 the stale observation to check deduplication. The checker reboots with its
-sequence file intact and publishes only after draining its own queue.
+sequence file intact. With no NTP in the test network, the driver checks
+HTTPS readiness and aligns the rebooted guest clock to the observer before
+the next cycle. The checker publishes only after draining its own queue.
 The observer delivers one recovery and checks all four events in the private
 SQLite ledger and an empty watch queue.
 

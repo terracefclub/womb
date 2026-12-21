@@ -212,6 +212,15 @@ in
           observe("stale", 0)
           checker.start()
           checker.wait_for_unit("multi-user.target")
+          # These isolated guests have no NTP source. A fresh RTC after reboot
+          # can run ahead of the observer, which must reject future reports.
+          checker.wait_until_succeeds(
+              f"cd {fixture} && ${pkgs.curl}/bin/curl --fail --silent --max-time 3 "
+              "--cacert ca.pem https://observer:9444/ready >/dev/null", timeout=12
+          )
+          observed = int(observer.succeed("date +%s"))
+          assert start < observed < end
+          checker.succeed(f"date -u --set=@{observed} >/dev/null")
           cycle(5)
           observe("fresh", 1)
           observe("fresh", 0)
