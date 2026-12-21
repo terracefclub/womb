@@ -1,0 +1,81 @@
+Backport the Zod v3 array and set upper-bound checks from upstream #6696.
+Upstream: https://github.com/colinhacks/zod/commit/c987c29ef832d7bc084b0703d4ded981786066b1
+
+--- /dev/null
++++ b/patches/zod+3.25.76.patch
+@@ -0,0 +1,75 @@
++diff --git a/node_modules/zod/src/v3/types.ts b/node_modules/zod/src/v3/types.ts
++--- a/node_modules/zod/src/v3/types.ts
+++++ b/node_modules/zod/src/v3/types.ts
++@@ -2293,4 +2293,12 @@
++         });
++         status.dirty();
++       }
+++    }
+++
+++    // an oversized array fails before any element is parsed
+++    if (
+++      (def.exactLength !== null && ctx.data.length > def.exactLength.value) ||
+++      (def.maxLength !== null && ctx.data.length > def.maxLength.value)
+++    ) {
+++      return INVALID;
++     }
++@@ -3723,6 +3731,7 @@
++           exact: false,
++           message: def.maxSize.message,
++         });
++-        status.dirty();
+++        // an oversized set fails before any element is parsed
+++        return INVALID;
++       }
++     }
++diff --git a/node_modules/zod/v3/types.cjs b/node_modules/zod/v3/types.cjs
++--- a/node_modules/zod/v3/types.cjs
+++++ b/node_modules/zod/v3/types.cjs
++@@ -1819,6 +1819,11 @@
++                 status.dirty();
++             }
++         }
+++        // an oversized array fails before any element is parsed
+++        if ((def.exactLength !== null && ctx.data.length > def.exactLength.value) ||
+++            (def.maxLength !== null && ctx.data.length > def.maxLength.value)) {
+++            return parseUtil_js_1.INVALID;
+++        }
++         if (ctx.common.async) {
++             return Promise.all([...ctx.data].map((item, i) => {
++                 return def.type._parseAsync(new ParseInputLazyPath(ctx, item, ctx.path, i));
++@@ -2843,7 +2848,8 @@
++                     exact: false,
++                     message: def.maxSize.message,
++                 });
++-                status.dirty();
+++                // an oversized set fails before any element is parsed
+++                return parseUtil_js_1.INVALID;
++             }
++         }
++         const valueType = this._def.valueType;
++diff --git a/node_modules/zod/v3/types.js b/node_modules/zod/v3/types.js
++--- a/node_modules/zod/v3/types.js
+++++ b/node_modules/zod/v3/types.js
++@@ -1798,6 +1798,11 @@
++                 status.dirty();
++             }
++         }
+++        // an oversized array fails before any element is parsed
+++        if ((def.exactLength !== null && ctx.data.length > def.exactLength.value) ||
+++            (def.maxLength !== null && ctx.data.length > def.maxLength.value)) {
+++            return INVALID;
+++        }
++         if (ctx.common.async) {
++             return Promise.all([...ctx.data].map((item, i) => {
++                 return def.type._parseAsync(new ParseInputLazyPath(ctx, item, ctx.path, i));
++@@ -2814,7 +2819,8 @@
++                     exact: false,
++                     message: def.maxSize.message,
++                 });
++-                status.dirty();
+++                // an oversized set fails before any element is parsed
+++                return INVALID;
++             }
++         }
++         const valueType = this._def.valueType;

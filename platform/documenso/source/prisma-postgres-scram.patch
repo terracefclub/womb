@@ -1,0 +1,59 @@
+--- a/postgres-protocol/src/authentication/sasl.rs
++++ b/postgres-protocol/src/authentication/sasl.rs
+@@ -14,6 +14,16 @@
+ use std::str;
+
+ const NONCE_LENGTH: usize = 24;
++
++/// The maximum SCRAM iteration count the client will accept from the server.
++///
++/// The iteration count is sent by the server and drives a PBKDF2 loop, so an
++/// unbounded value lets a malicious or impersonating server force the client to
++/// perform an arbitrary number of HMAC operations before authentication even
++/// completes (a denial of service). 100_000 is ~24x the PostgreSQL default of
++/// 4096 and matches the default cap the PostgreSQL JDBC driver (pgjdbc) adopted
++/// for the same issue (CVE-2026-42198).
++const MAX_ITERATION_COUNT: u32 = 100_000;
+
+ /// The identifier of the SCRAM-SHA-256 SASL authentication mechanism.
+ pub const SCRAM_SHA_256: &str = "SCRAM-SHA-256";
+@@ -192,6 +202,13 @@
+             return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid nonce"));
+         }
+
++        if parsed.iteration_count > MAX_ITERATION_COUNT {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidInput,
++                "SCRAM iteration count exceeds the maximum allowed",
++            ));
++        }
++
+         let salt = match STANDARD.decode(parsed.salt) {
+             Ok(salt) => salt,
+             Err(e) => return Err(io::Error::new(io::ErrorKind::InvalidInput, e)),
+--- a/postgres-protocol/src/types/mod.rs
++++ b/postgres-protocol/src/types/mod.rs
+@@ -273,7 +273,10 @@
+         if key_len < 0 {
+             return Err("invalid key length".into());
+         }
+-        let (key, buf) = self.buf.split_at(key_len as usize);
++        let (key, buf) = self
++            .buf
++            .split_at_checked(key_len as usize)
++            .ok_or("invalid key length")?;
+         let key = str::from_utf8(key)?;
+         self.buf = buf;
+
+@@ -281,7 +284,10 @@
+         let value = if value_len < 0 {
+             None
+         } else {
+-            let (value, buf) = self.buf.split_at(value_len as usize);
++            let (value, buf) = self
++                .buf
++                .split_at_checked(value_len as usize)
++                .ok_or("invalid value length")?;
+             let value = str::from_utf8(value)?;
+             self.buf = buf;
+             Some(value)
