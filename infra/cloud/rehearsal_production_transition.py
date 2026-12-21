@@ -58,6 +58,12 @@ def require(condition, reason):
         raise Refused(reason)
 
 
+def replacement_location(original):
+    # Keep both cohorts in the same country and the backup in another.
+    require(original in INITIAL_LOCATIONS, "unreviewed original site")
+    return {"nbg1": "fsn1", "fsn1": "nbg1", "hel1": "hel1"}[original]
+
+
 def protected(directory, filename, limit=65536):
     raw = lease.read_private(directory / filename, limit)
     return lease.parse_json(raw), hashlib.sha256(raw).hexdigest()
@@ -346,6 +352,9 @@ class _Transition:
                 "replacement input is outside the reviewed pair scope")
         baseline = self._scope("create-replacement")
         _, _, ids, proof_sha = self._original(baseline)
+        original, _ = lease.reviewed_phase_input(self.directory, "original")
+        require(config["location"] == replacement_location(original["location"]),
+                "replacement site differs from approved recovery route")
         absence_sha = self._absence(ids, proof_sha)
         require(not any(os.path.lexists(self.directory / path) for path in (
             REPLACEMENT, "replacement-dispatched.json", "replacement-created.json",

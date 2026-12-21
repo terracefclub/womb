@@ -12,6 +12,7 @@ import rehearsal_lease as lease
 import rehearsal_pair_storage_lease as storage
 import rehearsal_pair_writer as writer
 import rehearsal_production_pair as pair
+from rehearsal_production_transition import replacement_location
 from rehearsal_production_pair import require
 
 
@@ -111,11 +112,12 @@ class PreviewReview:
             "unexpected deployment identities",
         )
         apply.verify_foundation(owned, self._foundation())
+        site = replacement_location(self.scope.location) if phase == "replacement" else self.scope.location
         expected = {
             "run": self.plan.run,
             "phase": phase,
             "image": "debian-13",
-            "location": self.scope.location,
+            "location": site,
             "appType": self.scope.app_type,
             "relayType": self.scope.relay_type,
             "firewallId": lease.positive_id(owned["firewalls"][0]["id"]),
@@ -138,7 +140,7 @@ class PreviewReview:
             require(nonces == {self.plan.nonce_sha256}, "offsite proof differs from preflight")
         if phase == "replacement":
             require(
-                config == dict(self.accepted["original"], phase=phase, bootstrapProofs=proofs),
+                config == dict(self.accepted["original"], phase=phase, location=site, bootstrapProofs=proofs),
                 "replacement differs from the original pair",
             )
         return nonces

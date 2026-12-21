@@ -186,11 +186,14 @@ class PeerTests(unittest.TestCase):
                 call = replace(call, step="verify-replacement")
                 self.assertEqual(adapter.observe_replacement(call, replacement, "9.9.9.9"), seed)
                 (directory / peers.REPLACEMENT).unlink()
+                with self.assertRaisesRegex(pair.Refused, "identity changed"):
+                    adapter.observe_replacement(call, replacement, "8.8.8.8")
+                self.assertFalse((directory / peers.REPLACEMENT).exists())
                 controls[0] = controls[0].replace(b"2" * 64, b"3" * 64)
                 with self.assertRaisesRegex(pair.Refused, "identity changed"):
                     adapter.observe_replacement(call, replacement, "9.9.9.9")
                 self.assertEqual(len(keys), 3)
-                self.assertEqual(stopped.call_count, 3)
+                self.assertEqual(stopped.call_count, 4)
 
 
 if __name__ == "__main__":
