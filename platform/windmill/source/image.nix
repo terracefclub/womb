@@ -2,10 +2,19 @@
   pkgs,
   app,
   runtime,
+  patch,
   version,
   rev,
 }: let
-  commands = [app pkgs.bash pkgs.coreutils runtime.curl runtime.gitMinimal pkgs.flock runtime.python312 pkgs.procps];
+  # Use the same store-path inputs as replaceDependencies uses when it
+  # reaches a tool transitively via Windmill. Otherwise each tool gets
+  # a second, identical rewrite with a different derivation input.
+  patchedTool = drv:
+    if patch == null
+    then drv
+    else patch (builtins.storePath (builtins.readFile (pkgs.writeText "windmill-tool-path" (toString drv))));
+  coreutils = patchedTool pkgs.coreutils;
+  commands = [app (patchedTool pkgs.bash) coreutils] ++ map patchedTool [runtime.curl runtime.gitMinimal pkgs.flock runtime.python312 pkgs.procps];
   contents = commands ++ [pkgs.cacert pkgs.tzdata];
 in {
   # Keep the same runtime roots as the image, including tools outside the app closure.
@@ -21,7 +30,7 @@ in {
     extraCommands = ''
       mkdir -p etc usr/src/app usr/bin tmp var/tmp
       chmod 1777 tmp var/tmp
-      ln -s ${pkgs.coreutils}/bin/env usr/bin/env
+      ln -s ${coreutils}/bin/env usr/bin/env
       echo 'windmill:x:44123:44123:Windmill:/tmp:/bin/bash' > etc/passwd
       echo 'windmill:x:44123:' > etc/group
       echo 'hosts: files dns' > etc/nsswitch.conf

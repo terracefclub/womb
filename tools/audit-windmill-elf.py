@@ -188,7 +188,8 @@ def main():
         helpers = runpy.run_path(str(ROOT / "release-audit.py"))
         recipe = ROOT.parent / "platform/windmill/source"
         result = subprocess.run([
-            "nix", "eval", "--offline", "--impure", "--json", "--file", recipe, "--apply",
+            "nix", "eval", "--offline", "--impure", "--builders", "", "--max-jobs", "1",
+            "--option", "post-build-hook", "", "--json", "--file", recipe, "--apply",
             "r: { inherit (r) version rev; src = r.src.outPath; app = r.app.outPath; "
             "appSrc = r.app.src.outPath; extractor = r.extractor.outPath; }",
         ], check=True, timeout=60, capture_output=True)

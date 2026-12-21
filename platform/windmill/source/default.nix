@@ -146,7 +146,8 @@ let
     });
   };
   runtime = import ./runtime.nix {inherit pkgs;};
-  app = (pkgs.windmill.override {inherit (runtime) openssl;}).overrideAttrs (old: {
+  inherit (import ./libc.nix {inherit pkgs;}) libc patch;
+  unpatched = (pkgs.windmill.override {inherit (runtime) openssl;}).overrideAttrs (old: {
     inherit version src cargoHash;
     sourceRoot = "source/backend";
     nativeBuildInputs = [auditCargo] ++ old.nativeBuildInputs;
@@ -181,10 +182,17 @@ let
       '';
     passthru = old.passthru // {web-ui = ui;};
   });
+  app = (patch unpatched) // {inherit (unpatched) src;};
 in {
-  inherit app ui src npmDeps codegen version rev auditCargo;
-  inherit (import ./image.nix {inherit pkgs app version rev runtime;}) image runtimeRoot;
-  cargoDeps = app.cargoDeps;
+  inherit libc unpatched app ui src npmDeps codegen version rev auditCargo;
+  inherit (import ./image.nix {inherit pkgs app version rev runtime patch;}) image runtimeRoot;
+  beforeRewriteRoot =
+    (import ./image.nix {
+      inherit pkgs version rev runtime;
+      app = unpatched;
+      patch = null;
+    }).runtimeRoot;
+  cargoDeps = unpatched.cargoDeps;
   extractor = pkgs.rust-audit-info;
   wasm = pkgs.buildNpmPackage {
     pname = "windmill-frontend-wasm-evidence";

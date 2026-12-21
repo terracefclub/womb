@@ -168,6 +168,10 @@ in
                         host.wait_until_succeeds(CURL + "--fail --silent --max-time 5 https://identity.terrace.invalid/realms/terrace/.well-known/openid-configuration >/dev/null", timeout=90)
                         assert host.succeed("runuser -u postgres -- psql -w -XAt -d keycloak -c \"SELECT count(*) FROM user_entity WHERE username='gateway-fixture-bootstrap'\" 2>/dev/null", timeout=10).strip() == "0"
                 browser("verify")
+                with subtest("identity readiness recovers after database restart"):
+                    host.succeed("systemctl start terrace-identity-health.service", timeout=15)
+                    host.succeed("systemctl is-active --quiet terrace-identity-health.timer", timeout=10)
+                    assert host.succeed("systemctl show terrace-identity-health.service -p Result --value", timeout=10).strip() == "success"
             with subtest("approval removal rejects old session and fresh native OIDC"):
                 host.succeed("python - <<'PY'\nimport json,os\np='/var/lib/terrace-windmill-inputs/bootstrap.json'\nv=json.load(open(p));v['approvedUsers']=[u for u in v['approvedUsers'] if u['email']!='local-alumni@terrace.invalid']\nos.chmod(p,0o600)\nwith open(p,'w') as f:json.dump(v,f)\nos.chmod(p,0o400)\nPY", timeout=10)
                 host.succeed("systemctl start terrace-windmill-bootstrap.service", timeout=120)

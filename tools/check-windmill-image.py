@@ -229,7 +229,7 @@ def check_config(config, app, version, revision, digests):
             "unexpected Windmill image environment")
 
 
-def runtime_paths(root, app):
+def runtime_paths(root, app, libc):
     require(re.fullmatch(STORE, root), "invalid inventory root")
     result = subprocess.run(["nix", "path-info", "--offline", "--recursive", root],
                             check=True, timeout=60, capture_output=True, text=True)
@@ -238,6 +238,9 @@ def runtime_paths(root, app):
             and root in paths and app in paths and all(re.fullmatch(STORE, p) for p in paths),
             "invalid runtime closure")
     runtime = set(paths) - {root}
+    require(re.fullmatch(STORE, libc) and Path(libc).name.endswith("-glibc-2.44-79")
+            and {p for p in runtime if Path(p).name.split("-", 1)[1].startswith("glibc-")} == {libc},
+            "missing patched libc or unexpected second libc")
     names = [Path(p).name.split("-", 1)[1] for p in runtime]
     require([p for p in names if p.startswith("openssl-")] == ["openssl-3.5.10"]
             and not any(p.startswith(("libssh2-", "krb5-")) for p in names),
@@ -320,11 +323,14 @@ def main():
                 and re.fullmatch(r"[0-9a-f]{40}", args.revision), "invalid expected release")
         recipe = Path(__file__).resolve().parents[1] / "platform/windmill/source"
         result = subprocess.run([
-            "nix", "eval", "--offline", "--impure", "--json", "--file", recipe, "--apply",
-            "r: { inherit (r) version rev; image = r.image.outPath; app = r.app.outPath; runtime = r.runtimeRoot.outPath; }",
+            "nix", "eval", "--offline", "--impure", "--builders", "", "--max-jobs", "1",
+            "--option", "post-build-hook", "", "--json", "--file", recipe, "--apply",
+            "r: { inherit (r) version rev; image = r.image.outPath; app = r.app.outPath; runtime = r.runtimeRoot.outPath; "
+            "libc = r.libc.outPath; }",
         ], check=True, timeout=60, capture_output=True)
         pin = json.loads(result.stdout)
         root = pin.pop("runtime")
+        libc = pin.pop("libc")
         require(pin == {"version": args.version, "rev": args.revision, "app": args.app,
                         "image": str(args.archive)}, "expected the pinned Nix image and app")
         audit_file, info = bounded_file(args.compiled_audit, MAX_JSON)
@@ -342,7 +348,8 @@ def main():
         targets = {f"{args.app[1:]}/bin/{name}": digest for name, digest in
                    (("windmill", wrapper_hash), (".windmill-wrapped", elf_hash))}
         receipt = verify_archive(args.archive, args.app, args.version, args.revision, targets,
-                                 runtime=runtime_paths(root, args.app))
+                                 runtime=runtime_paths(root, args.app, libc))
+        receipt["libc"] = libc
         receipt["compiledAuditSha256"] = hashlib.sha256(audit_bytes).hexdigest()
         print(json.dumps(receipt, indent=2))
         return 0

@@ -115,20 +115,21 @@ class ImageTests(unittest.TestCase):
         self.assertEqual(receipt["runtimePaths"], 1)
         self.assertEqual(receipt["runtimePathsSha256"], hashlib.sha256((APP + "\n").encode()).hexdigest())
 
-    def test_tls_closure_rejects_old_second_copy_and_transfer_dependencies(self):
+    def test_closure_requires_exact_patched_libc_and_tls_paths(self):
         prefix = "/nix/store/" + "c" * 32 + "-"
         root, ssl = prefix + "runtime", prefix + "openssl-3.5.10"
+        libc = prefix + "glibc-2.44-79"
+        original = "/nix/store/" + "d" * 32 + "-glibc-2.44-79"
+        twin = "/nix/store/" + "d" * 32 + "-openssl-3.5.10"
         with patch("subprocess.run") as run:
-            run.return_value.stdout = "\n".join([root, APP, ssl])
-            self.assertEqual(audit["runtime_paths"](root, APP), {APP, ssl})
-            twin = "/nix/store/" + "d" * 32 + "-openssl-3.5.10"
-            run.return_value.stdout = "\n".join([root, APP, ssl, twin])
-            with self.assertRaises(ValueError):
-                audit["runtime_paths"](root, APP)
-            for bad in ("openssl-3.5.9", "libssh2-1.11.1", "krb5-1.22.3-lib"):
-                run.return_value.stdout = "\n".join([root, APP, ssl, prefix + bad])
-                with self.assertRaises(ValueError):
-                    audit["runtime_paths"](root, APP)
+            run.return_value.stdout = "\n".join([root, APP, ssl, libc])
+            self.assertEqual(audit["runtime_paths"](root, APP, libc), {APP, ssl, libc})
+            for libs in ([ssl], [ssl, original], [ssl, libc, original], [libc], [ssl, libc, twin],
+                         [libc, prefix + "openssl-3.5.9"], [ssl, libc, prefix + "libssh2-1.11.1"],
+                         [ssl, libc, prefix + "krb5-1.22.3-lib"]):
+                run.return_value.stdout = "\n".join([root, APP, *libs])
+                with self.subTest(libs=libs), self.assertRaises(ValueError):
+                    audit["runtime_paths"](root, APP, libc)
 
     def test_rejects_privileged_or_unreadable_executables(self):
         for mode in (0o4755, 0o2755, 0o111):
