@@ -1,0 +1,26 @@
+diff --git a/backend/windmill-api/src/oauth2_oss.rs b/backend/windmill-api/src/oauth2_oss.rs
+--- a/backend/windmill-api/src/oauth2_oss.rs
++++ b/backend/windmill-api/src/oauth2_oss.rs
+@@ -35,11 +35,19 @@
+ #[cfg(not(feature = "private"))]
+ use std::str;
+
++#[cfg(all(feature = "openidconnect", not(feature = "private")))]
++mod terrace_keycloak;
++
+ #[cfg(not(feature = "private"))]
+ pub fn global_service() -> Router {
+-    Router::new()
+-        .route("/list_logins", get(list_logins))
+-        .route("/list_connects", get(list_connects))
++    let router = Router::new().route("/list_connects", get(list_connects));
++    #[cfg(feature = "openidconnect")]
++    if terrace_keycloak::enabled() {
++        return router
++            .merge(terrace_keycloak::routes())
++            .route("/list_logins", get(terrace_keycloak::list));
++    }
++    router.route("/list_logins", get(list_logins))
+ }
+
+ #[cfg(not(feature = "private"))]

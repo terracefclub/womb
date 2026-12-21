@@ -46,12 +46,40 @@ class UpgradeGuards(unittest.TestCase):
     def test_provider_gap_is_measured_not_inferred_from_retained_accounts(self):
         empty = {"oauth": [], "saml": None, "auto_login": None}
         call = Mock(return_value=(200, json.dumps(empty).encode()))
-        upgrade.check_candidate_login_gap(call)
+        with patch.object(upgrade.http.client, "HTTPConnection") as http:
+            connection = http.return_value
+            connection.getresponse.return_value = Mock(status=404, read=Mock(return_value=b""),
+                                                       getheader=Mock(return_value=None))
+            upgrade.check_candidate_login_gap(call)
+            self.assertEqual([request.args for request in connection.request.call_args_list], [
+                ("GET", "/api/oauth/login/keycloak"),
+                ("POST", "/api/oauth/login_callback/keycloak"),
+            ])
+            self.assertEqual([request.kwargs["headers"] for request in connection.request.call_args_list], [
+                {}, {"Content-Type": "application/json"},
+            ])
+            self.assertEqual(connection.close.call_count, 2)
         call.assert_called_once_with("GET", "/oauth/list_logins")
         for status, payload in ((500, empty), (200, {}), (200, {**empty, "oauth": [{"type": "keycloak"}]}),
                                 (200, {**empty, "saml": "other"}), (200, {**empty, "auto_login": "enabled"})):
             with self.subTest(status=status, payload=payload), self.assertRaises(AssertionError):
                 upgrade.check_candidate_login_gap(Mock(return_value=(status, json.dumps(payload).encode())))
+
+    def test_provider_gap_refuses_active_routes_redirects_cookies_and_spa_fallback(self):
+        call = Mock(return_value=(200, b'{"oauth":[],"saml":null,"auto_login":null}'))
+        for status, headers, body in (
+            (401, {}, b""), (303, {"Location": "/login"}, b""),
+            (404, {"Location": "/login"}, b""), (404, {"Set-Cookie": "fixture"}, b""),
+            (200, {}, b"<!doctype html>"), (404, {}, b"unexpected"),
+        ):
+            with self.subTest(status=status, headers=headers, body=body), \
+                    patch.object(upgrade.http.client, "HTTPConnection") as http:
+                clean = Mock(status=404, read=Mock(return_value=b""), getheader=Mock(return_value=None))
+                refused = Mock(status=status, read=Mock(return_value=body), getheader=Mock(side_effect=headers.get))
+                http.return_value.getresponse.side_effect = [clean, refused]
+                with self.assertRaises(AssertionError):
+                    upgrade.check_candidate_login_gap(call)
+                self.assertEqual(http.return_value.close.call_count, 2)
 
     def test_runtime_smoke_is_ephemeral_restricted_and_uses_guest_ca(self):
         with patch.object(upgrade, "MARKER") as marker, \

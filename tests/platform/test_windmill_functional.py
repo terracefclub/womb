@@ -21,8 +21,8 @@ def test_script(source):
     # Render only the known standalone Nix inserts for the default (no upgrade) driver.
     script = source.split('testScript =',1)[1].split("''",1)[1].rsplit("'';",1)[0]
     inserts = {
-        '${pkgs.lib.optionalString ceProof (builtins.readFile ./windmill-functional/ce-driver.py)}',
-        '${pkgs.lib.optionalString ceProof "run_ce()"}',
+        '${pkgs.lib.optionalString nativeUpgrade (builtins.readFile ./windmill-functional/ce-driver.py)}',
+        '${pkgs.lib.optionalString nativeUpgrade "run_ce()"}',
         '${import ./test-trust.nix {inherit pkgs;}}',
         '${pkgs.lib.optionalString (upgradeImage != null) upgrade.driver}',
         '${pkgs.lib.optionalString (upgradeImage != null) "prepare_upgrade()"}',
@@ -110,6 +110,37 @@ class FunctionalReceipt(unittest.TestCase):
             self.assertEqual(result.stdout,'')
             self.assertEqual(result.stderr,'Windmill functional check failed at private fixture validation; private diagnostics suppressed.\n')
             self.assertNotIn('PRIVATE_MARKER',result.stderr)
+
+    def test_digest_transfer_stays_private_and_alive_until_checked(self):
+        import shlex
+        source = (Path(__file__).parents[2] / 'platform/windmill-functional-test.nix').read_text()
+        script = test_script(source)
+        body = script[script.index('def browser('):script.index('def stopped(')]
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root)
+            def client_run(command, timeout):
+                if 'functional-browser.py' in command:
+                    return 'Windmill functional browser phase verify passed.'
+                [where] = directory.iterdir()
+                module.private_write(where / 'callback-digests.json', ['a' * 64])
+                return ''
+            def host_run(command, timeout):
+                [where] = directory.iterdir()
+                path = where / 'callback-digests.json'
+                self.assertTrue(path.is_file())
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                if 'source_callback_logs.py' in command:
+                    return 'Windmill callback journal check passed.'
+                return ''
+            host = Mock(shared_dir=root, succeed=Mock(side_effect=host_run))
+            client = Mock(shared_dir=root, succeed=Mock(side_effect=client_run))
+            scope = dict(host=host, client=client, CA='fixture', roster_enabled=True,
+                         Path=Path, shlex=shlex, tempfile=tempfile, print=Mock())
+            exec(body, scope)
+            scope['browser']('verify', ce=True, source=True)
+            self.assertEqual(host.succeed.call_count, 3)
+            self.assertIn('rm -f /run/windmill-callback-digests.json', host.succeed.call_args.args[0])
+            self.assertEqual(list(directory.iterdir()), [])
 
     def test_final_listener_gate_rejects_inspection_errors(self):
         source=(Path(__file__).parents[2]/'platform/windmill-functional-test.nix').read_text()

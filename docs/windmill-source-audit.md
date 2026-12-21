@@ -1,14 +1,35 @@
 # Windmill candidate source audit
 
 This is a standalone migration candidate. The service definition continues to use
-the pinned upstream image. In v1.917.0 the public implementation in
-`backend/windmill-api/src/oauth2_oss.rs` constructs empty provider lists.
-The candidate cannot take over the approved users' native Keycloak sign-in.
-Keep it confined to disposable guests. The upgrade test queries the running
-candidate's provider list after migration and again after a fresh restore.
-Both checks must reproduce the known gap. If providers appear, review them
-and require the individual browser login and revocation proof on the new
-image before changing the gate. Preserved account rows alone cannot prove login.
+the pinned upstream image. The unmodified public v1.917.0 implementation in
+`backend/windmill-api/src/oauth2_oss.rs` constructs empty provider lists. The
+package adds Terrace's AGPL Keycloak sign-in handler, enabled by explicit
+server configuration in the [source Keycloak integration check](windmill-host.md#source-built-keycloak-integration-check).
+The separate upgrade check leaves that configuration unset and requires an empty
+provider list after both migration and a fresh restore. It requests the login and
+callback routes without a session and requires empty 404s without redirects
+or cookies. These routes stay unregistered unless an issuer was set at startup.
+Run both checks against
+the same candidate image. Preserve their receipts separately from the package
+inventory and vulnerability scan.
+
+## Verification on 2026-12-21
+
+The [configured Keycloak guest](windmill-host.md#source-built-keycloak-integration-check)
+and the [unconfigured upgrade guest](windmill-host.md#optional-source-image-migration-and-rollback-proof)
+passed on archive `46f625f8bf2d` in 1,170 and 704 seconds respectively.
+The second guest exercised new Bash and Python jobs on each side of the
+restore and checked the original data again after rollback.
+
+All four Trivy dependency scans completed with no Critical or High findings.
+The compiled binary matched 719 packages and retained one Medium and one
+Low advisory. The image check verified the binary, wrapper and 53 runtime
+paths. A separate Grype comparison with the previous archive `6e23bd8b3273`
+using the same December 20 database found no added or removed matches.
+The archive retained one High and no Critical findings. The closure
+retained eight High and one Critical. The [glibc](documenso-source.md#glibc-provenance)
+and SQLite package versions require source review. Neither Grype gate
+passed. Preserve these findings and the published runtime pin.
 
 ## Build the candidate
 

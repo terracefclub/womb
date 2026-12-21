@@ -15,8 +15,13 @@ from urllib.parse import parse_qs, urlsplit
 import uuid
 
 ORIGIN = 'https://windmill.terrace.invalid'
+KEYCLOAK_CALLBACK_PAGE = '/user/login_callback/keycloak'
+KEYCLOAK_CALLBACK = '/oauth/login_callback/keycloak'
+KEYCLOAK_COOKIE = '__Host-terrace-windmill-oidc'
 ROOT = Path('/root/windmill-functional')
 ROSTER_BUNDLE = Path('/etc/windmill-roster')
+SOURCE_ALUMNI_SESSION = 'source-alumni-session.json'
+CALLBACK_DIGESTS = 'callback-digests.json'
 stage = 'private fixture validation'
 
 FRONTEND_PATHS = {'/', '/user/login', '/env.js', '/api/version', '/api/oauth/list_logins',
@@ -69,6 +74,11 @@ def frontend_facts():
 
 def auth_facts():
     return {'providerRequestObserved': False, 'callbackStatus': None, 'pkceS256': None, 'challengePresent': None}
+
+
+def callback_no_store(headers):
+    directives = {value.strip().lower() for value in headers.get('cache-control', '').split(',')}
+    return {'private', 'no-store'} <= directives and 'public' not in directives
 
 
 def completion_facts(value, owner, expected=None):
@@ -189,10 +199,12 @@ def verify_secret_reads(read, admin, operator, alumni, receipt, ce):
     assert read(alumni).status == 401
 
 
-def main(mode, roster=False, ce=False):
+def main(mode, roster=False, ce=False, source_keycloak=False):
     global stage
-    assert mode in ['create', 'verify', 'disabled']
+    assert mode in ['create', 'verify', 'disabled', 'subject-mismatch']
     assert not ce or (roster and mode == 'verify')
+    assert not source_keycloak or ce or mode in ['disabled', 'subject-mismatch']
+    assert mode != 'subject-mismatch' or source_keycloak
     assert not roster or mode in ['create', 'verify']
     info = ROOT.lstat()
     assert stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and info.st_mode & 0o077 == 0
@@ -200,6 +212,7 @@ def main(mode, roster=False, ce=False):
     from playwright.sync_api import sync_playwright
     active_page = None
     facts = auth_facts()
+    callback_digests = set()
     job_facts = {'submissionStatus': None, 'uuidValid': False, 'pollStatus': None, 'pollCount': 0, 'completed': None}
     frontend = frontend_facts()
     pending = {}
@@ -237,6 +250,7 @@ def main(mode, roster=False, ce=False):
                 nonlocal active_page, frontend, pending, facts
                 active_page = None
                 facts = auth_facts()
+                login_facts = facts
                 current, current_pending = frontend_facts(), {}
                 frontend, pending = current, current_pending
                 ctx = context()
@@ -249,6 +263,11 @@ def main(mode, roster=False, ce=False):
                         current['pendingTruncated'] = True
                 def response(value):
                     current_pending.pop(id(value.request), None)
+                    if source_keycloak and value.request.resource_type == 'document':
+                        url = urlsplit(value.url)
+                        if url.scheme == 'https' and url.netloc == 'windmill.terrace.invalid' and url.path == KEYCLOAK_CALLBACK_PAGE:
+                            login_facts['callbackPageNoReferrer'] = value.headers.get('referrer-policy') == 'no-referrer'
+                            login_facts['callbackPageNoStore'] = callback_no_store(value.headers)
                     if not frontend_response(current['responses'], value.url, value.status, value.request.resource_type,
                                              value.headers.get('content-type', '').split(';', 1)[0].strip()):
                         current['responsesTruncated'] = True
@@ -281,18 +300,57 @@ def main(mode, roster=False, ce=False):
                 assert facts['pkceS256'] and facts['challengePresent']
                 assert params.get('client_id') == ['terrace-windmill'] and params.get('response_type') == ['code']
                 assert params.get('redirect_uri') == [ORIGIN + '/user/login_callback/keycloak']
+                negative_callbacks = []
+                exercise_binding = source_keycloak and ce and username == 'local-editorial-admin'
+                if source_keycloak:
+                    for key in ['state', 'nonce']:
+                        assert re.fullmatch('[a-zA-Z0-9_-]{22,128}', params.get(key, [''])[0])
+                    [binding] = [cookie for cookie in ctx.cookies(ORIGIN) if cookie['name'] == KEYCLOAK_COOKIE]
+                    assert binding['secure'] and binding['httpOnly'] and binding['path'] == '/' and binding['sameSite'] == 'Lax'
+                if exercise_binding:
+                    def observe_callback(route):
+                        # Send the same authorization response independently
+                        # of its initiating browser, then change only its state
+                        # in the initiating browser. The valid exchange follows.
+                        try:
+                            body = route.request.post_data_json
+                            assert body['state'] == params['state'][0]
+                            wrong_state = ('0' if body['state'][0] != '0' else '1') + body['state'][1:]
+                            negative_callbacks.append(call(anonymous, 'POST', KEYCLOAK_CALLBACK, body).status)
+                            negative_callbacks.append(call(ctx, 'POST', KEYCLOAK_CALLBACK, {**body, 'state': wrong_state}).status)
+                        finally:
+                            route.continue_()
+                    page.route(ORIGIN + '/api' + KEYCLOAK_CALLBACK, observe_callback)
                 page.locator('#username').fill(username)
                 page.locator('#password').fill(users[username]['password'])
-                with page.expect_response(lambda response: urlsplit(response.url).hostname == 'windmill.terrace.invalid' and urlsplit(response.url).path == '/api/oauth/login_callback/keycloak') as callback:
+                with page.expect_response(lambda response: urlsplit(response.url).hostname == 'windmill.terrace.invalid' and urlsplit(response.url).path == '/api' + KEYCLOAK_CALLBACK) as callback:
                     page.locator('#kc-login').click()
                 facts['callbackStatus'] = callback.value.status
+                if source_keycloak:
+                    assert facts.get('callbackPageNoReferrer') is True
+                    assert facts.get('callbackPageNoStore') is True and callback_no_store(callback.value.headers)
+                    received_code = callback.value.request.post_data_json['code']
+                    assert re.fullmatch(r'[a-zA-Z0-9._~-]{16,2048}', received_code)
+                    callback_digests.add(hashlib.sha256(received_code.encode('ascii')).hexdigest())
                 if denied:
                     # Authentication/approval refusal, never a server error or a
                     # successful callback followed by a misleading empty screen.
-                    assert callback.value.status in [400, 401, 403]
+                    assert callback.value.status in ([401] if source_keycloak else [400, 401, 403])
                     assert call(ctx, 'GET', '/users/whoami').status == 401
                 else:
                     assert callback.value.status == 200
+                    if source_keycloak:
+                        [session] = [cookie for cookie in ctx.cookies(ORIGIN) if cookie['name'] == 'token']
+                        assert session['secure'] and session['httpOnly']
+                        assert all(cookie['name'] != KEYCLOAK_COOKIE for cookie in ctx.cookies(ORIGIN))
+                    if exercise_binding:
+                        facts['bindingDenials'] = negative_callbacks
+                        assert negative_callbacks == [401, 401]
+                        replay = context({'cookies': [binding], 'origins': []})
+                        assert any(cookie['name'] == KEYCLOAK_COOKIE for cookie in replay.cookies(ORIGIN))
+                        facts['replayStatus'] = call(replay, 'POST', KEYCLOAK_CALLBACK, callback.value.request.post_data_json).status
+                        assert facts['replayStatus'] == 401
+                        assert call(replay, 'GET', '/users/whoami').status == 401
                     whoami(ctx, username)
                 return ctx
 
@@ -301,9 +359,15 @@ def main(mode, roster=False, ce=False):
             for route in ['/auth/login']:
                 assert call(anonymous, 'POST', route, {'email': 'admin@windmill.dev', 'password': 'changeme'}).status == 403
             assert call(anonymous, 'GET', '/users/whoami').status == 401
-            if mode == 'disabled':
+            if mode == 'subject-mismatch':
+                stage = 'verified approved email with subject mismatch'
+                login('local-editorial-admin', denied=True)
+                stage = 'remaining approved subject while mismatch is active'
+                login('local-member')
+            elif mode == 'disabled':
                 stage = 'existing revoked session denial'
-                old = context(private_read(ROOT / 'alumni-session.json'))
+                session_path = ROOT / (SOURCE_ALUMNI_SESSION if source_keycloak else 'alumni-session.json')
+                old = context(private_read(session_path))
                 delay = wait_for_session_denial(lambda: call(old, 'GET', '/w/terrace/users/whoami').status)
                 private_write(ROOT / 'revocation.json', {'deniedAfterMs': delay})
                 assert call(old, 'GET', '/users/whoami').status == 401
@@ -425,6 +489,13 @@ def main(mode, roster=False, ce=False):
                     # every other login/restart, immediately before removal.
                     stage = 'retained alumni session positive before revocation'
                     whoami(context(private_read(ROOT / 'alumni-session.json')), 'local-alumni')
+                    if source_keycloak:
+                        whoami(alumni, 'local-alumni')
+                        [session] = [cookie for cookie in alumni.cookies(ORIGIN) if cookie['name'] == 'token']
+                        private_write(ROOT / SOURCE_ALUMNI_SESSION, {'cookies': [session], 'origins': []})
+            if source_keycloak:
+                assert 1 <= len(callback_digests) <= 16
+                private_write(ROOT / CALLBACK_DIGESTS, sorted(callback_digests))
             print('Windmill functional browser phase ' + mode + ' passed.')
         except Exception as error:
             # Private actual-page evidence corrects selectors without guessing.
@@ -461,8 +532,12 @@ def main(mode, roster=False, ce=False):
 
 def entrypoint():
     try:
-        assert len(sys.argv) >= 2 and sys.argv[2:] in ([], ['--roster'], ['--roster', '--ce'])
-        main(sys.argv[1], roster='--roster' in sys.argv[2:], ce='--ce' in sys.argv[2:])
+        flags = sys.argv[2:]
+        assert len(sys.argv) >= 2 and flags in (
+            [], ['--roster'], ['--roster', '--ce'], ['--source-keycloak'],
+            ['--roster', '--ce', '--source-keycloak'],
+        )
+        main(sys.argv[1], roster='--roster' in flags, ce='--ce' in flags, source_keycloak='--source-keycloak' in flags)
     except Exception:
         print('Windmill functional check failed at ' + stage + '; private diagnostics suppressed.', file=sys.stderr)
         raise SystemExit(1)

@@ -5,7 +5,9 @@ OAuth authentication includes non-public proprietary code, unlike the pure OSS
 Nixpkgs package whose OAuth implementation is a stub. The upstream free CE
 limits SSO to ten users; this is not an Enterprise trial or a paid license.
 See the [exact upstream license](https://github.com/windmill-labs/windmill/blob/v1.861.0/LICENSE).
-No image is rebuilt, patched, rebranded or redistributed by this repository.
+The [separate Nix candidate](#source-built-keycloak-integration-check)
+builds the public source with a Terrace login handler. The official image stays
+unchanged.
 
 Inspect a proposed official image pin from a clean checkout (public metadata
 only, bounded network requests, registry bearer tokens never printed):
@@ -240,10 +242,110 @@ exit. Never point this helper at a live database. This rehearsal covers a
 local dump. Off-site recovery and the independent release security gate
 are separate requirements.
 
+### Source-built Keycloak integration check
+
+The Nix recipe builds the public Windmill 1.917.0 code with Terrace's AGPL
+Keycloak handler. It uses Windmill's existing login button, callback page,
+account roles and native session cookies. The check enables it only on the
+candidate server by setting `TERRACE_WINDMILL_KEYCLOAK_ISSUER` to the configured
+HTTPS `/realms/terrace` URL and setting `DISABLE_RESPONSE_LOGS=true`. It uses
+the existing `BASE_URL`, mounted `SSL_CERT_FILE` and protected bootstrap
+settings. `TERRACE_WINDMILL_KEYCLOAK_SUBJECTS_FILE` points to the read-only
+approval file in the server container. The gateway disables access logging and suppresses request-bearing
+error logs on the callback page, which also returns `Referrer-Policy: no-referrer`.
+
+The public [workspace implementation](https://github.com/windmill-labs/windmill/blob/e7fdc4a6f7c4afaa993f59f17353252bf4b647e3/backend/windmill-api-workspaces/src/workspaces_oss.rs)
+cannot change automatic invitation settings. Only the candidate bootstrap
+unit sets `TERRACE_WINDMILL_VERIFY_AUTO_INVITE_ONLY=1`. It verifies the same
+stored invitation policy as the original bootstrap and skips the unsupported
+write. The original image still sets the policy before migration. This test
+starts with existing accounts and a rotated recovery password. The public
+source also lacks the [account creation and password rotation handlers](https://github.com/windmill-labs/windmill/blob/e7fdc4a6f7c4afaa993f59f17353252bf4b647e3/backend/windmill-api/src/users_oss.rs)
+used on first install. Keep fresh installation on the original image.
+
+The handler binds each authorization-code exchange to the issuing realm, the
+confidential `terrace-windmill` client and a single browser's Secure, HttpOnly
+cookie. It uses OIDC discovery and signing keys over verified HTTPS, S256
+PKCE, and the library's ID token validation with RS256 and a nonce. The
+five-minute login attempt is held in memory on the single server. The
+server checks its deadline when consuming the callback, after token
+validation and after database locks, before starting the native session write. Restarting
+that server requires starting a new sign-in attempt. The approval file contains
+the exact `issuer` and an `accounts` list of objects containing `email` and
+`subject`. Each subject is the OIDC `sub` obtained from trusted Keycloak enrollment
+records for that person. The root-provisioned file must be owner `root`, mode
+`0440`, and readable via the Windmill server's dedicated group. Preserve it with
+the private application configuration through restore. A missing or invalid file
+disables the provider. The verified token must match both the email and approved
+subject of an enabled Windmill Keycloak account. Reassigning an email in Keycloak
+does not transfer application access. Login cannot create accounts or issue a
+session for the private `admin@windmill.dev` recovery user.
+
+Subject bindings govern new logins. Before removing or replacing a
+binding, revoke the original Windmill account through the approved-user
+bootstrap. Confirm the account is disabled, all of its native tokens have
+been removed and its existing browser session is denied. Only then rotate
+the binding and review a new approval. The restore test exercises revocation
+with an active session.
+
+Run on the x86-64 Linux builder with the reviewed website source, shared build
+queue and disk-backed private scratch described below. Keep the candidate image
+rooted while the two-guest test runs.
+
+```sh
+direnv exec . env BUILD_LOCK=/absolute/shared-heavy.lock \
+  BUILD_LOCK_TIMEOUT=1200 CHECK_TIMEOUT=2400 CHECK_BUILD_TIMEOUT=1800 \
+  CHECK_STOP_GRACE=45 ./platform/run-check --impure \
+  --file platform/windmill-source-keycloak-check.nix --argstr tfcSource /absolute/accepted/tfc-source
+```
+
+The test binds the running server, worker and migrator to the exact Nix image.
+It runs browser login for individual administrator and operator accounts,
+checks S256 and native session cookie attributes, and requires denial for
+unknown users, absent browser binding, wrong state and reuse of a completed
+attempt. It repeats login, existing job and roster execution and permission
+checks after migration and a fresh PostgreSQL restore with the original subject
+bindings. The restored server starts without the binding file. The guest
+requires an empty provider list, a 404 on the login route and a 503 at the gateway, then
+reinstalls the protected copy before opening ingress. This tests recovery
+on the same guest. Restoring bindings on a replacement host remains a
+separate release check.
+
+A valid Keycloak sign-in with an approved, verified email and a
+different bound subject receives 401 and creates no Windmill session. Another
+approved account can sign in during that check. It then removes an approval
+and tests fresh login and revocation of a warmed session issued by the restored
+source candidate. It stops Keycloak and checks public sign-in denial and
+root-only administrative readback, then confirms approval enforcement after
+Keycloak restarts. The original database and approvals are restored and proven
+with the original Windmill image during rollback.
+
+The browser requires `Cache-Control: private, no-store` and
+`Referrer-Policy: no-referrer` on the callback document. The guest checks the
+current boot's Windmill, nginx and Keycloak journal scopes for callback URLs
+carrying query strings and for codes observed by the browser. It compares
+transient code digests inside the guest and emits a fixed verdict. This is a
+journal check for the tested path and configuration.
+
+On 2026-12-21 the Linux guest completed this sequence in 1,170 seconds for
+Windmill 1.917.0, archive SHA-256
+`46f625f8bf2d25e776f887a6473c0794a4790a8a8a63e80e419b65b3a9aa40be`.
+All five journal checks passed. After approval removal, the first probe
+denied the restored candidate session in 27 ms and the original session
+after rollback in 627 ms. These are observations from one synthetic run.
+
+The public CE native audit API is a no-op. The Terrace handler does not
+provide a per-login audit trail. Promotion requires a passing integration run
+on the exact source-built image, reviewed provisioning and recovery of the
+subject binding file, an operational decision on how to audit sign-ins, and
+the independent release security checks. The upstream CE comparison has its
+own separate result. Production continues to use the existing pin.
+
 ### Optional source-image migration and rollback proof
 
 Run the upgrade proof on the configured x86-64 Linux builder after the source
-image closure is available:
+image closure is available. This check leaves the Terrace Keycloak handler
+disabled and verifies that the source candidate advertises no login providers.
 
 ```sh
 direnv exec . env BUILD_LOCK=/absolute/shared-heavy.lock \

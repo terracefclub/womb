@@ -1,6 +1,7 @@
 """Runs only in the standalone synthetic Windmill upgrade proof guest."""
 from contextlib import contextmanager
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -335,10 +336,25 @@ def run_worker_job(call, language):
 
 
 def check_candidate_login_gap(call):
-    # The public build has no native Keycloak provider. Any change needs a new browser proof.
+    # This candidate instance has no issuer opt-in. Keep the public source's
+    # empty provider list and unmatched API routes through upgrade and restore.
     status, body = call("GET", "/oauth/list_logins")
     assert status == 200
     assert json.loads(body) == {"oauth": [], "saml": None, "auto_login": None}
+    # Upstream's frontend fallback returns an empty 404 for /api paths.
+    for method, path, data in (
+        ("GET", "/api/oauth/login/keycloak", None),
+        ("POST", "/api/oauth/login_callback/keycloak", {"code": "fixture", "state": "A" * 22}),
+    ):
+        connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=5)
+        try:
+            headers = {} if data is None else {"Content-Type": "application/json"}
+            connection.request(method, path, body=None if data is None else json.dumps(data), headers=headers)
+            response = connection.getresponse()
+            assert response.status == 404 and response.read(1) == b""
+            assert response.getheader("Location") is None and response.getheader("Set-Cookie") is None
+        finally:
+            connection.close()
 
 
 def readback(probe=None, port=PORT):
