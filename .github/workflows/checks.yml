@@ -74,6 +74,7 @@ jobs:
           python3 -B tests/platform/test_wasm_provenance.py -v
           python3 -B tests/platform/test_windmill_tls_matrix.py -v
           python3 -B tests/platform/test_windmill_upgrade.py -v
+          python3 -B tests/platform/test_windmill_ce_recovery.py -v
           python3 -B tests/platform/test_windmill_functional.py -v
           python3 -B tests/platform/test_windmill_recovery.py -v
           python3 -B platform/test-run-check.py -v

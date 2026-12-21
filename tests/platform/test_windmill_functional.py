@@ -7,6 +7,7 @@ import tempfile
 import ast
 import textwrap
 import unittest
+from unittest.mock import Mock
 import contextlib
 import io
 import re
@@ -20,6 +21,8 @@ def test_script(source):
     # Render only the known standalone Nix inserts for the default (no upgrade) driver.
     script = source.split('testScript =',1)[1].split("''",1)[1].rsplit("'';",1)[0]
     inserts = {
+        '${pkgs.lib.optionalString ceProof (builtins.readFile ./windmill-functional/ce-driver.py)}',
+        '${pkgs.lib.optionalString ceProof "run_ce()"}',
         '${import ./test-trust.nix {inherit pkgs;}}',
         '${pkgs.lib.optionalString (upgradeImage != null) upgrade.driver}',
         '${pkgs.lib.optionalString (upgradeImage != null) "prepare_upgrade()"}',
@@ -51,6 +54,23 @@ class FunctionalReceipt(unittest.TestCase):
                 'privateDigest':'a'*64,'job':'11111111-1111-1111-1111-111111111111','resultDigest':'b'*64,
                 'operator':{'username':'operator','email':'local-member@terrace.invalid'},
                 'administrator':{'username':'administrator','email':'local-editorial-admin@terrace.invalid'}}
+
+    def test_ce_requires_a_digest_match_and_denies_both_operators(self):
+        receipt = {'privateDigest': module.digest('synthetic')}
+        def check(owner=403, other=401, admin=200, value='synthetic', ce=True):
+            roles = {'admin': admin, 'owner': owner, 'other': other}
+            def read(role):
+                response = Mock(status=roles[role])
+                response.json.return_value = value
+                return response
+            module.verify_secret_reads(read, 'admin', 'owner', 'other', receipt, ce)
+
+        check()
+        check(owner=200, ce=False)
+        for change in [{'owner': 200}, {'owner': 500}, {'other': 200}, {'other': 403},
+                       {'admin': 403}, {'value': 'changed'}, {'ce': False}]:
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                check(**change)
 
     def test_receipt_contains_stable_data_without_session_credentials(self):
         value=self.receipt()
