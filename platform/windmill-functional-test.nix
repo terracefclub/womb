@@ -4,7 +4,10 @@
   roster ? false,
   upgradeImage ? null,
   ceProof ? false,
+  sourceKeycloakImage ? null,
 }: let
+  sourceKeycloak = sourceKeycloakImage != null;
+  nativeUpgrade = ceProof || sourceKeycloak;
   rosterFlag =
     if roster
     then "1"
@@ -49,7 +52,9 @@ in
   base
   // {
     name =
-      if ceProof
+      if sourceKeycloak
+      then "terrace-windmill-source-keycloak"
+      else if ceProof
       then "terrace-windmill-ce-upgrade"
       else if upgradeImage == null
       then "terrace-windmill-functional"
@@ -59,7 +64,7 @@ in
         imports =
           [base.nodes.host]
           ++ pkgs.lib.optional (upgradeImage != null) upgrade.hostModule
-          ++ pkgs.lib.optional ceProof ./windmill-functional/ce-host.nix;
+          ++ pkgs.lib.optional nativeUpgrade (import ./windmill-functional/ce-host.nix {inherit sourceKeycloakImage;});
         terrace.windmill.membershipRuntime = roster;
         # Append a distinct key; replacing the option list removes direct boot,
         # shared filesystem and test-network definitions from Nixpkgs.
@@ -85,11 +90,12 @@ in
       };
     };
     testScript = {nodes}:
-      assert !ceProof || (upgradeImage == null && roster);
+      assert !nativeUpgrade || (upgradeImage == null && roster && !(sourceKeycloak && ceProof));
       assert pkgs.lib.assertMsg (bootOptionsPresent nodes.host.virtualisation.qemu.options && bootOptionsPresent nodes.client.virtualisation.qemu.options) "Windmill functional guests require native direct boot, shared filesystem and test network options."; ''
         ${import ./test-trust.nix {inherit pkgs;}}
         import shlex, tempfile
         roster_enabled = "${rosterFlag}" == "1"
+        source_keycloak = "${builtins.toJSON sourceKeycloak}" == "true"
         CA = "${certificate}/ca.pem"
         CURL = "curl --cacert " + CA + " "
         BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
@@ -98,10 +104,26 @@ in
         def sql(query):
             return host.succeed("runuser -u postgres -- psql -w -XAt -d terrace_windmill -c " + shlex.quote(query) + " 2>/dev/null", timeout=10).strip()
 
-        def browser(phase, ce=False):
+        def browser(phase, ce=False, source=False):
             try:
-                assert client.succeed("SSL_CERT_FILE=" + CA + " NODE_EXTRA_CA_CERTS=" + CA + " python /etc/windmill-functional-browser.py " + phase + (roster_enabled and phase in ["create", "verify"] and " --roster" or "") + (" --ce" if ce else ""), timeout=360).strip() == "Windmill functional browser phase " + phase + " passed."
+                assert client.succeed("SSL_CERT_FILE=" + CA + " NODE_EXTRA_CA_CERTS=" + CA + " python /etc/windmill-functional-browser.py " + phase + (roster_enabled and phase in ["create", "verify"] and " --roster" or "") + (" --ce" if ce else "") + (" --source-keycloak" if source else ""), timeout=360).strip() == "Windmill functional browser phase " + phase + " passed."
                 print("Windmill functional browser phase " + phase + " passed.")
+                if source:
+                    assert not str(host.shared_dir).startswith("/nix/store/")
+                    with tempfile.TemporaryDirectory(prefix="windmill-callback-check-", dir=host.shared_dir) as private:
+                        receipt = shlex.quote("/tmp/shared/" + Path(private).name + "/callback-digests.json")
+                        client.succeed("cp --preserve=mode /root/windmill-functional/callback-digests.json " + receipt + " && rm /root/windmill-functional/callback-digests.json", timeout=10)
+                        shared = Path(private) / "callback-digests.json"
+                        assert shared.is_file() and not shared.is_symlink() and shared.stat().st_mode & 0o777 == 0o600
+                        assert 0 < shared.stat().st_size <= 2048
+                        # Shared files can map to the builder UID. Use a guest-local, root-owned receipt.
+                        local = "/run/windmill-callback-digests.json"
+                        host.succeed("test ! -e " + local + " && install -m 0600 -o root -g root " + receipt + " " + local, timeout=10)
+                        try:
+                            assert host.succeed("python -B /etc/windmill-ce/source_callback_logs.py " + local, timeout=25).strip() == "Windmill callback journal check passed."
+                        finally:
+                            host.succeed("rm -f " + local, timeout=10)
+                    print("Windmill callback journal check passed.")
             except Exception:
                 try:
                     assert not str(client.shared_dir).startswith("/nix/store/")
@@ -120,18 +142,18 @@ in
             values = dict(line.split("=", 1) for line in host.succeed("systemctl show " + unit + " -p ActiveState,MainPID,ControlPID", timeout=10).splitlines())
             assert values == {"ActiveState":"inactive", "MainPID":"0", "ControlPID":"0"}
 
-        def revoke(bootstrap):
+        def revoke(bootstrap, source=False):
             host.succeed("python - <<'PY'\nimport json,os\np='/var/lib/terrace-windmill-inputs/bootstrap.json'\nv=json.load(open(p));v['approvedUsers']=[u for u in v['approvedUsers'] if u['email']!='local-alumni@terrace.invalid']\nos.chmod(p,0o600)\nwith open(p,'w') as f:json.dump(v,f)\nos.chmod(p,0o400)\nPY", timeout=10)
             host.succeed("systemctl start " + bootstrap, timeout=120)
             assert sql("SELECT count(*) FROM password WHERE email='local-alumni@terrace.invalid' AND disabled=true") == "1"
             assert sql("SELECT count(*) FROM token WHERE email='local-alumni@terrace.invalid'") == "0"
-            browser("disabled")
+            browser("disabled", source=source)
             delay = client.succeed("python -c \"import json; print(json.load(open('/root/windmill-functional/revocation.json'))['deniedAfterMs'])\"", timeout=10).strip()
             assert delay.isascii() and delay.isdigit() and 0 <= int(delay) <= 130000
             print("Windmill retained warm session denied after " + delay + " milliseconds.")
             assert sql("SELECT count(*) FROM password WHERE email='local-unapproved@terrace.invalid'") == "0"
 
-        ${pkgs.lib.optionalString ceProof (builtins.readFile ./windmill-functional/ce-driver.py)}
+        ${pkgs.lib.optionalString nativeUpgrade (builtins.readFile ./windmill-functional/ce-driver.py)}
         ${pkgs.lib.optionalString (upgradeImage != null) upgrade.driver}
 
         try:
@@ -168,7 +190,7 @@ in
                 before = sql("SELECT md5(string_agg(row_to_json(p)::text, chr(124) ORDER BY email)) FROM password p")
                 stopped("podman-terrace-windmill-worker.service")
                 stopped("podman-terrace-windmill-server.service")
-                ${pkgs.lib.optionalString ceProof "run_ce()"}
+                ${pkgs.lib.optionalString nativeUpgrade "run_ce()"}
                 stopped("keycloak.service")
                 ${pkgs.lib.optionalString (upgradeImage != null) "run_upgrade()"}
                 host.succeed("systemctl restart postgresql.service && systemctl start keycloak.service && systemctl start podman-terrace-windmill-server.service && systemctl start podman-terrace-windmill-worker.service", timeout=300)

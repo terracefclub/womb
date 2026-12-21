@@ -69,6 +69,7 @@ jobs:
           python3 -B tests/platform/test_promotion_drill.py -v
           python3 -B tests/platform/test_release_audit.py -v
           python3 -B tests/platform/test_windmill_source_audit.py -v
+          python3 -B tests/platform/test_windmill_source_identity.py -v
           python3 -B tests/platform/test_windmill_elf.py -v
           python3 -B tests/platform/test_windmill_image.py -v
           python3 -B tests/platform/test_wasm_provenance.py -v

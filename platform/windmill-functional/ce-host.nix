@@ -1,5 +1,5 @@
-# Host module for the disposable official CE comparison only.
-{
+# Host module for the disposable 1.917.0 native sign-in comparisons.
+{sourceKeycloakImage ? null}: {
   config,
   lib,
   pkgs,
@@ -11,8 +11,15 @@
     imageDigest = "sha256:e4aa3beab8029de383163c15d13cfc36218c19f93328a6b25fdbbda9d31b09b6";
     archiveHash = "sha256-Z9gCQwGGxyJvTGqtOT/heY1gvxASnPZDqr2jpgi8DHQ=";
   };
-  image = "${pin.imageName}:${pin.version}";
-  imageFile = import ../windmill/image.nix {inherit pkgs pin;};
+  sourceKeycloak = sourceKeycloakImage != null;
+  image =
+    if sourceKeycloak
+    then "terrace/windmill:${pin.version}"
+    else "${pin.imageName}:${pin.version}";
+  imageFile =
+    if sourceKeycloak
+    then sourceKeycloakImage
+    else import ../windmill/image.nix {inherit pkgs pin;};
   original = config.virtualisation.oci-containers.containers;
   originalServer = original.terrace-windmill-server;
   originalWorker = original.terrace-windmill-worker;
@@ -40,12 +47,18 @@
       Restart = lib.mkForce "no";
     };
   bootstrap = config.systemd.services.terrace-windmill-bootstrap.serviceConfig;
+  gateway = config.services.nginx.virtualHosts.${config.terrace.windmill.hostname}.locations."/";
+  subjectsMount = "/run/terrace-keycloak-subjects";
   ready = "/run/terrace-windmill-ready";
   programs = pkgs.runCommand "terrace-windmill-ce-proof-programs" {} ''
     mkdir -p "$out"
     cp ${./ce_recovery.py} "$out/ce_recovery.py"
     cp ${./upgrade.py} "$out/upgrade.py"
     cp ${../windmill/recovery.py} "$out/recovery.py"
+    ${lib.optionalString sourceKeycloak ''
+      cp ${./source_subjects.py} "$out/source_subjects.py"
+      cp ${./source_callback_logs.py} "$out/source_callback_logs.py"
+    ''}
   '';
 in {
   assertions = [
@@ -61,14 +74,39 @@ in {
   environment.systemPackages = [pkgs.python3 config.services.postgresql.package];
   environment.etc."windmill-ce".source = programs;
 
+  services.nginx.virtualHosts.${config.terrace.windmill.hostname}.locations."= /user/login_callback/keycloak" = lib.mkIf sourceKeycloak {
+    inherit (gateway) proxyPass recommendedProxySettings;
+    extraConfig =
+      gateway.extraConfig
+      + ''
+        error_log /dev/null crit;
+        add_header Referrer-Policy "no-referrer" always;
+      '';
+  };
+
   virtualisation.oci-containers.containers = {
-    terrace-ce-windmill-server = candidate originalServer;
+    terrace-ce-windmill-server =
+      candidate originalServer
+      // lib.optionalAttrs sourceKeycloak {
+        volumes = originalServer.volumes ++ ["/var/lib/terrace-windmill-source-subjects/active:${subjectsMount}:ro"];
+        environment =
+          originalServer.environment
+          // {
+            TERRACE_WINDMILL_KEYCLOAK_ISSUER = "https://${config.terrace.identity.hostname}/realms/terrace";
+            TERRACE_WINDMILL_KEYCLOAK_SUBJECTS_FILE = "${subjectsMount}/subjects.json";
+            DISABLE_RESPONSE_LOGS = "true";
+          };
+      };
     terrace-ce-windmill-worker =
       candidate originalWorker
       // {
         extraOptions =
           lib.subtractLists (workerMounts {image = originalWorker.image;}) originalWorker.extraOptions
-          ++ workerMounts {inherit image;};
+          ++ (
+            if sourceKeycloak
+            then ["--tmpfs=/tmp:rw,nodev,nosuid,mode=1777,size=512m,notmpcopyup"]
+            else workerMounts {inherit image;}
+          );
       };
     terrace-ce-windmill-migrate =
       candidate originalServer
@@ -110,6 +148,7 @@ in {
       after = [server];
       bindsTo = [server];
       partOf = [server];
+      environment = lib.optionalAttrs sourceKeycloak {TERRACE_WINDMILL_VERIFY_AUTO_INVITE_ONLY = "1";};
       serviceConfig =
         limits
         // {
