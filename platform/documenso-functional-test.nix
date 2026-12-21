@@ -1,7 +1,9 @@
 {
   pkgs,
   contract,
+  sourceCandidate ? null,
 }: let
+  withCandidate = pkgs.lib.optionalString (sourceCandidate != null);
   directory = "/var/lib/terrace-gateway-test";
   inputs = "/var/lib/terrace-documenso-inputs";
   fixture = import ./documenso/fixture-package.nix {inherit pkgs contract;};
@@ -16,14 +18,28 @@
       -addext 'subjectAltName=DNS:documents.terrace.invalid,DNS:identity.terrace.invalid' 2>/dev/null
   '';
 in {
-  name = "terrace-documenso-functional";
+  name =
+    if sourceCandidate == null
+    then "terrace-documenso-functional"
+    else "terrace-documenso-source-functional";
   nodes = {
     documents = {lib, ...}: {
       imports = [./documenso.nix ./identity.nix ./documenso/mailpit-test.nix];
+      _module.args = lib.optionalAttrs (sourceCandidate != null) {
+        terraceDocumensoTestImage = sourceCandidate;
+      };
       virtualisation = {
         memorySize = 6144;
         cores = 2;
         diskSize = 12288;
+      };
+      virtualisation.qemu.options = lib.optionals (sourceCandidate != null) [
+        "-fw_cfg"
+        "name=opt/terrace-documenso-restore,string=synthetic-documenso-restore-v1"
+      ];
+      boot.kernelModules = lib.optional (sourceCandidate != null) "qemu_fw_cfg";
+      environment.etc."documenso-source-restore.py" = lib.mkIf (sourceCandidate != null) {
+        source = ./documenso/source/restore.py;
       };
       networking.hosts."127.0.0.1" = ["documents.terrace.invalid" "identity.terrace.invalid"];
       terrace.documenso = {
@@ -98,6 +114,11 @@ in {
     from pathlib import Path
     CA = "${certificate}/cert.pem"
     CURL = "curl --cacert " + CA + " "
+    ${withCandidate ''
+      import json, re
+      SOURCE_IMAGE = ${builtins.toJSON sourceCandidate.image}
+      SOURCE_ARCHIVE = ${builtins.toJSON (toString sourceCandidate.imageFile)}
+    ''}
     start_all()
     documents.wait_for_unit("keycloak.service", timeout=300)
     documents.wait_for_unit("nginx.service")
@@ -129,8 +150,62 @@ in {
             print("Private bounded signing runtime log exported; contents suppressed.")
         except Exception:
             print("Private signing server evidence unavailable; original failure preserved.")
+    ${withCandidate ''
+      def check_source_image_loaded():
+          archive = shlex.quote(SOURCE_ARCHIVE)
+          manifest = json.loads(documents.succeed(f"tar -xOf {archive} manifest.json", timeout=60))
+          assert len(manifest) == 1 and manifest[0]["RepoTags"] == [SOURCE_IMAGE]
+          config_name = manifest[0]["Config"]
+          assert re.fullmatch(r"[0-9a-f]{64}\.json", config_name)
+          source_config_hash = config_name.removesuffix(".json")
+          actual_hash = documents.succeed(
+              f"set -o pipefail; tar -xOf {archive} {shlex.quote(config_name)} | sha256sum", timeout=60
+          ).split()[0]
+          assert actual_hash == source_config_hash
+          loaded_id = documents.succeed(
+              "podman image inspect --format '{{.Id}}' " + shlex.quote(SOURCE_IMAGE), timeout=10
+          ).strip()
+          assert loaded_id.removeprefix("sha256:") == source_config_hash
+          return source_config_hash
+
+      def check_running_image(source_config_hash):
+          running_id = documents.succeed(
+              "podman inspect --format '{{.Image}}' terrace-documenso", timeout=10
+          ).strip()
+          assert running_id.removeprefix("sha256:") == source_config_hash
+
+      def load_source_image():
+          documents.succeed("systemctl start terrace-documenso-image.service", timeout=240)
+          return check_source_image_loaded()
+
+      def check_source_markers():
+          expected_marker = "nix:" + SOURCE_ARCHIVE
+          for marker in ("migrated-image", "bootstrapped-image"):
+              identity = documents.succeed("head -n1 /var/lib/terrace-documenso/" + marker).strip()
+              assert identity == expected_marker
+
+      def restore_source_database():
+          with subtest("fresh restore of the signed candidate database"):
+              documents.succeed(
+                  "systemctl stop terrace-identity-health.timer terrace-identity-health.service keycloak.service "
+                  "terrace-documenso-bootstrap.service terrace-documenso-migrate.service terrace-documenso-database.service",
+                  timeout=90,
+              )
+              assert documents.succeed("python /etc/documenso-source-restore.py", timeout=270).strip() == "Fresh synthetic Documenso database restore passed."
+
+      def check_source_restarted_identity():
+          with subtest("installed identity readiness check recovers after restart"):
+              documents.succeed("systemctl start terrace-identity-health.timer", timeout=10)
+              documents.succeed("systemctl is-active --quiet terrace-identity-health.timer", timeout=10)
+              documents.wait_until_succeeds(CURL + "--fail --silent --max-time 5 https://identity.terrace.invalid/realms/terrace/.well-known/openid-configuration >/dev/null", timeout=90)
+              assert documents.succeed("systemctl show terrace-identity-health.service -p LoadState --value", timeout=10).strip() == "loaded"
+              documents.succeed("systemctl start terrace-identity-health.service", timeout=15)
+              assert documents.succeed("systemctl show terrace-identity-health.service -p Result --value", timeout=10).strip() == "success"
+    ''}
+
     def start():
         documents.succeed("systemctl reset-failed terrace-documenso.service && systemctl start terrace-documenso.service", timeout=180)
+        ${withCandidate "check_running_image(source_config_hash)"}
         documents.wait_until_succeeds("curl --fail --silent --max-time 5 http://127.0.0.1:13050/api/health | jq -e '.checks.database.status == \"ok\"' >/dev/null", timeout=90)
     def stop():
         documents.succeed("systemctl stop terrace-documenso.service")
@@ -166,7 +241,9 @@ in {
         assert documents.succeed("runuser -u postgres -- psql -XAt -d keycloak -c \"select count(*) from user_entity where username='gateway-fixture-bootstrap'\" 2>/dev/null").strip() == "0"
         assert documents.succeed("runuser -u postgres -- psql -XAt -d keycloak -c \"select count(*) from user_entity where email='recovery@terrace.invalid'\" 2>/dev/null").strip() == "0"
         documents.succeed("chmod 0600 ${directory}/keycloak.env && truncate -s 0 ${directory}/keycloak.env && chmod 0400 ${directory}/keycloak.env")
+        ${withCandidate "source_config_hash = load_source_image()"}
         documents.succeed("systemctl start terrace-documenso-migrate.service && systemctl start terrace-documenso-bootstrap.service", timeout=240)
+        ${withCandidate "check_source_markers()"}
         start()
         assert documents.succeed("podman network inspect podman | jq -er '.[0].subnets[0].gateway'").strip() == "10.88.0.1"
         documents.succeed("systemctl start documenso-test-mailpit.service")
@@ -206,7 +283,9 @@ in {
         assert sql('SELECT count(*) FROM "User" WHERE "twoFactorEnabled" AND length("twoFactorSecret") > 80 AND length("twoFactorBackupCodes") > 80') == "1"
         before = sql('SELECT md5(string_agg(row_to_json(u)::text,\'\' ORDER BY id)) FROM "User" u')
         stop()
+        ${withCandidate "restore_source_database()"}
         documents.succeed("systemctl stop keycloak.service && systemctl restart postgresql.service && systemctl start keycloak.service && systemctl start terrace-documenso-bootstrap.service", timeout=300)
+        ${withCandidate "check_source_restarted_identity()"}
         assert documents.succeed("runuser -u postgres -- psql -XAt -d keycloak -c \"select count(*) from user_entity where username='gateway-fixture-bootstrap'\" 2>/dev/null").strip() == "0"
         assert sql('SELECT md5(string_agg(row_to_json(u)::text,\'\' ORDER BY id)) FROM "User" u') == before
         start()
