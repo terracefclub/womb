@@ -179,6 +179,54 @@ container state, UID-scoped egress and retained data after exact service stop.
 Record final passing source/result before considering these checks verified.
 A generic job proves runtime only; it does not migrate membership flows.
 
+### Official CE comparison with native Keycloak
+
+This separate two-guest test starts with the deployed configuration's
+1.861.0 pin. It loads the unchanged
+[1.917.0 release](https://github.com/windmill-labs/windmill/releases/tag/v1.917.0)
+from a test-only linux/amd64 manifest and Nix archive hash. The
+[public source build](windmill-source-audit.md) has a different OAuth
+implementation. A successful CE test cannot qualify that binary or change
+the deployment pin.
+
+Run on the Linux builder with the same private disk-backed scratch,
+queue and accepted website source as the source-image test below.
+
+```sh
+direnv exec . env BUILD_LOCK=/absolute/shared-heavy.lock \
+  BUILD_LOCK_TIMEOUT=1200 CHECK_TIMEOUT=2400 CHECK_BUILD_TIMEOUT=1800 \
+  CHECK_STOP_GRACE=45 ./platform/run-check --impure \
+  --file platform/windmill-ce-check.nix --argstr tfcSource /absolute/accepted/tfc-source
+```
+
+Before a repeat run, verify the pinned platform manifest via Cosign with
+the GitHub Actions issuer and the exact tag workflow identity.
+
+```sh
+cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity 'https://github.com/windmill-labs/windmill/.github/workflows/docker-image.yml@refs/tags/v1.917.0' \
+  ghcr.io/windmill-labs/windmill@sha256:e4aa3beab8029de383163c15d13cfc36218c19f93328a6b25fdbbda9d31b09b6
+```
+
+The guest snapshots the original database after real synthetic jobs,
+runs the new migration with ingress closed, checks the foreground and
+background ledgers and starts the pinned server and worker. A browser
+checks individual logins, denial, variable isolation and the original
+roster job after migration and a fresh restore. Version 1.917 requires the
+code capability for plaintext access to secrets. The individual administrator
+must read the original value by digest. The operator who owns the variable
+must receive 403 and the other operator 401. After rollback, the original
+owner must again read the value. The test removes approval
+and checks the original warm session and fresh sign-in. It restores the
+pre-upgrade database and approval list and repeats the checks on 1.861.0.
+
+The destructive helper is restricted to the marked guest. It checks both
+generations of service units, containers, database sessions, archive
+integrity and database identity before replacement. Discard guest disks at
+exit. Never point this helper at a live database. This rehearsal covers a
+local dump. Off-site recovery and the independent release security gate
+are separate requirements.
+
 ### Optional source-image migration and rollback proof
 
 Run the upgrade proof on the configured x86-64 Linux builder after the source

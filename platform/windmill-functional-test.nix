@@ -3,6 +3,7 @@
   contract,
   roster ? false,
   upgradeImage ? null,
+  ceProof ? false,
 }: let
   rosterFlag =
     if roster
@@ -48,12 +49,17 @@ in
   base
   // {
     name =
-      if upgradeImage == null
+      if ceProof
+      then "terrace-windmill-ce-upgrade"
+      else if upgradeImage == null
       then "terrace-windmill-functional"
       else "terrace-windmill-upgrade";
     nodes = {
       host = {...}: {
-        imports = [base.nodes.host] ++ pkgs.lib.optional (upgradeImage != null) upgrade.hostModule;
+        imports =
+          [base.nodes.host]
+          ++ pkgs.lib.optional (upgradeImage != null) upgrade.hostModule
+          ++ pkgs.lib.optional ceProof ./windmill-functional/ce-host.nix;
         terrace.windmill.membershipRuntime = roster;
         # Append a distinct key; replacing the option list removes direct boot,
         # shared filesystem and test-network definitions from Nixpkgs.
@@ -79,6 +85,7 @@ in
       };
     };
     testScript = {nodes}:
+      assert !ceProof || (upgradeImage == null && roster);
       assert pkgs.lib.assertMsg (bootOptionsPresent nodes.host.virtualisation.qemu.options && bootOptionsPresent nodes.client.virtualisation.qemu.options) "Windmill functional guests require native direct boot, shared filesystem and test network options."; ''
         ${import ./test-trust.nix {inherit pkgs;}}
         import shlex, tempfile
@@ -91,9 +98,9 @@ in
         def sql(query):
             return host.succeed("runuser -u postgres -- psql -w -XAt -d terrace_windmill -c " + shlex.quote(query) + " 2>/dev/null", timeout=10).strip()
 
-        def browser(phase):
+        def browser(phase, ce=False):
             try:
-                assert client.succeed("SSL_CERT_FILE=" + CA + " NODE_EXTRA_CA_CERTS=" + CA + " python /etc/windmill-functional-browser.py " + phase + (roster_enabled and phase in ["create", "verify"] and " --roster" or ""), timeout=240).strip() == "Windmill functional browser phase " + phase + " passed."
+                assert client.succeed("SSL_CERT_FILE=" + CA + " NODE_EXTRA_CA_CERTS=" + CA + " python /etc/windmill-functional-browser.py " + phase + (roster_enabled and phase in ["create", "verify"] and " --roster" or "") + (" --ce" if ce else ""), timeout=360).strip() == "Windmill functional browser phase " + phase + " passed."
                 print("Windmill functional browser phase " + phase + " passed.")
             except Exception:
                 try:
@@ -113,6 +120,18 @@ in
             values = dict(line.split("=", 1) for line in host.succeed("systemctl show " + unit + " -p ActiveState,MainPID,ControlPID", timeout=10).splitlines())
             assert values == {"ActiveState":"inactive", "MainPID":"0", "ControlPID":"0"}
 
+        def revoke(bootstrap):
+            host.succeed("python - <<'PY'\nimport json,os\np='/var/lib/terrace-windmill-inputs/bootstrap.json'\nv=json.load(open(p));v['approvedUsers']=[u for u in v['approvedUsers'] if u['email']!='local-alumni@terrace.invalid']\nos.chmod(p,0o600)\nwith open(p,'w') as f:json.dump(v,f)\nos.chmod(p,0o400)\nPY", timeout=10)
+            host.succeed("systemctl start " + bootstrap, timeout=120)
+            assert sql("SELECT count(*) FROM password WHERE email='local-alumni@terrace.invalid' AND disabled=true") == "1"
+            assert sql("SELECT count(*) FROM token WHERE email='local-alumni@terrace.invalid'") == "0"
+            browser("disabled")
+            delay = client.succeed("python -c \"import json; print(json.load(open('/root/windmill-functional/revocation.json'))['deniedAfterMs'])\"", timeout=10).strip()
+            assert delay.isascii() and delay.isdigit() and 0 <= int(delay) <= 130000
+            print("Windmill retained warm session denied after " + delay + " milliseconds.")
+            assert sql("SELECT count(*) FROM password WHERE email='local-unapproved@terrace.invalid'") == "0"
+
+        ${pkgs.lib.optionalString ceProof (builtins.readFile ./windmill-functional/ce-driver.py)}
         ${pkgs.lib.optionalString (upgradeImage != null) upgrade.driver}
 
         try:
@@ -149,6 +168,7 @@ in
                 before = sql("SELECT md5(string_agg(row_to_json(p)::text, chr(124) ORDER BY email)) FROM password p")
                 stopped("podman-terrace-windmill-worker.service")
                 stopped("podman-terrace-windmill-server.service")
+                ${pkgs.lib.optionalString ceProof "run_ce()"}
                 stopped("keycloak.service")
                 ${pkgs.lib.optionalString (upgradeImage != null) "run_upgrade()"}
                 host.succeed("systemctl restart postgresql.service && systemctl start keycloak.service && systemctl start podman-terrace-windmill-server.service && systemctl start podman-terrace-windmill-worker.service", timeout=300)
@@ -173,15 +193,7 @@ in
                     host.succeed("systemctl is-active --quiet terrace-identity-health.timer", timeout=10)
                     assert host.succeed("systemctl show terrace-identity-health.service -p Result --value", timeout=10).strip() == "success"
             with subtest("approval removal rejects old session and fresh native OIDC"):
-                host.succeed("python - <<'PY'\nimport json,os\np='/var/lib/terrace-windmill-inputs/bootstrap.json'\nv=json.load(open(p));v['approvedUsers']=[u for u in v['approvedUsers'] if u['email']!='local-alumni@terrace.invalid']\nos.chmod(p,0o600)\nwith open(p,'w') as f:json.dump(v,f)\nos.chmod(p,0o400)\nPY", timeout=10)
-                host.succeed("systemctl start terrace-windmill-bootstrap.service", timeout=120)
-                assert sql("SELECT count(*) FROM password WHERE email='local-alumni@terrace.invalid' AND disabled=true") == "1"
-                assert sql("SELECT count(*) FROM token WHERE email='local-alumni@terrace.invalid'") == "0"
-                browser("disabled")
-                delay = client.succeed("python -c \"import json; print(json.load(open('/root/windmill-functional/revocation.json'))['deniedAfterMs'])\"", timeout=10).strip()
-                assert delay.isascii() and delay.isdigit() and 0 <= int(delay) <= 130000
-                print("Windmill retained warm session denied after " + delay + " milliseconds.")
-                assert sql("SELECT count(*) FROM password WHERE email='local-unapproved@terrace.invalid'") == "0"
+                revoke("terrace-windmill-bootstrap.service")
             with subtest("final owned writers stopped and retained state"):
                 for unit in ["podman-terrace-windmill-worker.service", "podman-terrace-windmill-server.service", "keycloak.service", "nginx.service", "postgresql.service"]:
                     stopped(unit)

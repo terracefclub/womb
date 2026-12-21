@@ -179,9 +179,20 @@ def roster_bundle():
     return content.decode(), lock.decode(), manifest
 
 
-def main(mode, roster=False):
+def verify_secret_reads(read, admin, operator, alumni, receipt, ce):
+    # CE 1.917 requires the code capability even for a secret in the
+    # operator's own folder. Check a positive read and both denial paths.
+    if ce:
+        assert read(operator).status == 403
+    positive = read(admin if ce else operator)
+    assert positive.status == 200 and digest(positive.json()) == receipt['privateDigest']
+    assert read(alumni).status == 401
+
+
+def main(mode, roster=False, ce=False):
     global stage
     assert mode in ['create', 'verify', 'disabled']
+    assert not ce or (roster and mode == 'verify')
     assert not roster or mode in ['create', 'verify']
     info = ROOT.lstat()
     assert stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and info.st_mode & 0o077 == 0
@@ -330,10 +341,11 @@ def main(mode, roster=False):
                     assert previous.status == 200 and previous.json()['success'] is True
                     assert digest(previous.json()['result']) == receipt['resultDigest']
                 stage = 'per-user private value isolation'
-                own = call(operator, 'GET', '/w/terrace/variables/get_value/' + receipt['privateVariable'])
-                assert own.status == 200 and digest(own.json()) == receipt['privateDigest']
                 alumni = login('local-alumni')
-                assert call(alumni, 'GET', '/w/terrace/variables/get_value/' + receipt['privateVariable']).status == 401
+                verify_secret_reads(
+                    lambda user: call(user, 'GET', '/w/terrace/variables/get_value/' + receipt['privateVariable']),
+                    admin, operator, alumni, receipt, ce,
+                )
                 if mode == 'create':
                     private_write(ROOT / 'alumni-session.json', alumni.storage_state())
                     # Folder ACLs are cached per session for 120 seconds. The
@@ -449,8 +461,8 @@ def main(mode, roster=False):
 
 def entrypoint():
     try:
-        assert len(sys.argv) in [2, 3] and (len(sys.argv) == 2 or sys.argv[2] == '--roster')
-        main(sys.argv[1], roster=len(sys.argv) == 3)
+        assert len(sys.argv) >= 2 and sys.argv[2:] in ([], ['--roster'], ['--roster', '--ce'])
+        main(sys.argv[1], roster='--roster' in sys.argv[2:], ce='--ce' in sys.argv[2:])
     except Exception:
         print('Windmill functional check failed at ' + stage + '; private diagnostics suppressed.', file=sys.stderr)
         raise SystemExit(1)
