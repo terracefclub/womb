@@ -33,6 +33,34 @@ direnv exec . python3 tools/closure-sbom-audit.py \
   --archive "$saved_docker_image" --archive-sha256 "$image_sha256"
 ```
 
+### Scanning a temporary libc rewrite
+
+Nixpkgs `replaceDependencies` can preserve the store basename while
+removing the package name and version fields used by SBOMnix. Every
+runtime path may still be present. A package without a version can
+silently lose matches in Grype. Scans and comparisons reject missing
+versions except on Windmill's verified inventory link farm.
+
+For the [Windmill candidate](windmill-source-audit.md), add
+`--before-rewrite-root "$before"` to the scan command. Supply the two
+runtime roots from the **same reviewed recipe** with and without the
+library rewrite. Never use a different release as a source of package
+identities. The tool checks both path inventories, requires a one-to-one
+match by exact store basename and rejects conflicting identities. Only
+unambiguous versionless entries receive the original name, version and
+package URL plus the Common Platform Enumeration (CPE) used by Grype.
+The scan keeps the rewritten component references and paths.
+The matching rule assumes that the reviewed rewrite preserves versions.
+It does not authenticate the supplied roots or establish patch status.
+
+Keep both `closure.*.raw.cdx.json` documents and both
+`closure.*.paths.json` inventories with the scanned `closure.cdx.json`.
+The receipt binds their hashes and the comparison reconstructs the exact
+input to Grype. Discard a run with missing evidence and repeat it with all
+outputs protected from garbage collection for the duration of the audit.
+
+### Evidence and exit status
+
 Omit both archive arguments for a closure-only audit. Use a new private
 output directory outside Git. The archive scan stages an uncompressed copy
 under that directory while Grype reads it, so allow space for the expanded
