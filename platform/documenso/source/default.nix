@@ -34,10 +34,19 @@ let
     PRISMA_QUERY_ENGINE_BINARY = lib.getExe' pkgs.prisma-engines_6 "query-engine";
     PRISMA_SCHEMA_ENGINE_BINARY = lib.getExe' pkgs.prisma-engines_6 "schema-engine";
   };
+  lockPatches = pkgs.documenso.patches ++ [./npm-security.patch];
+  npmDeps = pkgs.fetchNpmDeps {
+    name = "terrace-documenso-${version}-npm-deps";
+    inherit src;
+    patches = lockPatches;
+    fetcherVersion = 2;
+    hash = "sha256-Anu8NXv2jYY6/QihhgH90l55VDkczjtlBYNx9vxBFwk=";
+  };
   built = assert pkgs.documenso.version == version && pin.version == "v" + version;
     pkgs.documenso.overrideAttrs (old: {
       pname = "terrace-documenso-source";
-      inherit src;
+      inherit src npmDeps;
+      patches = lockPatches ++ [./mailchannels.patch];
       env =
         old.env
         // engines
@@ -60,12 +69,12 @@ let
             cd node_modules/sharp
             mkdir -p node_modules/node-addon-api
             tar -xzf ${addonHeaders} -C node_modules/node-addon-api --strip-components=1
-            pkg-config --atleast-version=8.18.6 vips-cpp
+            pkg-config --atleast-version=8.18.7 vips-cpp
             cd src
             export SHARP_FORCE_GLOBAL_LIBVIPS=1
             node-gyp rebuild --nodedir=${pkgs.nodejs} --jobs=2
             # Discard gyp makefiles and object files that retain the build toolchain.
-            addon=sharp-linux-x64-0.35.4.node
+            addon=sharp-linux-x64-0.35.5.node
             mv "build/Release/$addon" .
             rm -rf build ../node_modules/node-addon-api
             mkdir -p build/Release
@@ -147,6 +156,14 @@ let
     } ''
       mkdir -p "$out" "$TMPDIR/home"
       export HOME="$TMPDIR/home"
+      # Node strips types outside node_modules. Exercise the shipped adapter
+      # against its installed dependencies and a synthetic HTTP response.
+      mkdir mail
+      cp ${app}/packages/email/transports/{mailchannels,normalize-headers}.ts mail/
+      cp ${./check-mail.mjs} mail/check.mjs
+      printf '%s\n' '{"type":"module"}' > mail/package.json
+      ln -s ${app}/node_modules mail/node_modules
+      timeout 15 ${node} mail/check.mjs
       cd ${app}/apps/remix
       # Check the packaged CLI's migration entry without contacting a database.
       export CHECKPOINT_DISABLE=1 PRISMA_HIDE_UPDATE_MESSAGE=1
@@ -165,5 +182,5 @@ let
     };
 in {
   inherit runtimeRoot app contract image revision src version;
-  npmDeps = built.npmDeps;
+  inherit npmDeps;
 }
