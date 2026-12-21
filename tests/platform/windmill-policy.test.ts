@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { ACCOUNT_INVENTORY_LIMIT, approvedAccountUpdate, globalAccountInventory, isKeycloakProviderSet, keycloakProvider, providerReadbackSummary, validateInput, windmillClient } from '../../platform/windmill/policy'
+import { ACCOUNT_INVENTORY_LIMIT, approvedAccountUpdate, globalAccountInventory, isClosedWorkspaceAutoInvite, isKeycloakProviderSet, keycloakProvider, providerReadbackSummary, validateInput, windmillClient } from '../../platform/windmill/policy'
 import { waitForKeycloak } from '../../platform/windmill/provider'
 const approvedOperator = { email: 'operator@terrace.invalid', name: 'Synthetic Operator', role: 'operator' } as const
 const account = () => ({ email: approvedOperator.email, super_admin: false, devops: false, disabled: false })
@@ -22,6 +22,26 @@ test('full or oversized bounded pages cannot masquerade as complete revocation i
   expect(globalAccountInventory([account()])).toEqual([account()])
   for (const size of [ACCOUNT_INVENTORY_LIMIT, ACCOUNT_INVENTORY_LIMIT + 1]) {
     expect(() => globalAccountInventory(new Array(size).fill(account()))).toThrow('Windmill bootstrap rejected.')
+  }
+})
+test('source bootstrap accepts only an explicit closed auto-invite policy for the reviewed workspace', () => {
+  for (const auto_invite of [null, {enabled:false},
+    {enabled:false, mode:'invite', domain:'', operator:true, role:'operator', invite_all:false, auto_add:false,
+      instance_groups:[], instance_groups_roles:{}}]) {
+    expect(isClosedWorkspaceAutoInvite({workspace_id:'terrace', auto_invite})).toBe(true)
+  }
+  for (const input of [null, [], {workspace_id:'terrace'}, {workspace_id:'other', auto_invite:null},
+    {auto_invite:null}]) {
+    expect(isClosedWorkspaceAutoInvite(input)).toBe(false)
+  }
+})
+test('source bootstrap refuses open, ambiguous, or malformed auto-invite settings', () => {
+  for (const auto_invite of [true, [], {}, {enabled:'false'}, {enabled:true},
+    ...[{domain:'*'}, {domain:'terrace.invalid'}, {invite_all:true}, {auto_add:true}, {mode:'add'}, {mode:'unknown'},
+      {instance_groups:['synthetic']}, {instance_groups:'synthetic'}, {instance_groups_roles:{synthetic:'operator'}},
+      {instance_groups_roles:[]}, {operator:'false'}, {role:'unexpected'}, {unreviewed_rule:false}]
+      .map(change => ({enabled:false, ...change}))]) {
+    expect(isClosedWorkspaceAutoInvite({workspace_id:'terrace', auto_invite})).toBe(false)
   }
 })
 test('strict provider readback covers delayed upstream10s invalidation polling', async () => {

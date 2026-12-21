@@ -1,7 +1,8 @@
 // Protected runtime input; never import dotenv or print provider/account content.
+import { execFileSync } from 'node:child_process'
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
-import { ACCOUNT_INVENTORY_LIMIT, approvedAccountUpdate, globalAccountInventory, keycloakProvider, providerReadbackSummary, validateInput } from './policy'
+import { ACCOUNT_INVENTORY_LIMIT, approvedAccountUpdate, globalAccountInventory, isClosedWorkspaceAutoInvite, keycloakProvider, providerReadbackSummary, validateInput } from './policy'
 import { waitForKeycloak } from './provider'
 
 const READY = '/run/terrace-windmill-ready'
@@ -95,7 +96,18 @@ async function bootstrap(path: string, port: number, expectedOrigin: string) {
   if (!JSON.parse(workspaces.body).some((workspace: {id:string}) => workspace.id === 'terrace')) {
     if (![200,201].includes((await call('POST', '/workspaces/create', {id:'terrace',name:'Terrace'}, token)).status)) throw failed()
   }
-  if ((await call('POST', '/w/terrace/workspaces/edit_auto_invite', {operator:true,invite_all:false,auto_add:false}, token)).status !== 200) throw failed()
+  if (process.env.TERRACE_WINDMILL_VERIFY_AUTO_INVITE_ONLY !== '1') {
+    // The upstream disable action omits operator, role and auto_add entirely.
+    if ((await call('POST', '/w/terrace/workspaces/edit_auto_invite', {}, token)).status !== 200) throw failed()
+  }
+  // The public settings API omits SQL NULL. Query only the two policy fields.
+  stage = 'workspace auto-invite readback'
+  const policy = execFileSync(import.meta.dir + '/read-auto-invite', [], {
+    timeout: 5000, maxBuffer: 16384, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+  })
+  stage = 'workspace auto-invite policy'
+  if (!isClosedWorkspaceAutoInvite(JSON.parse(policy))) throw failed()
+  stage = 'approved workspace membership'
   for (const user of input.approvedUsers) {
     const listed = await call('GET', '/w/terrace/users/list', undefined, token)
     if (listed.status !== 200 || !Array.isArray(JSON.parse(listed.body))) throw failed()

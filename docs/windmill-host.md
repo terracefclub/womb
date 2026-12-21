@@ -98,6 +98,19 @@ inputs and failed reconciliation. nginx returns503 until successful rotation
 and approval/provider reconciliation. Server restart and stop also remove that
 marker; nginx may start concurrently without exposing a first-run window.
 
+During reconciliation, send an empty object to disable automatic workspace
+invitations. The [pinned settings implementation](https://github.com/windmill-labs/windmill/blob/v1.861.0/backend/windmill-api/src/workspace_settings_document.rs#L1195-L1206)
+uses this form. The [CLI](https://github.com/windmill-labs/windmill/blob/v1.861.0/cli/src/core/settings.ts#L324-L359)
+uses `invite_all: false` in the enabled, domain-limited case. Always verify
+the persisted policy before publishing readiness. A fixed read-only query
+under the application role reads just the workspace ID and invitation
+policy. A missing workspace, an enabled policy, unknown fields, automatic
+enrollment or group mappings all keep the gateway closed. One of ten
+PostgreSQL connections is reserved for this check. The guest blocks the
+bootstrap unit's PostgreSQL socket to verify that a read failure closes
+ingress. It then repeats bootstrap with access restored and requires the
+gateway to recover.
+
 Initial user-free realm composition must call the pure
 `platform/windmill/policy.ts` `windmillClient(origin, clientSecret)` helper:
 confidential authorization code with S256 PKCE, exact
@@ -130,7 +143,7 @@ lock wait expires. A busy caller with unchanged input does not supersede an
 identical successful reconciliation. It never needs a browser wizard. All diagnostics are fixed stage labels;
 raw account/provider/token responses stay private. App/container logs use the
 bounded16MiB volatile privileged `terrace-apps` journal. Server and worker have
-explicit memory/CPU/PID bounds and PostgreSQL pools6/4 (`DATABASE_CONNECTIONS`).
+explicit memory/CPU/PID bounds and PostgreSQL pools of 5 and 4 connections (`DATABASE_CONNECTIONS`).
 
 Run the disposable real-image VM check on the Linux builder under the shared lock:
 
