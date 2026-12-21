@@ -69,8 +69,14 @@ copy the approver or reader private keys to Linux.
    Keep the JSON on a private pipe. Compare it with the preflight pins.
 2. On the independent machine, construct a read-only resolver and call
    `rehearsal_pair_launch.operator(local, ready, token, inventory, builder_cidr,
-   reader_cidr, resolver=resolver)`. This profile uses Nuremberg for the
-   CPX42 app and CPX22 relay, and Helsinki for the disposable CPX22 store.
+   reader_cidr, resolver=resolver)`. Check stock for both CPX42 and CPX22
+   in Nuremberg (`nbg1`, original pair) and Falkenstein (`fsn1`, replacement
+   pair). The temporary CPX22 store stays in Helsinki (`hel1`) throughout.
+   The independent reviewer checks each server and Primary IP against the
+   site for its phase before signing. After retirement the provider can
+   reissue a released address with a new resource ID. Before installation,
+   the controller rejects either replacement address if either original
+   host used it. The final peer check also requires a changed relay address.
    Both controllers may share a public NAT address. Their identities,
    privileges and signing roles are separate. Check current capacity,
    both IPv4 /32 addresses, clock agreement and the maintenance window.

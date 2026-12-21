@@ -156,6 +156,16 @@ class ParentTest(unittest.TestCase):
                 self.assertEqual(len(driver.applied), applied)
                 self.assertEqual(driver.disconnected, fault == "deny-replacement")
 
+    def test_recycled_address_stops_before_replacement_install_and_cleans_up(self):
+        for fault in ("recycle", "cross-role"):
+            with self.subTest(fault=fault):
+                driver, result = self.run_case(fault)
+                self.assertEqual(result["failedStep"], "create-replacement", result)
+                self.assertEqual(driver.applied[-1], "replacement")
+                self.assertNotIn("install-replacement-app", driver.calls)
+                self.assertEqual(result["teardownFailures"], [])
+                self.assertEqual(driver.reads, ["check-before-retire"])
+
     def test_failed_inventory_keeps_timer(self):
         _, result = self.run_case("audit")
         self.assertEqual(result["status"], "teardown-unverified", result)

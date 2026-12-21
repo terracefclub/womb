@@ -119,6 +119,7 @@ class LocalPair:
         start = 10 if phase == "original" else 20
         hosts = tuple(pair.Host(phase, role, start + 2 * i, start + 2 * i + 1)
                       for i, role in enumerate(pair.lease.ROLES))
+        site = "nbg1" if phase == "original" else "fsn1"
         for host in hosts:
             name = f"{PREFIX}-{phase}-{host.role}"
             populate(self.api.data, phase, host.server_id, host.ip_id)
@@ -128,13 +129,13 @@ class LocalPair:
             server.update(name=name, public_net={"ipv4": {"id": host.ip_id, "ip": address}, "ipv6": None,
                                                 "firewalls": [{"id": 8, "status": "applied"}], "floating_ips": []},
                           server_type={"name": "cpx42" if host.role == "app" else "cpx22"},
-                          location={"name": "nbg1"}, image={"name": "debian-13"}, rescue_enabled=False,
+                          location={"name": site}, image={"name": "debian-13"}, rescue_enabled=False,
                           backup_window=None, protection={"delete": False, "rebuild": False})
             ip.update(name=name + "-ip", ip=address, assignee_type="server", auto_delete=False,
                       protection={"delete": False})
         input_path = self.directory / f"{phase}-input.json"
         pair.lease.write_private(input_path, {"run": RUN, "phase": phase, "appType": "cpx42", "relayType": "cpx22",
-                                              "location": "nbg1", "image": "debian-13", "firewallId": 8, "sshKeyId": 9})
+                                              "location": site, "image": "debian-13", "firewallId": 8, "sshKeyId": 9})
         review_path = self.directory / phase / "review.json"
         review_path.parent.mkdir()
         pair.lease.write_private(review_path, {"inputSha256": file_hash(input_path), "roles": ["app", "relay"],

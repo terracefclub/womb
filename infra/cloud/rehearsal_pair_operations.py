@@ -57,6 +57,7 @@ class PairOperations:
         self.host_inventory = None
         self.hosts = hosts(self._host_inventory)
         self.originals = None
+        self.original_addresses = None
         self.capture = None
         self.read_proof = None
 
@@ -125,8 +126,9 @@ class PairOperations:
                              and foundation["servers"] == foundation["primary_ips"] == []
                              and len(foundation["firewalls"]) == len(foundation["ssh_keys"]) == 1,
                              "foundation identity mismatch")
+                location = spec.location if phase == "original" else transition.replacement_location(spec.location)
                 config.update(sshKeyId=foundation["ssh_keys"][0], firewallId=foundation["firewalls"][0],
-                              image="debian-13", location=spec.location, appType=spec.app_type, relayType=spec.relay_type,
+                              image="debian-13", location=location, appType=spec.app_type, relayType=spec.relay_type,
                               bootstrapOperatorPublicKey=key, bootstrapProofs={
                                   role: {"nonceSha256": rescue.write_proof_nonce(
                                       call.directory / f"{phase}-{role}-bootstrap-nonce")}
@@ -136,7 +138,8 @@ class PairOperations:
                 gate.check_initial_input(phase, config)
             else:
                 original, _ = lease.reviewed_phase_input(call.directory, "original")
-                pair.require(config == dict(original, phase=phase, bootstrapProofs=config["bootstrapProofs"]),
+                pair.require(config == dict(original, phase=phase, bootstrapProofs=config["bootstrapProofs"],
+                                            location=transition.replacement_location(original["location"])),
                              "replacement placement differs from original")
             lease.write_private(call.directory / f"{phase}-input.json", config)
 
@@ -157,8 +160,22 @@ class PairOperations:
         if phase == "original":
             result = self._create(call, phase, self._create(call, "foundation"))
             self.originals = result.hosts
+            self.original_addresses = self._addresses(result)
             return result
-        return self._create(call, phase, pair.private_json(call.directory, "foundation-created.json", 4096))
+        pair.require(self.original_addresses is not None, "missing original address observation")
+        result = self._create(call, phase, pair.private_json(call.directory, "foundation-created.json", 4096))
+        pair.require(self.original_addresses.isdisjoint(self._addresses(result)),
+                     "provider recycled an original address before installation")
+        return result
+
+    @staticmethod
+    def _addresses(cohort):
+        ids = {host.server_id for host in cohort.hosts}
+        addresses = {ipaddress.IPv4Address(row["public_net"]["ipv4"]["ip"])
+                     for row in cohort.inventory["servers"] if row["id"] in ids}
+        pair.require(len(addresses) == len(lease.ROLES) and all(ip.is_global for ip in addresses),
+                     "pair requires distinct public addresses")
+        return addresses
 
     def install(self, call, host):
         return self.writer.installer.install(call, host)

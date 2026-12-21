@@ -73,7 +73,9 @@ class MemoryTransport(FakeApi):
         primary = self.data["primary_ips"][-1]
         name = server["name"].replace("-original-", f"-{phase}-")
         address = f"8.8.4.{server_id + 1}"
-        server.update(name=name, id=server_id)
+        if phase == "replacement" and role == "relay" and self.fixture.fault in ("recycle", "cross-role"):
+            address = "8.8.4.13" if self.fixture.fault == "recycle" else "8.8.4.11"
+        server.update(name=name, id=server_id, location={"name": "nbg1" if phase == "original" else "fsn1"})
         server["public_net"]["ipv4"].update(id=server_id + 1, ip=address)
         primary.update(name=name + "-ip", id=server_id + 1, assignee_id=server_id, ip=address)
         self.data["firewalls"][-1]["applied_to"].append({"type": "server", "server": {"id": server_id}})
@@ -179,7 +181,8 @@ class Adapter(LocalPair):
             path.write_bytes(nonce)
             path.chmod(0o600)
             nonces[role] = {"nonceSha256": file_hash(path)}
-        return dict(config, phase=phase, bootstrapProofs=nonces,
+        location = "fsn1" if phase == "replacement" else config["location"]
+        return dict(config, phase=phase, location=location, bootstrapProofs=nonces,
                     bootstrapOperatorPublicKey="ssh-ed25519 " + "z" * 68)
 
     def _op_create(self, call, phase):

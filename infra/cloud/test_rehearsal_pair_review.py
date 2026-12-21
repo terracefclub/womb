@@ -85,7 +85,8 @@ class ReviewFixture:
         if phase == "foundation":
             return self.foundation()
         roles = ("relay",) if self.offsite else lease.ROLES
-        values = {"phase": phase, "run": self.run, "image": "debian-13", "location": self.scope.location,
+        site = "fsn1" if phase == "replacement" else self.scope.location
+        values = {"phase": phase, "run": self.run, "image": "debian-13", "location": site,
                   "appType": self.scope.app_type, "relayType": self.scope.relay_type, "firewallId": 8, "sshKeyId": 9,
                   "bootstrapOperatorPublicKey": self.scope.key,
                   "bootstrapProofs": {role: {"nonceSha256": self.nonce(phase, role)} for role in roles}}
@@ -189,6 +190,16 @@ class PairReviewTest(unittest.TestCase):
             self.assertEqual(result["sha256"], digest(f.request(phase)["review"]))
             self.assertEqual(f.verify(result), 0)
         self.assertEqual(len(f.reviewer.nonces), 4)
+
+    def test_replacement_cannot_reuse_original_site_or_move_to_storage_site(self):
+        f = self.fixture()
+        f.approve("foundation")
+        f.register_foundation()
+        f.approve("original")
+        for site in ("nbg1", "hel1"):
+            with self.subTest(site=site), self.assertRaises(lease.Rejected):
+                f.approve("replacement", config=dict(f.config("replacement"), location=site))
+        self.assertEqual(f.verify(f.approve("replacement")), 0)
 
     def test_offsite_approval_has_its_own_plan_namespace_and_relay_only(self):
         f = self.fixture(offsite=True)

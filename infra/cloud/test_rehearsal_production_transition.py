@@ -97,7 +97,7 @@ class Adapter(LocalPair):
         if phase == "original":
             return super()._op_create(call, phase)
         original = gate.pair.private_json(self.directory, "original-input.json")
-        candidate = dict(original, phase="replacement")
+        candidate = dict(original, phase="replacement", location="nbg1" if self.fault == "old-site" else "fsn1")
         stage = self.directory / "replacement"
         stage.mkdir()
         config_path = self.directory / "replacement-input.json"
@@ -204,7 +204,7 @@ class ProductionTransitionTest(unittest.TestCase):
                     self.assertEqual(fixture.api.inventory(), inventory())
 
     def test_replacement_refuses_mismatch_before_reservation(self):
-        for fault in ("changed-proof", "new-production-inputs", "old-id-visible", "saved-delete", "changed-config",
+        for fault in ("old-site", "changed-proof", "new-production-inputs", "old-id-visible", "saved-delete", "changed-config",
                       "unresolved-retirement", "stale-absence", "missing-retirement"):
             with self.subTest(fault=fault):
                 fixture = self.fixture(fault)
