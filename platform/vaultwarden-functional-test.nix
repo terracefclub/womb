@@ -1,6 +1,7 @@
 {
   pkgs,
   contract,
+  webVaultPackage ? null,
 }: let
   directory = "/var/lib/terrace-gateway-test";
   browserPython = pkgs.python3.withPackages (ps: [ps.playwright]);
@@ -39,14 +40,22 @@ in {
   name = "terrace-vaultwarden-functional";
   nodes = {
     server = {lib, ...}: {
-      imports = [
-        ./vaultwarden.nix
-        ./identity.nix
-        (import ./test-system-trust.nix {
-          ca = "${certificate}/ca.pem";
-          units = ["vaultwarden.service" "terrace-vaultwarden-bootstrap.service"];
-        })
-      ];
+      imports =
+        [
+          ./vaultwarden.nix
+          ./identity.nix
+          (import ./test-system-trust.nix {
+            ca = "${certificate}/ca.pem";
+            units = ["vaultwarden.service" "terrace-vaultwarden-bootstrap.service"];
+          })
+        ]
+        ++ lib.optional (webVaultPackage != null) {
+          # Avoid exhausting the builder's virtiofsd descriptor limit at boot.
+          virtualisation.sharedDirectories.nix-store.cache = lib.mkForce "auto";
+          services.vaultwarden.webVaultPackage = lib.mkForce webVaultPackage;
+          systemd.services.terrace-vaultwarden-migration-server.environment.WEB_VAULT_FOLDER =
+            lib.mkForce "${webVaultPackage}/share/vaultwarden/vault";
+        };
       virtualisation = {
         memorySize = 4096;
         cores = 2;
@@ -136,6 +145,13 @@ in {
             name=Path(temporary).name
             server.succeed("cp ${directory}/vaultwarden-browser.json /tmp/shared/"+name+"/credentials.json")
             client.succeed("cp /tmp/shared/"+name+"/credentials.json /root/vaultwarden-functional/credentials.json && chmod 0600 /root/vaultwarden-functional/credentials.json")
+    ${pkgs.lib.optionalString (webVaultPackage != null) ''
+      with subtest("source-built client served over verified HTTPS"):
+          expected = server.succeed("sha256sum ${webVaultPackage}/share/vaultwarden/vault/index.html").split()[0]
+          served = server.succeed("set -o pipefail; curl --cacert " + CA + " --fail --silent --max-time 10 https://vault.terrace.invalid/ | sha256sum", timeout=15).split()[0]
+          assert expected == served
+          print("Pinned source-built Vaultwarden web vault served over verified HTTPS.")
+    ''}
     def browser(mode):
         try:
             assert client.succeed("SSL_CERT_FILE=" + CA + " NODE_EXTRA_CA_CERTS=" + CA + " ${browserPython}/bin/python3 /etc/vaultwarden-browser.py "+mode,timeout=420 if mode=="renew" else 240).strip()=="Vaultwarden browser phase "+mode+" passed."
