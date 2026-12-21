@@ -15,24 +15,33 @@ image before changing the gate. Preserved account rows alone cannot prove login.
 Run in the shared build queue on x86-64 Linux. Start with a clean Womb
 checkout, the normal repository shell and a private scratch directory.
 Use the pinned scanner and database preparation in [release audit](release-audit.md).
-The commands below avoid creating a result symlink or pushing a build to a
-different host. Keep one build active at a time.
+Use one build at a time. Keep temporary GC roots until all audits and
+guest checks finish. Set `WINDMILL_ROOTS_PARENT` to a private directory
+on the builder and keep the printed root directory with your receipts
+until cleanup.
 
 ```sh
 set -eu
 umask 077
 recipe=platform/windmill/source
+roots=$(mktemp -d "${WINDMILL_ROOTS_PARENT:?}/windmill-roots.XXXXXXXX")
+printf '%s\n' "$roots"
 candidate_output() {
   timeout --kill-after=45 5000 nix build --builders "" --option post-build-hook "" \
-    --impure --no-link --print-out-paths -j 1 --cores 6 -f "$recipe" "$1"
+    --impure --out-link "$roots/$1" --print-out-paths -j 1 --cores 4 -f "$recipe" "$1"
 }
 WINDMILL_NIX_SOURCE=$(candidate_output src)
 wasm=$(candidate_output wasm)
+candidate_output unpatched >/dev/null
 image=$(candidate_output image)
 app=$(candidate_output app)
 runtime=$(candidate_output runtimeRoot)
+before=$(candidate_output beforeRewriteRoot)
 candidate_output extractor >/dev/null
 ```
+
+After the final check, remove only the symlinks created in `$roots`
+and its empty directory. Leave the private audit reports outside it.
 
 The recipe pins the public source archive, Cargo dependencies, seven patched
 Deno crates, npm dependencies and a separate build-time OpenAPI generator.
@@ -56,11 +65,39 @@ archive checker. It requires the set of Nix store objects in the image to
 equal the runtime closure minus the link directory. The receipt includes
 the count and a SHA-256 over sorted store paths, each followed by LF.
 
-The candidate uses the [stable glibc backports in Nixpkgs](https://github.com/NixOS/nixpkgs/blob/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6/pkgs/development/libraries/glibc/2.44-master.patch)
-for CVE-2026-84243, CVE-2026-100290 and CVE-2026-115819. Keep the
-release scanner and SBOM toolchain pins independent so the same executables
-can check both images. A version match may persist after a backport. Keep
-each finding visible and review affected paths before accepting a release.
+The candidate takes the glibc 2.44 stable branch through backport 109.
+Only the [hash-pinned patch file](https://github.com/NixOS/nixpkgs/blob/d80fb7ed7a1846797248a23168a35dc472b31089/pkgs/development/libraries/glibc/2.44-master.patch)
+comes from [staging PR 605053](https://github.com/NixOS/nixpkgs/pull/605053).
+The patch replaces the earlier 79-commit series and includes the
+[December advisories](https://www.openwall.com/lists/oss-security/2026/12/08/8).
+For CVE-2026-146838 look for the cherry-pick of `622b721b` in the
+CP1255 and CP1258 locale definitions.
+
+This is a temporary runtime substitution with Nixpkgs
+[`replaceDependencies`](https://github.com/NixOS/nixpkgs/blob/23bf3288d87fd6d46b0f2ef6e7050b770839f5d6/pkgs/build-support/replace-dependencies.nix).
+Nix builds the patched library from source and rewrites references in
+the existing source builds. This requires import from derivation, so
+build the image before offline evaluation. Run both audits in the
+same builder slot. Nix may have to recreate reference graphs if local
+garbage collection removed them between steps. The store name stays
+`glibc-2.44-79` for length-preserving substitution. Verify the exact
+store path against `libc` in the recipe and require just that copy in
+the final runtime. Retain all version-based findings. Rebuild normally
+and remove this substitution when the platform pin carries the fixes.
+
+For the [closure scan](closure-sbom-audit.md), pass both
+`--closure "$runtime"` and `--before-rewrite-root "$before"`. These two
+outputs use the same command list, source, input package set and release.
+The pre-rewrite link farm supplies package identities lost when Nix rewrites
+store references. Its image is never selected for the guest. A scan with
+missing versions can falsely appear to resolve advisories.
+
+The guest checks that the server and worker are still running before
+each planned stop, then allows 30 seconds for a normal exit or SIGTERM.
+A forced kill, OOM or unexpected status fails the proof. The guest still
+removes the container and checks for listeners after failure. After
+rollback, run the installed identity readiness check and confirm its
+timer is active again.
 
 The [OpenSSL 3.5.10 security update](https://openssl-library.org/news/openssl-3.5-notes/)
 is scoped to Windmill, Python, curl, ngtcp2 and Git. Revisit the override when

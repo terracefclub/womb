@@ -189,8 +189,8 @@ def candidate(image, mode, *, skip_migration=False):
     options = [argument for key, value in environment.items() for argument in ("--env", f"{key}={value}")]
     try:
         command(
-            "podman", "run", "--detach", "--rm", "--name", name, "--pull=never",
-            "--timeout=230", "--stop-timeout=8", "--log-driver=journald",
+            "podman", "run", "--detach", "--name", name, "--pull=never",
+            "--timeout=230", "--stop-timeout=30", "--log-driver=journald",
             "--network=host", "--userns=host", "--read-only", "--cap-drop=ALL",
             "--security-opt=no-new-privileges", "--pids-limit=256", "--cpus=1",
             "--memory=1536m", "--user=44123:44123",
@@ -214,7 +214,14 @@ def candidate(image, mode, *, skip_migration=False):
 def stop_candidate(name, port):
     # Even if a graceful stop fails or times out, attempt exact-name removal.
     try:
-        command("podman", "stop", "--ignore", "--time=8", name, timeout=20, check=False)
+        assert command("podman", "inspect", "--format", "{{.State.Running}}",
+                       name, capture=True).stdout.strip() == "true"
+        command("podman", "stop", "--time=30", name, timeout=40)
+        state = command("podman", "inspect", "--format",
+                        "{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}",
+                        name, capture=True).stdout.strip()
+        if state not in {"exited 0 false", "exited 143 false"}:
+            raise RuntimeError("candidate failed the shutdown check")
     finally:
         command("podman", "rm", "--force", "--ignore", name, timeout=15)
         assert command("podman", "container", "exists", name, check=False).returncode == 1

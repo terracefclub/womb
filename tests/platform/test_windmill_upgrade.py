@@ -16,6 +16,33 @@ spec.loader.exec_module(upgrade)
 
 
 class UpgradeGuards(unittest.TestCase):
+    def test_shutdown_accepts_clean_or_term_and_always_checks_removal(self):
+        for state in ("exited 0 false", "exited 143 false", "exited 137 false",
+                      "exited 0 true", "running 0 false", "invalid"):
+            with self.subTest(state=state), patch.object(upgrade, "command") as command, \
+                    patch.object(upgrade, "candidate_ports", return_value=set()) as ports:
+                command.side_effect = [Mock(stdout="true"), Mock(), Mock(stdout=state),
+                                       Mock(), Mock(returncode=1)]
+                if state in ("exited 0 false", "exited 143 false"):
+                    upgrade.stop_candidate(upgrade.SERVER, upgrade.PORT)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        upgrade.stop_candidate(upgrade.SERVER, upgrade.PORT)
+                self.assertEqual(command.call_args_list[3].args,
+                                 ("podman", "rm", "--force", "--ignore", upgrade.SERVER))
+                ports.assert_called_once_with(upgrade.PORT)
+
+    def test_shutdown_timeout_still_removes_the_exact_candidate(self):
+        with patch.object(upgrade, "command") as command, \
+                patch.object(upgrade, "candidate_ports", return_value=set()) as ports:
+            command.side_effect = [Mock(stdout="true"), subprocess.TimeoutExpired("podman", 40),
+                                   Mock(), Mock(returncode=1)]
+            with self.assertRaises(subprocess.TimeoutExpired):
+                upgrade.stop_candidate(upgrade.WORKER, upgrade.PORT + 1)
+            self.assertEqual(command.call_args_list[2].args,
+                             ("podman", "rm", "--force", "--ignore", upgrade.WORKER))
+            ports.assert_called_once_with(upgrade.PORT + 1)
+
     def test_provider_gap_is_measured_not_inferred_from_retained_accounts(self):
         empty = {"oauth": [], "saml": None, "auto_login": None}
         call = Mock(return_value=(200, json.dumps(empty).encode()))
