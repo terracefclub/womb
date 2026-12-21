@@ -273,6 +273,13 @@ in {
             host.succeed("curl --fail --silent --max-time 3 http://client:18080/ >/dev/null")
             host.succeed("podman inspect terrace-windmill-server | jq -e '.[0] | .Config.User == \"44123:44123\" and .HostConfig.Privileged == false and .HostConfig.ReadonlyRootfs == true' >/dev/null")
             host.succeed("podman inspect terrace-windmill-worker | jq -e '.[0] | .Config.User == \"44123:44123\" and .HostConfig.Privileged == false and .HostConfig.ReadonlyRootfs == true and ([.Mounts[] | select(.Type == \"image\" and .Destination == \"/tmp/windmill/cache/py_runtime\")] | length == 1 and .[0].RW == false)' >/dev/null")
+        with subtest("unavailable invitation policy readback closes ingress"):
+            host.fail("systemd-run --wait --collect --unit=windmill-test-no-policy --property=LogNamespace=terrace-apps --property=InaccessiblePaths=/run/postgresql --property=RuntimeMaxSec=120 /run/current-system/sw/bin/terrace-windmill-bootstrap >/dev/null 2>&1", timeout=140)
+            host.succeed("journalctl --boot --namespace=terrace-apps -u windmill-test-no-policy.service --no-pager -o cat | grep -Fq 'Windmill bootstrap failed at workspace auto-invite readback;'")
+            host.succeed("test ! -e /run/terrace-windmill-ready")
+            assert client.succeed(CURL + "-s -o /dev/null -w '%{http_code}' https://windmill.terrace.invalid/").strip() == "503"
+            host.succeed("systemctl start terrace-windmill-bootstrap.service")
+            assert client.succeed(CURL + "-s -o /dev/null -w '%{http_code}' https://windmill.terrace.invalid/").strip() == "200"
         with subtest("changed input during concurrent bootstrap cannot publish stale readiness"):
             host.succeed("systemd-run --unit=windmill-test-db-block --property=RuntimeMaxSec=15 --uid=postgres ${pkgs.postgresql_18}/bin/psql -X -d terrace_windmill -c 'BEGIN; LOCK TABLE global_settings IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(8); COMMIT' >/dev/null 2>&1")
             host.wait_until_succeeds("runuser -u postgres -- psql -XAt -d terrace_windmill -c \"SELECT EXISTS(SELECT FROM pg_locks l JOIN pg_class c ON l.relation=c.oid WHERE c.relname='global_settings' AND l.mode='AccessExclusiveLock' AND l.granted)\" | grep -qx t")

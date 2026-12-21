@@ -29,6 +29,29 @@ export function approvedAccountUpdate(value: unknown, user: ApprovedUser): Recor
   const desired = { is_super_admin: user.role === 'admin', is_devops: false, disabled: false }
   return Object.fromEntries(Object.entries(desired).filter(([key, wanted]) => current[key as keyof typeof current] !== wanted))
 }
+export function isClosedWorkspaceAutoInvite(input: unknown): boolean {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return false
+  const settings = input as Record<string, unknown>
+  if (settings.workspace_id !== 'terrace' || !Object.hasOwn(settings, 'auto_invite')) return false
+  const value = settings.auto_invite
+  if (value === null) return true
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const invite = value as Record<string, unknown>
+  const absent = (field: unknown) => field === undefined || field === null
+  const groups = invite.instance_groups
+  const roles = invite.instance_groups_roles
+  return Object.keys(invite).every(key => ['enabled', 'domain', 'operator', 'role', 'mode', 'invite_all', 'auto_add',
+    'instance_groups', 'instance_groups_roles'].includes(key)) &&
+    invite.enabled === false &&
+    (absent(invite.domain) || invite.domain === '') &&
+    (absent(invite.operator) || typeof invite.operator === 'boolean') &&
+    (absent(invite.role) || ['admin', 'developer', 'operator'].some(role => role === invite.role)) &&
+    (absent(invite.mode) || invite.mode === 'invite') &&
+    (absent(invite.invite_all) || invite.invite_all === false) &&
+    (absent(invite.auto_add) || invite.auto_add === false) &&
+    (absent(groups) || (Array.isArray(groups) && groups.length === 0)) &&
+    (absent(roles) || (roles !== null && typeof roles === 'object' && !Array.isArray(roles) && Object.keys(roles).length === 0))
+}
 // Match the pinned KeycloakSetting.svelte producer, including its realm URL.
 export function keycloakProvider(input: Input) {
   return { id: input.clientId, secret: input.clientSecret, org: input.issuer, display_name: 'Keycloak', pkce: true, login_config: {

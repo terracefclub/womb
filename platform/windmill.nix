@@ -25,8 +25,14 @@
     && !(lib.hasInfix "//" value)
     && !(lib.hasSuffix "/" value)
     && lib.all (v: v != "." && v != "..") (lib.splitString "/" value);
+  readAutoInvite = pkgs.writeShellScript "windmill-read-auto-invite" ''
+    exec ${pkgs.util-linux}/bin/runuser -u ${user} -- ${config.services.postgresql.package}/bin/psql \
+      -wXqAt -v ON_ERROR_STOP=1 -h /run/postgresql -d ${user} \
+      -c "SELECT jsonb_build_object('workspace_id', workspace_id, 'auto_invite', auto_invite) FROM public.workspace_settings WHERE workspace_id = 'terrace'"
+  '';
   helpers = pkgs.runCommand "terrace-windmill-helpers" {} ''
     mkdir -p $out
+    cp ${readAutoInvite} $out/read-auto-invite
     cp ${./windmill/bootstrap.ts} $out/bootstrap.ts
     cp ${./windmill/policy.ts} $out/policy.ts
     cp ${./windmill/provider.ts} $out/provider.ts
@@ -89,9 +95,10 @@
           then cfg.port
           else cfg.port + 1
         );
+        # Leave a connection for policy verification even when both pools are full.
         DATABASE_CONNECTIONS =
           if mode == "server"
-          then "6"
+          then "5"
           else "4";
       }
       // lib.optionalAttrs (mode == "worker" && cfg.membershipRuntime) {
