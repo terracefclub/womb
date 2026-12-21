@@ -9,6 +9,22 @@ libvips and compiles the Sharp addon against Nixpkgs libvips using
 hash-pinned node-addon-api headers. The existing [host runtime](documenso-host.md)
 continues to use its published image.
 
+### Dependency updates
+
+The [workspace and lock patch](../platform/documenso/source/npm-security.patch)
+follows the pinned Nixpkgs patches. The npm cache and the application apply
+the same lock changes. Rebuild the cache hash whenever the lock changes.
+The [MailChannels patch](../platform/documenso/source/mailchannels.patch)
+updates the adapter for Nodemailer 10. The offline contract exercises the
+packaged adapter with synthetic sender, recipient, copy and reply addresses.
+It checks the accepted envelope, missing recipients, provider refusal and
+invalid JSON. HTTP responses are local fixtures. No mail is delivered.
+
+Recheck the actual archive and closure against the same scanner database
+after each change. Compare both sets of receipts with the
+[offline comparison tool](closure-sbom-audit.md). Keep the promotion gate
+closed on any remaining Critical or High findings.
+
 ## Build and check on Linux
 
 Run from a clean checkout on the configured Linux builder.
@@ -29,8 +45,7 @@ that call before opening a listener. Use the normal Linux Nix sandbox.
 The startup fixture supplies only public dummy values and no database,
 issuer, mail transport or signing credentials.
 
-The standalone `built` and fixed-output `npmDeps` attributes support
-build diagnosis. The `app` output contains the production dependency tree.
+The fixed-output `npmDeps` attribute supports build diagnosis. The `app` output contains the production dependency tree.
 It starts with the installed Remix workspace and root runtime dependencies
 and follows npm's resolver from the pinned Node package. This skips
 development dependencies, unrelated workspaces and optional Next.js and

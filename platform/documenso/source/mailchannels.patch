@@ -1,0 +1,97 @@
+--- a/packages/email/transports/mailchannels.ts
++++ b/packages/email/transports/mailchannels.ts
+@@ -2,3 +2,2 @@
+-import type { SentMessageInfo, Transport } from 'nodemailer';
+-import type { Address } from 'nodemailer/lib/mailer';
+-import type MailMessage from 'nodemailer/lib/mailer/mail-message';
++import type { MailMessage, SentMessageInfo, Transport, TransportCallback } from 'nodemailer';
++import type { MimeNodeAddress } from 'nodemailer/lib/mime-node';
+@@ -9,2 +7,0 @@
+-
+-type NodeMailerAddress = string | Address | Array<string | Address> | undefined;
+@@ -49 +46 @@
+-  public send(mail: MailMessage, callback: (_err: Error | null, _info: SentMessageInfo) => void) {
++  public send(mail: MailMessage, callback: TransportCallback<SentMessageInfo>) {
+@@ -51 +48 @@
+-      return callback(new Error('Missing required fields "to" or "from"'), null);
++      return callback(new Error('Missing required fields "to" or "from"'));
+@@ -54,3 +51,4 @@
+-    const mailTo = this.toMailChannelsAddresses(mail.data.to);
+-    const mailCc = this.toMailChannelsAddresses(mail.data.cc);
+-    const mailBcc = this.toMailChannelsAddresses(mail.data.bcc);
++    const addresses = mail.message.getAddresses();
++    const mailTo = this.toMailChannelsAddresses(addresses.to);
++    const mailCc = this.toMailChannelsAddresses(addresses.cc);
++    const mailBcc = this.toMailChannelsAddresses(addresses.bcc);
+@@ -58,2 +56,6 @@
+-    const [from] = this.toMailChannelsAddresses(mail.data.from);
+-    const [replyTo] = this.toMailChannelsAddresses(mail.data.replyTo);
++    const [from] = this.toMailChannelsAddresses(addresses.from);
++    const [replyTo] = this.toMailChannelsAddresses(addresses['reply-to']);
++
++    if (!mailTo.length) {
++      return callback(new Error('Missing required recipients'));
++    }
+@@ -62 +64 @@
+-      return callback(new Error('Missing required field "from"'), null);
++      return callback(new Error('Missing required field "from"'));
+@@ -103,2 +105,3 @@
+-      .then((res) => {
+-        if (res.status >= 200 && res.status <= 299) {
++      .then(async (res) => {
++        if (res.ok) {
++          const envelope = mail.message.getEnvelope();
+@@ -107,5 +110,2 @@
+-            envelope: {
+-              from: mail.data.from,
+-              to: mail.data.to,
+-            },
+-            accepted: mail.data.to,
++            envelope,
++            accepted: envelope.to,
+@@ -117,4 +117,2 @@
+-        res
+-          .json()
+-          .then((data) => callback(new Error(`MailChannels error: ${data.message}`), null))
+-          .catch((err) => callback(err, null));
++        const data = await res.json();
++        return callback(new Error(`MailChannels error: ${data.message}`));
+@@ -122,2 +120,2 @@
+-      .catch((err) => {
+-        return callback(err, null);
++      .catch((error: unknown) => {
++        callback(error instanceof Error ? error : new Error(String(error)));
+@@ -127,31 +125,2 @@
+-  /**
+-   * Converts a nodemailer address(s) to an array of MailChannel compatible address.
+-   */
+-  private toMailChannelsAddresses(address: NodeMailerAddress): Array<MailChannelsAddress> {
+-    if (!address) {
+-      return [];
+-    }
+-
+-    if (typeof address === 'string') {
+-      return [{ email: address }];
+-    }
+-
+-    if (Array.isArray(address)) {
+-      return address.map((address) => {
+-        if (typeof address === 'string') {
+-          return { email: address };
+-        }
+-
+-        return {
+-          email: address.address,
+-          name: address.name,
+-        };
+-      });
+-    }
+-
+-    return [
+-      {
+-        email: address.address,
+-        name: address.name,
+-      },
+-    ];
++  private toMailChannelsAddresses(addresses: MimeNodeAddress[] = []): MailChannelsAddress[] {
++    return addresses.flatMap(({ address, name }) => (address ? [{ email: address, name }] : []));
