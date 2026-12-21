@@ -257,13 +257,19 @@ responses and a return to 204 must yield one probe incident and one recovery.
 The checker delivers these over HTTPS with a separate synthetic credential.
 The heartbeat stays fresh throughout the probe failure.
 
-After powering off the checker,
-the observer detects a stale heartbeat, queues one opening and delivers it to a
-loopback HTTPS sink. It repeats the stale observation to test deduplication.
-The checker restarts with the same sequence file. The next scheduled cycle
-restores freshness. The observer delivers one recovery and checks all four events
-in the private SQLite ledger and an empty watch queue. The checker publishes
-only after its own queue drains. A classical-only server with the same certificate
+The test restarts the receiver after it accepts the fourth heartbeat. It
+requires HTTP 400 for a replay over authenticated TLS and verifies the
+persisted heartbeat remains unchanged and fresh. Powering off the checker
+causes one stale alert. The receiver restarts again while the alert is
+queued. The watcher delivers it once to a loopback HTTPS sink and repeats
+the stale observation to check deduplication. The checker reboots with its
+sequence file intact. With no NTP in the test network, the driver checks
+HTTPS readiness and aligns the rebooted guest clock to the observer before
+the next cycle. The checker publishes only after draining its own queue.
+The observer delivers one recovery and checks all four events in the private
+SQLite ledger and an empty watch queue.
+
+A classical-only server with the same certificate
 then confirms that the Python checker refuses the connection during key
 exchange. The test stops the listener, checks that its port
 has closed, removes the guest fixture directories, and lets the test driver
