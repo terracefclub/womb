@@ -6,8 +6,20 @@
 }: let
   cfg = config.terrace.documenso;
   pin = builtins.fromJSON (builtins.readFile ./documenso/image.json);
-  imageFile = import ./documenso/image.nix {inherit pkgs;};
-  image = "${pin.imageName}:${pin.version}";
+  # Only the isolated source-image VM test supplies this internal module argument.
+  testImage = config._module.args.terraceDocumensoTestImage or null;
+  imageFile =
+    if testImage == null
+    then import ./documenso/image.nix {inherit pkgs;}
+    else testImage.imageFile;
+  image =
+    if testImage == null
+    then "${pin.imageName}:${pin.version}"
+    else testImage.image;
+  imageIdentity =
+    if testImage == null
+    then pin.imageDigest
+    else "nix:${imageFile}";
   runtime = "/run/terrace-documenso-inputs";
   role = "terrace_documenso";
   hostnameOK = name: builtins.stringLength name <= 253 && lib.all (label: builtins.match "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?" label != null) (lib.splitString "." name);
@@ -214,7 +226,7 @@ in {
       script = ''
         set -euo pipefail
         ${offlineRun "terrace-documenso-migration" "${runtime}/migration.env" "/app/node_modules/prisma/build/index.js migrate deploy --schema /app/packages/prisma/schema.prisma"}
-        printf '%s\n' '${pin.imageDigest}' >/var/lib/terrace-documenso/migrated-image
+        printf '%s\n' '${imageIdentity}' >/var/lib/terrace-documenso/migrated-image
       '';
     };
     systemd.services.terrace-documenso-bootstrap = {
@@ -232,11 +244,11 @@ in {
         };
       script = ''
         set -euo pipefail
-        test "$(cat /var/lib/terrace-documenso/migrated-image)" = '${pin.imageDigest}'
+        test "$(cat /var/lib/terrace-documenso/migrated-image)" = '${imageIdentity}'
         input_hash=$(cat ${runtime}/inputs.sha256)
         ${offlineRun "terrace-documenso-bootstrap" "${runtime}/migration.env" "/run/terrace-bootstrap.cjs"}
         test "$(cat ${runtime}/inputs.sha256)" = "$input_hash"
-        printf '%s\n%s\n' '${pin.imageDigest}' "$input_hash" >/var/lib/terrace-documenso/bootstrapped-image
+        printf '%s\n%s\n' '${imageIdentity}' "$input_hash" >/var/lib/terrace-documenso/bootstrapped-image
       '';
     };
     virtualisation.oci-containers.containers.terrace-documenso = {
@@ -274,8 +286,8 @@ in {
           SuccessExitStatus = [143];
         };
       preStart = lib.mkBefore ''
-        test "$(cat /var/lib/terrace-documenso/migrated-image)" = '${pin.imageDigest}'
-        ${pkgs.bun}/bin/bun ${./documenso/inputs.ts} --check ${lib.escapeShellArg "${cfg.inputsDirectory}/secrets.json"} ${runtime} /var/lib/terrace-documenso/bootstrapped-image '${pin.imageDigest}'
+        test "$(cat /var/lib/terrace-documenso/migrated-image)" = '${imageIdentity}'
+        ${pkgs.bun}/bin/bun ${./documenso/inputs.ts} --check ${lib.escapeShellArg "${cfg.inputsDirectory}/secrets.json"} ${runtime} /var/lib/terrace-documenso/bootstrapped-image '${imageIdentity}'
         ${lib.optionalString cfg.enableSigning "${pkgs.bun}/bin/bun ${./documenso/signing-inputs.ts} check ${lib.escapeShellArg cfg.inputsDirectory} ${runtime}"}
       '';
       postStart = ''
