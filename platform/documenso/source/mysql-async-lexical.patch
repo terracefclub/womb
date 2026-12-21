@@ -1,0 +1,11 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -38,7 +38,7 @@
+ twox-hash = "1"
+ url = "2.1"
+ regex = "1.10.3"
+-lexical = "6.1.0"
++lexical = "7.0.5"
+
+ [dependencies.tokio-rustls]
+ version = "0.23.4"

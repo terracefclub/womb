@@ -22,6 +22,15 @@ async function check() {
   assert(fs.readdirSync('build/client/assets').some(file => file.endsWith('.js')))
   assert(fs.statSync('public').isDirectory())
 
+  const { z } = app('zod')
+  const { extendApi, generateSchema } = app('@anatine/zod-openapi')
+  const field = extendApi(z.string().min(1), { example: 'Terrace' })
+  const schema = generateSchema(z.object({ recipient: field }))
+  assert.equal(schema.properties.recipient.type, 'string')
+  assert.equal(schema.properties.recipient.example, 'Terrace')
+  assert.equal(schema.properties.recipient.minLength, 1)
+  assert.deepEqual(schema.required, ['recipient'])
+
   const bcrypt = app('@node-rs/bcrypt')
   const fixture = 'offline-contract-test'
   assert(await bcrypt.compare(fixture, await bcrypt.hash(fixture, 4)))
@@ -30,11 +39,32 @@ async function check() {
   const sharp = app('sharp')
   const png = await sharp({ create: { width: 1, height: 1, channels: 3, background: 'red' } }).png().toBuffer()
   assert.equal((await sharp(png).metadata()).format, 'png')
+  for (const type of ['fits', 'magick', 'pdf']) {
+    assert.equal(sharp.format[type].input.file, false)
+    assert.equal(sharp.format[type].input.buffer, false)
+  }
+  for (const type of ['jpeg', 'webp']) {
+    const logo = await sharp(png).resize(8, 8).toFormat(type).toBuffer()
+    assert.equal((await sharp(logo).metadata()).format, type)
+    const roundtrip = await sharp(logo).png().toBuffer()
+    assert.equal((await sharp(roundtrip).metadata()).width, 8)
+  }
+  const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><circle cx="4" cy="4" r="3"/></svg>')
+  assert.equal((await sharp(await sharp(svg).png().toBuffer()).metadata()).format, 'png')
   assert(app('aws-crt').io)
   const { PrismaClient } = app('@prisma/client')
   assert.equal(typeof PrismaClient, 'function')
   assert(fs.statSync(process.env.PRISMA_QUERY_ENGINE_LIBRARY).isFile())
   app(process.env.PRISMA_QUERY_ENGINE_LIBRARY)
+  const satoriModule = app('satori')
+  const satori = satoriModule.default ?? satoriModule
+  const { createElement } = app('react')
+  const font = fs.readFileSync('public/fonts/inter-regular.ttf')
+  const card = await satori(createElement('div', { style: { display: 'flex', boxSizing: 'border-box' } }, 'Signed'), {
+    width: 1200, height: 630, fonts: [{ name: 'Inter', data: font }],
+  })
+  assert.match(card, /<svg [^>]*width="1200" height="630"/)
+  assert.match(card, /<path /)
   const { P12Signer } = await import(pathToFileURL(app.resolve('@libpdf/core')).href)
   assert.equal(typeof P12Signer.create, 'function')
 

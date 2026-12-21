@@ -3,13 +3,13 @@ let
     type = "github";
     owner = "NixOS";
     repo = "nixpkgs";
-    rev = "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6";
-    narHash = "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=";
+    rev = "85ad338343c310af7152290c75b502628792a125";
+    narHash = "sha256-s24U6QEquFIWD/QRAApoIJhsg06TAN4YRSP4P7sf5o4=";
   };
   pkgs = import packageSet.outPath {
     system = "x86_64-linux";
     config = {};
-    overlays = [];
+    overlays = [(import ./graphics.nix)];
   };
   inherit (pkgs) lib;
   version = "2.21.1";
@@ -21,35 +21,62 @@ let
     rev = revision;
     hash = "sha256-Li8tLI995JBCCkCUTY3HCe56Hp7xtGLDVjsS+Dsk98s=";
   };
-  nodeRuntime = assert pkgs.nodejs-slim_24.version == pkgs.nodejs.version; pkgs.nodejs-slim_24;
-  node = lib.getExe' nodeRuntime "node";
+  nodeRuntime = assert pkgs.nodejs-slim_26.version == pkgs.nodejs.version; pkgs.nodejs-slim_26;
+  buildNode = lib.getExe' nodeRuntime "node";
   addonHeaders = pkgs.fetchurl {
     url = "https://registry.npmjs.org/node-addon-api/-/node-addon-api-8.9.2.tgz";
     hash = "sha512-VijLXbi3UACN69I0JVXJsX4tjACjNoQDgv2gTF6sx2wWEi8tkSg2eX8p5gSIFi8z2+DL3oHmY6OyKce38SDolg==";
   };
   workingDir = "/app/apps/remix";
   entry = "build/server/main.js";
-  engines = {
-    PRISMA_QUERY_ENGINE_LIBRARY = "${lib.getLib pkgs.prisma-engines_6}/lib/libquery_engine.node";
-    PRISMA_QUERY_ENGINE_BINARY = lib.getExe' pkgs.prisma-engines_6 "query-engine";
-    PRISMA_SCHEMA_ENGINE_BINARY = lib.getExe' pkgs.prisma-engines_6 "schema-engine";
+  prismaEngines = assert pkgs.prisma-engines_6.version == "6.19.3";
+    pkgs.prisma-engines_6.overrideAttrs (old: let
+      patches = old.patches ++ [./prisma-rust-security.patch ./prisma-mongodb-hickory-security.patch ./prisma-borsh-fix.patch ./prisma-lexical.patch ./prisma-drop-base36.patch];
+    in {
+      inherit patches;
+      # Keep the Prisma PgBouncer fork and patch the writable Cargo vendor copy.
+      postPatch =
+        (old.postPatch or "")
+        + ''
+          patchCrate() {
+            local crate=$1 strip=$2 fix=$3
+            local matches=("$cargoDepsCopy"/source-*/"$crate")
+            test "''${#matches[@]}" -eq 1 && test -d "''${matches[0]}" || exit 1
+            patch -d "''${matches[0]}" --batch --fuzz=0 -p"$strip" < "$fix"
+          }
+          patchCrate cuid1-0.1.0 1 ${./cuid1-manifest.patch}
+          patchCrate mysql_async-0.31.3 1 ${./mysql-async-lexical.patch}
+          patchCrate mysql_common-0.29.2 1 ${./mysql-common-lexical.patch}
+          patchCrate postgres-protocol-0.6.8 2 ${./prisma-postgres-scram.patch}
+          patchCrate tokio-postgres-0.7.13 2 ${./prisma-tokio-postgres-row.patch}
+        '';
+      cargoDeps = pkgs.rustPlatform.fetchCargoVendor {
+        inherit (old) pname version src;
+        inherit patches;
+        hash = "sha256-wFeKAd54Imq+SCDcvoLh5w+APdOoKQJZ/UknRQ6LMJY=";
+      };
+    });
+  enginePaths = package: {
+    PRISMA_QUERY_ENGINE_LIBRARY = "${lib.getLib package}/lib/libquery_engine.node";
+    PRISMA_QUERY_ENGINE_BINARY = lib.getExe' package "query-engine";
+    PRISMA_SCHEMA_ENGINE_BINARY = lib.getExe' package "schema-engine";
   };
-  lockPatches = pkgs.documenso.patches ++ [./npm-security.patch];
+  lockPatches = pkgs.documenso.patches ++ [./npm-security.patch ./npm-compat-security.patch];
   npmDeps = pkgs.fetchNpmDeps {
     name = "terrace-documenso-${version}-npm-deps";
     inherit src;
     patches = lockPatches;
     fetcherVersion = 2;
-    hash = "sha256-Anu8NXv2jYY6/QihhgH90l55VDkczjtlBYNx9vxBFwk=";
+    hash = "sha256-2ic6SyKSYGEpHUH3YYfzHs1uTykXKzNQmt/q8gZKJRM=";
   };
   built = assert pkgs.documenso.version == version && pin.version == "v" + version;
-    pkgs.documenso.overrideAttrs (old: {
+    (pkgs.documenso.override {prisma-engines_6 = prismaEngines;}).overrideAttrs (old: {
       pname = "terrace-documenso-source";
       inherit src npmDeps;
-      patches = lockPatches ++ [./mailchannels.patch];
+      patches = lockPatches ++ [./mailchannels.patch ./npm-zod-v3-bounds.patch];
       env =
         old.env
-        // engines
+        // (enginePaths prismaEngines)
         // {
           DOCKER_OUTPUT = "1";
           HUSKY = "0";
@@ -64,6 +91,12 @@ let
       preBuild =
         old.preBuild
         + ''
+          # Node 26 removed recursive rmdir. Keep the generator's directory-only guard.
+          substituteInPlace node_modules/zod-prisma-types/dist/classes/directoryHelper.js \
+            --replace-fail \
+              '            fs_1.default.rmdirSync(path, { recursive: true });' \
+              $'            if (!fs_1.default.lstatSync(path).isDirectory()) {\n                throw new Error("Expected a directory");\n            }\n            fs_1.default.rmSync(path, { recursive: true });'
+          node ${../../../tests/platform/test_documenso_generator.cjs} node_modules/zod-prisma-types/dist/classes/directoryHelper.js
           rm -rf node_modules/@img/sharp-{libvips-,}linux-x64
           (
             cd node_modules/sharp
@@ -89,7 +122,7 @@ let
         runHook postInstall
       '';
     });
-  app =
+  unpatched =
     pkgs.runCommand "terrace-documenso-runtime-${version}" {
       pname = "terrace-documenso-runtime";
       inherit version;
@@ -100,19 +133,48 @@ let
       cp -a ${built}/. "$out/"
       chmod -R u+w "$out"
       cd "$out"
-      ${node} ${./runtime.cjs} ${pkgs.nodejs}/lib/node_modules/npm/node_modules/@npmcli/arborist
+      ${buildNode} ${./runtime.cjs} ${pkgs.nodejs}/lib/node_modules/npm/node_modules/@npmcli/arborist
       rm -rf node_modules/react-email/dist/cli node_modules/.bin .turbo
       rm -rf node_modules/sharp/src/node_modules node_modules/aws-crt/format-check.py
       # Avoid shipping npm and Corepack through patched build-time shebangs.
       find . -type f -perm /111 -exec grep -IlZF '#!${pkgs.nodejs}/bin/node' {} + \
-        | xargs -0 -r sed -i '1s|^#!${pkgs.nodejs}/bin/node$|#!${node}|'
+        | xargs -0 -r sed -i '1s|^#!${pkgs.nodejs}/bin/node$|#!${buildNode}|'
       for artifact in apps/remix/build/server/main.js node_modules/prisma/build/index.js \
         node_modules/.prisma/client/index.js packages/prisma/schema.prisma; do
         test -s "$artifact"
       done
     '';
-  commands = [nodeRuntime pkgs.bash pkgs.coreutils pkgs.openssl];
-  runtime = commands ++ [pkgs.cacert pkgs.freefont_ttf];
+  inherit
+    (import ../../glibc-244.nix {
+      inherit pkgs;
+      expected = "glibc-2.44-94";
+    })
+    libc
+    patch
+    ;
+  # Use the original store paths even when another tool also references
+  # the same package. Each path gets exactly one replacement.
+  runtimePath = drv: patch (builtins.storePath (builtins.readFile (pkgs.writeText "documenso-path" (toString drv))));
+  app = runtimePath unpatched;
+  runtimePrisma = runtimePath prismaEngines;
+  engines = enginePaths runtimePrisma;
+  node = "${runtimePath nodeRuntime}/bin/node";
+  inputs = [nodeRuntime pkgs.bash pkgs.coreutils pkgs.openssl];
+  commands = map runtimePath inputs;
+  data = [pkgs.cacert pkgs.freefont_ttf];
+  runtime = commands ++ data;
+  inventory = paths:
+    (pkgs.linkFarm "documenso-runtime-${version}" (lib.imap0 (i: path: {
+        name = toString i;
+        inherit path;
+      })
+      paths)).overrideAttrs {
+      pname = "documenso-runtime";
+      inherit version;
+    };
+  beforeRewriteRoot = inventory (inputs ++ data ++ [unpatched prismaEngines]);
+  runtimeRoot = inventory (runtime ++ [app runtimePrisma]);
+  closure = pkgs.closureInfo {rootPaths = [runtimeRoot];};
   image = pkgs.dockerTools.buildLayeredImage {
     name = "terrace/documenso-source";
     tag = version;
@@ -154,6 +216,12 @@ let
       nativeBuildInputs = [pkgs.openssl];
       inherit (engines) PRISMA_QUERY_ENGINE_LIBRARY PRISMA_QUERY_ENGINE_BINARY PRISMA_SCHEMA_ENGINE_BINARY;
     } ''
+      paths=${closure}/store-paths
+      test "$(grep -E '/[a-z0-9]{32}-glibc-[0-9]' "$paths")" = "${libc}"
+      grep -E '/[a-z0-9]{32}-harfbuzz-15[.]2[.]0$' "$paths" >/dev/null
+      if grep -E '/[a-z0-9]{32}-(cfitsio|imagemagick|poppler|curl|libssh2|krb5)-' "$paths"; then
+        exit 1
+      fi
       mkdir -p "$out" "$TMPDIR/home"
       export HOME="$TMPDIR/home"
       # Node strips types outside node_modules. Exercise the shipped adapter
@@ -164,6 +232,7 @@ let
       printf '%s\n' '{"type":"module"}' > mail/package.json
       ln -s ${app}/node_modules mail/node_modules
       timeout 15 ${node} mail/check.mjs
+      ${node} ${../../../tests/platform/test_documenso_zod_bounds.cjs} ${app}
       cd ${app}/apps/remix
       # Check the packaged CLI's migration entry without contacting a database.
       export CHECKPOINT_DISABLE=1 PRISMA_HIDE_UPDATE_MESSAGE=1
@@ -172,15 +241,9 @@ let
       timeout 30 ${node} ${./check-runtime.cjs} 3>"$out/receipt.json" >/dev/null
       test -s "$out/receipt.json"
     '';
-  runtimeRoot =
-    (pkgs.linkFarm "documenso-runtime-${version}" (lib.imap0 (i: path: {
-      name = toString i;
-      inherit path;
-    }) (runtime ++ [app pkgs.prisma-engines_6]))).overrideAttrs {
-      pname = "documenso-runtime";
-      inherit version;
-    };
 in {
-  inherit runtimeRoot app contract image revision src version;
-  inherit npmDeps;
+  inherit beforeRewriteRoot runtimeRoot app contract image revision src version libc;
+  inherit npmDeps prismaEngines;
+  postgresCheck = import ./postgres-check.nix {inherit prismaEngines;};
+  inherit (prismaEngines) cargoDeps;
 }
