@@ -17,8 +17,10 @@ referenced release JSON. The inventory does not repeat version values.
   Keycloak is
   currently packaged from upstream Java bytecode.
 - `source-recipe` identifies the Vaultwarden server's pinned source and Cargo
-  dependency recipe. The separate web vault remains an upstream archive.
-- `upstream-image` and `upstream-archive` identify pinned upstream binaries.
+  dependency recipe.
+- `nixpkgs-pinned` identifies the Vaultwarden web vault, built from source from
+  the separate Nixpkgs revision in `platform/vaultwarden/web-source.nix`.
+- `upstream-image` identifies pinned upstream binaries.
   `ci-release` identifies the hash-checked website and CMS bundles produced by
   the documented website build and packaging scripts on a Linux builder.
 - Non-source inputs require an owner, rationale and dated review. Update the

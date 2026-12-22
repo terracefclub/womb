@@ -140,26 +140,24 @@
     },
     {
       "id": "webvault",
-      "kind": "upstream-archive",
+      "kind": "nixpkgs-pinned",
       "owner": "platform",
       "pin": {
         "file": "platform/vaultwarden/release.json"
       },
       "bindings": {
+        "platform/vaultwarden/web-source.nix": [
+          "builtins.fetchTree",
+          "vaultwarden.webvault",
+          "pin.webvaultVersion"
+        ],
         "platform/vaultwarden/release.nix": [
-          "pkgs.fetchurl",
-          "hash = pin.webvaultArchiveHash",
-          "pin.webvaultVersion",
+          "webvault = import ./web-source.nix;",
           "builtins.readFile ./release.json"
         ],
         "platform/vaultwarden.nix": [
           "webVaultPackage = release.webvault;"
         ]
-      },
-      "exception": {
-        "reason": "The web vault is a pinned upstream compiled release archive. Building the matching web vault from source needs a separate build and client compatibility proof.",
-        "reviewed": "2026-12-15",
-        "reviewBy": "2027-01-15"
       }
     },
     {

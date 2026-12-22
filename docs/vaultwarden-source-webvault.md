@@ -1,35 +1,22 @@
 # Source-built Vaultwarden web vault
 
-The default runtime continues to use its existing release archive. This
-separate x86-64 Linux functional proof uses the source-built
+The Vaultwarden runtime serves the web vault built from source:
 `pkgs.vaultwarden.webvault` from pinned Nixpkgs revision
-`23bf3288d87fd6d46b0f2ef6e7050b770839f5d6` (version `2026.10.1+0`). The
-candidate derivation uses the pinned source and npm dependencies. Its
-Terrace-specific name distinguishes its output from the default archive
-and the original Nixpkgs derivation.
-
-Only the web package uses this newer revision. The server and guest keep
-the platform lock. Both the private migration service and the regular
-Vaultwarden service receive the candidate web path. The server guest
-uses automatic virtiofs caching for its store mount to limit the number of
-file handles held by the builder during boot.
-
-Build the client and run the browser check on the Linux builder with the
-reviewed website source available. Use the shared queue for the first build
-and set `BUILD_LOCK` to the builder’s shared lock path for the VM runner.
+`23bf3288d87fd6d46b0f2ef6e7050b770839f5d6` (version `2026.10.1+0`), with its
+pinned npm dependencies. [`web-source.nix`](../platform/vaultwarden/web-source.nix)
+is the only place that uses the newer revision; the server and the hosts keep the
+platform lock. The version must match `webvaultVersion` in
+`platform/vaultwarden/release.json`.
 
 ```sh
-nix build --impure --no-link --print-out-paths -j 1 --cores 3 -f platform/vaultwarden/web-source.nix
-BUILD_LOCK=/absolute/private/shared-build.lock CHECK_TIMEOUT=3600 \
-  platform/vaultwarden-source-check /path/to/tfc-website
+nix build --impure --no-link --print-out-paths -f platform/vaultwarden/web-source.nix
 ```
 
-The dedicated check runs all existing Vaultwarden functional browser phases
-against the candidate package and compares the candidate `index.html` digest
-with the body served by the test guest over CA-verified HTTPS. This proves the
-guest served the pinned candidate, then exercises SSO, vault encryption,
-renewal, account disable/re-enable, and restoration of the synthetic account through the browser. This check
-does not prove a fresh database restore.
+The functional check (`platform/vaultwarden-functional-check TFC_SOURCE`) compares
+the `index.html` served over CA-verified HTTPS with the built package, then runs
+SSO, vault encryption, renewal, account disable/re-enable and restore in a
+browser. It is synthetic proof and does not establish production cutover
+readiness.
 
-This is a source-build and synthetic functional proof only. It does not change
-the default runtime pin or establish production cutover readiness.
+To change the client version, update the revision and hash in `web-source.nix`
+together with `webvaultVersion`, then rerun the check.

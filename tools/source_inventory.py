@@ -16,7 +16,7 @@ INVENTORY = "platform/source-inventory.json"
 FIELDS = {
     "upstream-image": {"imageName": "text", "version": "text", "imageDigest": "digest", "sha256": "sri", "archiveHash": "sri"},
     "source-recipe": {"version": "text", "sourceHash": "sri", "cargoHash": "sri"},
-    "upstream-archive": {"webvaultVersion": "text", "webvaultArchiveHash": "sri"},
+    "nixpkgs-pinned": {"webvaultVersion": "text"},
     "ci-release": {"revision": "revision", "node": "text", "web": "hex", "cms": "hex"},
 }
 KINDS = {*FIELDS, "nixpkgs"}
@@ -106,7 +106,7 @@ def validate_component(root, row, today):
                     errors.append(f"{name}: source binding missing in {file}")
             except (ValueError, OSError) as error:
                 errors.append(f"{name}: invalid binding: {error}")
-    needs_exception = kind in {"upstream-image", "upstream-archive", "ci-release"} or (
+    needs_exception = kind in {"upstream-image", "ci-release"} or (
         kind == "nixpkgs" and row.get("provenance") != "fromSource"
     )
     exception = row.get("exception")
