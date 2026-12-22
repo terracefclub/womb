@@ -124,9 +124,11 @@ in
 
       with subtest("an alert raised while the receiver is down is delivered later"):
           machine.succeed("systemctl stop monitor-receiver.service")
+          queued = "grep -o '\"subject\":\"unit/nginx\"' /var/lib/terrace-monitor/check.state | wc -l"
           machine.succeed("systemctl stop nginx.service")
-          machine.wait_until_succeeds("journalctl -u terrace-monitor.service | grep -q 'Monitoring delivery failed'", timeout=60)
+          machine.wait_until_succeeds(f'test "$({queued})" = 1', timeout=60)
           machine.succeed("systemctl start nginx.service")
+          machine.wait_until_succeeds(f'test "$({queued})" = 2', timeout=60)
           machine.sleep(7)
           assert events() == history, events()
           machine.succeed("systemctl start monitor-receiver.service")
