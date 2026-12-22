@@ -4,6 +4,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -190,6 +191,70 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(self.result(self.start())[0], 0)
         self.assertEqual(json.loads(self.record.read_text()), [])
         self.unlocked()
+
+
+# tools/build-farm sends a commit to a builder and runs one of these checks there.
+TOOL = Path(__file__).resolve().parents[1] / "tools" / "build-farm"
+# Stands in for ssh: drop the host and run the rest in a throwaway home.
+FAKE_SSH = """#!/usr/bin/env bash
+host=$1; shift
+export HOME={remote}
+cd "$HOME"
+if [[ $1 == git-receive-pack* ]]; then eval "$*"; else exec "$@"; fi
+"""
+
+
+@unittest.skipUnless(shutil.which("df") and subprocess.run(
+    ["df", "-BG", "--output=avail", "/"], capture_output=True).returncode == 0, "needs GNU df")
+class BuildFarmTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        self.remote, self.source = root / "remote", root / "source"
+        self.remote.mkdir()
+        self.source.mkdir()
+        ssh = root / "ssh"
+        ssh.write_text(FAKE_SSH.format(remote=self.remote))
+        ssh.chmod(0o700)
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.env.update(BUILD_FARM_SSH=str(ssh), GIT_SSH_VARIANT="simple", GIT_CONFIG_GLOBAL=os.devnull,
+                        GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+        (self.source / "check").write_text('#!/bin/sh\necho "arg=$1 lock=$BUILD_LOCK extra=$EXTRA"\nexit "${2:-0}"\n')
+        (self.source / "check").chmod(0o755)
+        for command in (["init", "-q"], ["add", "check"], ["commit", "-qm", "x"]):
+            subprocess.run(["git", *command], cwd=self.source, env=self.env, check=True)
+
+    def farm(self, *arguments):
+        return subprocess.run([str(TOOL), "--min-free-gb", "0", *arguments], cwd=self.source, env=self.env,
+                              capture_output=True, text=True, timeout=60)
+
+    def checkouts(self):
+        work = self.remote / "terrace-work"
+        return list(work.iterdir()) if work.exists() else []
+
+    def test_runs_the_commit_with_quoting_and_removes_the_checkout(self):
+        result = self.farm("--env", "EXTRA=a b;$HOME", "builder", "--", "./check", "two words")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"arg=two words lock={self.remote}/.terrace-build.lock extra=a b;$HOME", result.stdout)
+        self.assertEqual(self.checkouts(), [])
+
+    def test_keeps_the_exit_status_and_honours_keep_and_lock(self):
+        result = self.farm("--keep", "--lock", "/shared/lock", "builder", "--", "./check", "x", "7")
+        self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertIn("lock=/shared/lock", result.stdout)
+        self.assertEqual(len(self.checkouts()), 1)
+
+    def test_refuses_uncommitted_changes_and_low_disk(self):
+        (self.source / "new").write_text("x")
+        self.assertEqual(self.farm("builder", "--", "./check").returncode, 1)
+        (self.source / "new").unlink()
+        self.assertEqual(self.farm("--min-free-gb", "99999999", "builder", "--", "./check").returncode, 75)
+        self.assertEqual(self.checkouts(), [])
+
+    def test_rejects_option_like_host(self):
+        self.assertEqual(self.farm("-oProxyCommand=x", "--", "./check").returncode, 2)
 
 
 if __name__ == "__main__":
