@@ -53,8 +53,8 @@ def backup_access(machine):
 
 
 def start_windmill(machine):
-    machine.succeed("touch /run/windmill-test-release && systemctl start " + SERVER, timeout=300)
-    machine.succeed("systemctl start " + WORKER, timeout=300)
+    machine.succeed("touch /run/windmill-test-release && systemctl start " + SERVER, timeout=960)
+    machine.succeed("systemctl start " + WORKER, timeout=960)
     client.wait_until_succeeds(CURL + "--fail " + SITE + "/api/version >/dev/null", timeout=90)
 
 
@@ -74,7 +74,7 @@ def hostile_search_path(machine):
 
 def refused_start(machine, reason):
     """The server must fail to start for this reason, not for another one."""
-    machine.fail("systemctl start " + SERVER, timeout=300)
+    machine.fail("systemctl start " + SERVER, timeout=960)
     machine.wait_until_succeeds("{ journalctl -b -u " + SERVER + "; journalctl -b --namespace=terrace-apps -u " + SERVER
                                 + "; } 2>/dev/null | grep -q '" + reason + "'", timeout=20)
     machine.succeed("systemctl stop " + SERVER)
@@ -149,7 +149,7 @@ try:
     with subtest("first install stays closed until bindings are reviewed and approved"):
         host.succeed("SSL_CERT_FILE=" + CA + " python /etc/gateway-protocol.py seed", timeout=120)
         host.succeed("chmod 0600 " + DIRECTORY + "/keycloak.env && truncate -s 0 " + DIRECTORY + "/keycloak.env && chmod 0400 " + DIRECTORY + "/keycloak.env")
-        host.succeed("systemctl start terrace-windmill-migrate.service", timeout=300)
+        host.succeed("systemctl start terrace-windmill-migrate.service", timeout=960)
         seeded = int(sql(host, "SELECT count(*) FROM password"))
         host.succeed("touch /run/windmill-test-release")
         hostile_audit_table(host)
@@ -207,7 +207,7 @@ try:
         sql(host, "REVOKE INSERT (outcome, reason, email, subject) ON terrace_audit.windmill_login FROM terrace_windmill")
         browser("audit-unavailable")
         assert sql(host, "SELECT count(*) FROM token") == sessions
-        host.succeed("systemctl restart " + SERVER + " && systemctl start " + WORKER, timeout=400)
+        host.succeed("systemctl restart " + SERVER + " && systemctl start " + WORKER, timeout=1920)
         browser("verify", "--roster", "--ce")
         sql(host, "INSERT INTO terrace_audit.windmill_login (at, outcome, reason, subject) VALUES (now() - interval '401 days', 'denied', 'expired', 'x')")
         kept = sql(host, "SELECT count(*) FROM terrace_audit.windmill_login WHERE reason <> 'expired'")

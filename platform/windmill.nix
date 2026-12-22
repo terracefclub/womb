@@ -150,7 +150,7 @@
     MemoryMax = "2G";
     CPUQuota = "100%";
     TasksMax = 384;
-    TimeoutStartSec = lib.mkForce 300;
+    TimeoutStartSec = lib.mkForce 900;
     TimeoutStopSec = lib.mkForce 45;
     RestartSec = 10;
   };
@@ -337,7 +337,7 @@ in {
           StateDirectory = "terrace-windmill";
           StateDirectoryMode = "0700";
           RuntimeDirectory = "terrace-windmill-migrate";
-          TimeoutStartSec = 300;
+          TimeoutStartSec = 900;
         };
     };
     systemd.services.terrace-windmill-login-audit-prune = lib.mkIf source {

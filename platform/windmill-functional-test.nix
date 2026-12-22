@@ -151,8 +151,8 @@ in
                 assert host.succeed("runuser -u postgres -- psql -w -XAt -d keycloak -c \"SELECT count(*) FROM user_entity WHERE username='gateway-fixture-bootstrap'\" 2>/dev/null", timeout=10).strip() == "0"
                 host.succeed("chmod 0600 ${directory}/keycloak.env && truncate -s 0 ${directory}/keycloak.env && chmod 0400 ${directory}/keycloak.env")
                 assert host.succeed(CURL + "--silent --max-time 5 -o /dev/null -w '%{http_code}' https://windmill.terrace.invalid", timeout=10).strip() == "503"
-                host.succeed("systemctl start terrace-windmill-migrate.service", timeout=300)
-                host.succeed("touch /run/windmill-test-release && systemctl start podman-terrace-windmill-server.service && systemctl start podman-terrace-windmill-worker.service", timeout=300)
+                host.succeed("systemctl start terrace-windmill-migrate.service", timeout=960)
+                host.succeed("touch /run/windmill-test-release && systemctl start podman-terrace-windmill-server.service && systemctl start podman-terrace-windmill-worker.service", timeout=960)
                 host.wait_until_succeeds(CURL + "--fail --silent --max-time 5 https://windmill.terrace.invalid/api/version >/dev/null", timeout=90)
                 assert sql("SELECT count(*) FROM password WHERE email IN ('local-member@terrace.invalid','local-alumni@terrace.invalid','local-editorial-admin@terrace.invalid') AND disabled=false AND login_type='keycloak'") == "3"
                 assert sql("SELECT count(*) FROM password WHERE email='local-unapproved@terrace.invalid'") == "0"
@@ -174,7 +174,7 @@ in
                 ${pkgs.lib.optionalString nativeUpgrade "run_ce()"}
                 stopped("keycloak.service")
                 ${pkgs.lib.optionalString (upgradeImage != null) "run_upgrade()"}
-                host.succeed("systemctl restart postgresql.service && systemctl start keycloak.service && systemctl start podman-terrace-windmill-server.service && systemctl start podman-terrace-windmill-worker.service", timeout=300)
+                host.succeed("systemctl restart postgresql.service && systemctl start keycloak.service && systemctl start podman-terrace-windmill-server.service && systemctl start podman-terrace-windmill-worker.service", timeout=960)
                 assert sql("SELECT md5(string_agg(row_to_json(p)::text, chr(124) ORDER BY email)) FROM password p") == before
                 if roster_enabled:
                     with subtest("native private recovery readback without the identity provider"):
