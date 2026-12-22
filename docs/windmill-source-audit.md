@@ -35,9 +35,10 @@ and the published runtime pin.
 
 A rebuilt archive `a08df19beb68` was scanned with the December 22 database.
 The archive had one High finding. The closure had one Critical and eight High.
-Source review found fixes for seven of the nine distinct advisories in the
-shipped libraries. The other two are old glibc reports that its maintainers do
-not treat as security bugs. Each has an entry with evidence and an expiry in
+Source review of the nine distinct advisories found six already fixed in the
+shipped glibc. The SQLite advisory affects its command-line shell, which is not
+shipped. The other two are old glibc reports that its maintainers do not treat
+as security bugs. Each has an entry with evidence and an expiry in
 [the Windmill exceptions](../platform/windmill/source/vulnerability-exceptions.json).
 The [release gate](closure-sbom-audit.md#release-gate-and-exceptions) passed with
 no uncovered or unused entry. Run it again for each release build:
