@@ -99,3 +99,25 @@ Application recovery and remote storage integrity need separate proof.
   independent backup. Verify identity continuity and a representative
   application operation before teardown.
   [Terrace replacement drill](full-rehearsal.md#all-services-composition).
+
+## Vulnerability scan and VM test gate
+
+The closure scan covers every deployed service except Windmill and Documenso,
+which keep their own source audits. It is not yet a CI job: run it, and the VM
+tests (`platform/check single-node relay backup demos identity identity-restore`),
+on a Linux builder for every change under `platform/`. Offline fixtures for the
+gate run in CI with the closure audit tests.
+
+`tools/service-closures.nix` names one root per service from the platform lock
+and the module recipes. `tools/service-scan.py` runs the
+[closure audit](closure-sbom-audit.md) on each root and fails on any finding
+with a listed fix, and on any Critical or High finding. An exception goes in
+`platform/vulnerability-exceptions.json` with exactly `service`, `id`,
+`package`, `version`, `reason`, `owner` and `expires` (at most 90 days ahead).
+Wildcards are refused and an expired entry stops applying.
+
+On an x86-64 Linux machine with Nix, from a clean checkout:
+
+```sh
+tools/service-scan-ci /absolute/new/private/directory [service...]
+```
