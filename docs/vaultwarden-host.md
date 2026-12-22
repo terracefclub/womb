@@ -1,10 +1,10 @@
 # Vaultwarden native artifact preparation
 
 This increment prepares a narrowly pinned native PostgreSQL binary and the
-matching official web vault. No runtime module or actual profile is enabled.
+matching web vault, [built from source](vaultwarden-source-webvault.md). No runtime module or actual profile is enabled.
 The source pin follows the official Nixpkgs1.37.5 recipe at
 [`224e5a3d`](https://github.com/NixOS/nixpkgs/blob/224e5a3d70c79442a94d16352f55fb28f0025744/pkgs/by-name/va/vaultwarden/package.nix),
-with explicit source/vendor hashes and official web archive hash. No dependency
+with explicit source/vendor hashes. No dependency
 or image build runs on a developer's Mac.
 
 Run the Linux artifact check under the shared builder lock:
