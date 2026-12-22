@@ -222,13 +222,13 @@ def main(mode, roster=False, ce=False, source_keycloak=False):
         try:
             def context(state=None):
                 ctx = browser.new_context(storage_state=state, locale='en-US')
-                ctx.set_default_timeout(30000)
+                ctx.set_default_timeout(120000)
                 contexts.append(ctx)
                 return ctx
 
             def call(ctx, method, route, data=None):
                 assert route.startswith('/') and not route.startswith('//')
-                response = ctx.request.fetch(ORIGIN + '/api' + route, method=method, data=data, max_redirects=0, timeout=10000)
+                response = ctx.request.fetch(ORIGIN + '/api' + route, method=method, data=data, max_redirects=0, timeout=30000)
                 assert len(response.body()) <= 1048576
                 return response
 

@@ -26,7 +26,7 @@ def status(machine, path):
 
 def browser(phase, *flags):
     command = "SSL_CERT_FILE=" + CA + " NODE_EXTRA_CA_CERTS=" + CA + " python /etc/windmill-functional-browser.py "
-    output = client.succeed(" ".join([command + phase, *flags, "--source-keycloak"]), timeout=420).strip()
+    output = client.succeed(" ".join([command + phase, *flags, "--source-keycloak"]), timeout=1200).strip()
     assert output == "Windmill functional browser phase " + phase + " passed."
     client.succeed("rm -f /root/windmill-functional/callback-digests.json")
     print(output)

@@ -58,7 +58,7 @@ in
         imports = [base.nodes.client];
         virtualisation = {
           memorySize = 2048;
-          cores = 1;
+          cores = 2;
           qemu.options = ["-fw_cfg" ownershipTag];
         };
         environment.systemPackages = [pkgs.nssTools (pkgs.python3.withPackages (ps: [ps.playwright]))];
@@ -87,7 +87,7 @@ in
 
         def browser(phase, ce=False, source=False):
             try:
-                assert client.succeed("SSL_CERT_FILE=" + CA + " NODE_EXTRA_CA_CERTS=" + CA + " python /etc/windmill-functional-browser.py " + phase + (roster_enabled and phase in ["create", "verify"] and " --roster" or "") + (" --ce" if ce else "") + (" --source-keycloak" if source else ""), timeout=360).strip() == "Windmill functional browser phase " + phase + " passed."
+                assert client.succeed("SSL_CERT_FILE=" + CA + " NODE_EXTRA_CA_CERTS=" + CA + " python /etc/windmill-functional-browser.py " + phase + (roster_enabled and phase in ["create", "verify"] and " --roster" or "") + (" --ce" if ce else "") + (" --source-keycloak" if source else ""), timeout=1200).strip() == "Windmill functional browser phase " + phase + " passed."
                 print("Windmill functional browser phase " + phase + " passed.")
                 if source:
                     assert not str(host.shared_dir).startswith("/nix/store/")

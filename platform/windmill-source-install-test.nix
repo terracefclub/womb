@@ -97,6 +97,7 @@ in {
       };
       virtualisation = {
         memorySize = 2048;
+        cores = 2;
         qemu.options = ["-fw_cfg" ownershipTag];
       };
       environment.systemPackages = [pkgs.nssTools (pkgs.python3.withPackages (ps: [ps.playwright]))];
