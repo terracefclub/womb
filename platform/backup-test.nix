@@ -87,7 +87,7 @@ in {
       virtualisation.memorySize = 1536;
       environment.etc."terrace-recovery-tool/terrace-secrets".source = ./production/terrace-secrets;
       environment.etc."terrace-recovery-tool/inventory.json".source = ./production/inventory.json;
-      environment.systemPackages = [pkgs.age pkgs.openssh pkgs.openssl pkgs.postgresql pkgs.python3 pkgs.restic pkgs.sops pkgs.sqlite pkgs.ssh-to-age];
+      environment.systemPackages = [pkgs.age pkgs.openssh pkgs.openssl pkgs.postgresql_18 pkgs.python3 pkgs.restic pkgs.sops pkgs.sqlite pkgs.ssh-to-age];
     };
   };
   testScript = ''
@@ -545,7 +545,7 @@ in {
         owner(f"pg_ctl -D {W}/pg -o \"-k {W} -c listen_addresses=\" -l {W}/pg.log start >/dev/null")
         owner(f"{psql} -d postgres -f {D}/postgresql/globals.sql")
         owner(f"for f in {D}/postgresql/*.dump; do pg_restore --create --exit-on-error -h {W} -U postgres -d postgres $f; done")
-        owner(f'cd {D} && for m in manifests/*.sha256; do (cd {out_dir}"$(cat ''${{m%.sha256}}.root)" && sha256sum --quiet -c {D}/$m); done')
+        owner(f'cd {D} && for m in manifests/*.sha256; do test -s $m || continue; (cd {out_dir}"$(cat ''${{m%.sha256}}.root)" && sha256sum --quiet -c {D}/$m); done')
 
         restored_psql = f"runuser -u owner -- {psql} -X -A -t"
         assert {db: sql_sig(workstation, db, psql=restored_psql) for db in DB_TABLES} == sig_d["db"]

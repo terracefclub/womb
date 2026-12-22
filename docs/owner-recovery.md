@@ -50,11 +50,18 @@ console. Do not rely on the backup SFTP key alone surviving.
 ## Get the data back without us
 
 Needs: the private store, the escrow key, the recovery sheet, and any Linux
-machine with Nix (the repository's dev shell has every tool). No Terrace server.
+machine with Nix. No Terrace server.
 
 1. Get the code and tools:
    `git clone https://github.com/terracefclub/womb && cd womb && direnv allow`
-   (or `nix develop` with the flake's tools). Keep an offline clone as well.
+   Keep an offline clone as well. The dev shell has no PostgreSQL, so take every tool from the pinned packages:
+
+   ```sh
+   nix shell --inputs-from ./platform nixpkgs#postgresql_18 nixpkgs#restic nixpkgs#sops nixpkgs#age \
+     nixpkgs#ssh-to-age nixpkgs#openssl nixpkgs#openssh nixpkgs#python3
+   ```
+
+   The production databases are PostgreSQL 18; an older `pg_restore` cannot read the dumps.
 2. Write one host's backup credentials to a memory-backed directory:
 
    ```sh
@@ -91,6 +98,7 @@ machine with Nix (the repository's dev shell has every tool). No Terrace server.
    psql -h $W -U postgres -d postgres -f $D/postgresql/globals.sql   # "role postgres already exists" is expected
    for f in $D/postgresql/*.dump; do pg_restore --create --exit-on-error -h $W -U postgres -d postgres "$f"; done
    (cd $D && for m in manifests/*.sha256; do
+      [ -s "$m" ] || continue   # a file set with no files
       (cd /path/to/restored"$(cat "${m%.sha256}.root")" && sha256sum --quiet -c "$D/$m") || echo "MISMATCH $m"
    done)
    ```
