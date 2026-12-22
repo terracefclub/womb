@@ -214,7 +214,7 @@ def validate_state(state, mode, monitor):
     keys = {"version", "mode", "monitor", "observed_at", "subjects", "active", "sequence", "hold"}
     if not isinstance(state, dict) or state.keys() - {"pending_events", "capacity", "dropped"} != keys:
         raise ValueError
-    if "dropped" in state and not (mode == "evaluate" and integer(state["dropped"], 1)):
+    if "dropped" in state and not (mode in {"evaluate", "watch"} and integer(state["dropped"], 1)):
         raise ValueError
     if "capacity" in state:
         if mode != "evaluate" or not integer(state["observed_at"], 1):
@@ -364,16 +364,25 @@ def record_observation(path, state, signals, now, limit=None):
     state["observed_at"] = now
     state.setdefault("pending_events", []).extend(events)
     if limit is not None and len(state["pending_events"]) > limit:
-        # Oldest first: the active incidents stay in the state, and the loss is counted.
-        excess = len(state["pending_events"]) - limit
-        del state["pending_events"][:excess]
-        state["dropped"] = state.get("dropped", 0) + excess
+        # Oldest first, but never a subject's newest event: an open incident or
+        # its recovery still has to arrive. The loss is counted.
+        pending = state["pending_events"]
+        newest = {event["subject"]: event["event_id"] for event in pending}
+        keep = set(newest.values())
+        excess = len(pending) - limit
+        state["pending_events"] = []
+        for event in pending:
+            if excess and event["event_id"] not in keep:
+                excess -= 1
+                state["dropped"] = state.get("dropped", 0) + 1
+            else:
+                state["pending_events"].append(event)
     validate_state(state, state["mode"], state["monitor"])
     save_state(path, state)
     return events
 
 
-def observe_heartbeat(state_path, monitor, status, now):
+def observe_heartbeat(state_path, monitor, status, now, limit=None):
     """Apply an already-scoped heartbeat status to the standard watch queue."""
     reasons = {
         "fresh": None,
@@ -385,7 +394,7 @@ def observe_heartbeat(state_path, monitor, status, now):
     if status not in reasons or not integer(now, 1):
         raise ValueError
     state = load_state(state_path, "watch", monitor, now)
-    return record_observation(state_path, state, {"checker-heartbeat": reasons[status]}, now)
+    return record_observation(state_path, state, {"checker-heartbeat": reasons[status]}, now, limit)
 
 
 def main(argv=None):
@@ -470,6 +479,10 @@ def main(argv=None):
                 limit = None
                 if getattr(args, "bounded_queue", False):
                     limit = QUEUE_LIMIT
+                    # A reinstalled host must not reuse the event IDs its receiver
+                    # already holds, so a new state numbers from the clock.
+                    if not args.state.exists():
+                        state["sequence"] = now
                     signals[BACKLOG_SUBJECT] = backlog_signal(state)
                 events = record_observation(args.state, state, signals, now, limit)
                 if limit is not None:

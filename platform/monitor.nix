@@ -80,7 +80,8 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
-    terrace.monitor.units = lib.mkDefault serviceUnits;
+    # Merged with the operator's own units, never replaced by them.
+    terrace.monitor.units = serviceUnits;
 
     assertions = [
       {

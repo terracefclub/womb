@@ -1,11 +1,15 @@
 from contextlib import redirect_stderr, redirect_stdout
 import fcntl
+import http.client
 import io
 import json
 from pathlib import Path
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -618,6 +622,16 @@ class BoundedQueueTest(unittest.TestCase):
         self.assertIn("monitor-backlog", state["active"])
         monitor_incidents.validate_state(state, "evaluate", "app")
 
+    def test_trimming_keeps_the_event_of_an_incident_that_is_still_open(self):
+        state = monitor_incidents.load_state(self.state, "evaluate", "app", BASE)
+        state["subjects"] = sorted(state["subjects"] + ["unit/early", "unit/flapping"])
+        monitor_incidents.record_observation(self.state, state, {"unit/early": "unit_failed"}, BASE, limit=4)
+        for index in range(20):
+            monitor_incidents.record_observation(
+                self.state, state, {"unit/flapping": None if index % 2 else "unit_failed"}, BASE + index + 1, limit=4)
+        self.assertEqual(len(state["pending_events"]), 4)
+        self.assertEqual(state["pending_events"][0]["subject"], "unit/early")
+
 
 class SinkTest(unittest.TestCase):
     def setUp(self):
@@ -654,6 +668,39 @@ class SinkTest(unittest.TestCase):
         self.broken.unlink()
         self.sink.check(now=now + 601)
         self.assertEqual(self.delivered(), [("checker-heartbeat", "opened")])
+
+    def test_one_broken_host_or_event_does_not_silence_the_others(self):
+        (self.sink.tokens / "bpp").write_text("b" * 32 + "\n")
+        now = int(time.time())
+        (self.sink.state / "app.watch").write_text("not json")
+        self.sink.check(now=now)
+        self.assertEqual(self.delivered(), [("checker-heartbeat", "opened")])
+
+    def test_restarted_observer_gives_a_window_before_calling_a_host_stale(self):
+        now = int(time.time())
+        (self.sink.state / "app.heartbeat").write_text(str(now - 3600))
+        self.sink.check(started=now, now=now)
+        self.assertEqual(self.delivered(), [])
+        self.sink.check(started=now, now=now + 61)
+        self.assertEqual(self.delivered(), [("checker-heartbeat", "opened")])
+
+    def test_an_idle_client_does_not_block_the_listener(self):
+        root = self.sink.state.parent
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost",
+                        "-addext", "subjectAltName=DNS:localhost", "-keyout", root / "key", "-out", root / "cert"],
+                       check=True, capture_output=True)
+        listener = monitor_sink.server(self.sink, ("127.0.0.1", 0), root / "cert", root / "key")
+        threading.Thread(target=listener.serve_forever, daemon=True).start()
+        self.addCleanup(listener.server_close)
+        self.addCleanup(listener.shutdown)
+        port = listener.server_address[1]
+        with socket.create_connection(("127.0.0.1", port)):
+            connection = http.client.HTTPSConnection(
+                "localhost", port, timeout=5, context=ssl.create_default_context(cafile=str(root / "cert")))
+            connection.request("POST", monitor_sink.deliver.HEARTBEAT_PATH, b'{"schema":1,"monitor":"app"}',
+                               {"Authorization": self.auth})
+            self.assertEqual(connection.getresponse().status, 200)
+            connection.close()
 
     def test_rejects_unknown_credentials_and_other_identities(self):
         for authorization, body in ((None, b"{}"), ("Bearer " + "b" * 32, b"{}"),

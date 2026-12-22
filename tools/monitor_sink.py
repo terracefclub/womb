@@ -55,7 +55,10 @@ class Sink:
             if json.loads(body) != {"schema": 1, "monitor": monitor}:
                 raise receive.ReceiveError("heartbeat rejected")
             # The observer's own clock decides freshness.
-            (self.state / f"{monitor}.heartbeat").write_text(str(int(time.time())))
+            with self.lock:
+                temporary = self.state / f"{monitor}.heartbeat.new"
+                temporary.write_text(str(int(time.time())))
+                temporary.replace(self.state / f"{monitor}.heartbeat")
             return {"schema": 1, "accepted": True}
         if path != deliver.ENDPOINT_PATH:
             raise receive.ReceiveError("unknown path")
@@ -86,20 +89,27 @@ class Sink:
         """One pass: judge every heartbeat, then forward what has not reached the destination yet."""
         now = int(time.time()) if now is None else now
         for monitor in monitors(self.tokens):
-            status = self.age_status(monitor, now)
-            # A host that has not reported yet gets one window after the observer starts.
-            if status == "missing" and started is not None and now - started < self.max_age:
-                continue
-            watch = self.state / f"{monitor}.watch"
-            with incidents.locked_state(watch):
-                incidents.observe_heartbeat(watch, monitor, status, now)
-                state = incidents.load_state(watch, "watch", monitor, now)
-                remaining = list(state.get("pending_events", []))
-                while remaining and self.send({"monitor": monitor, "source": "watch", **remaining[0]}):
-                    remaining.pop(0)
-                state["pending_events"] = remaining
-                incidents.save_state(watch, state)
+            # One host's broken state must not silence the others.
+            try:
+                self.watch(monitor, started, now)
+            except (ValueError, OSError):
+                print(f"Observer watch failed for {monitor}; it will run again.", file=sys.stderr, flush=True)
         self.forward_received()
+
+    def watch(self, monitor, started, now):
+        status = self.age_status(monitor, now)
+        # Every host gets one window after the observer starts, also after its own outage.
+        if status != "fresh" and started is not None and now - started < self.max_age:
+            return
+        watch = self.state / f"{monitor}.watch"
+        with incidents.locked_state(watch):
+            incidents.observe_heartbeat(watch, monitor, status, now, limit=incidents.QUEUE_LIMIT)
+            state = incidents.load_state(watch, "watch", monitor, now)
+            remaining = list(state.get("pending_events", []))
+            while remaining and self.send({"monitor": monitor, "source": "watch", **remaining[0]}):
+                remaining.pop(0)
+            state["pending_events"] = remaining
+            incidents.save_state(watch, state)
 
     def forward_received(self):
         with self.lock:
@@ -113,13 +123,31 @@ class Sink:
                 "SELECT a.monitor, a.event_id, a.payload FROM accepted_events a LEFT JOIN forwarded f "
                 "ON f.monitor=a.monitor AND f.event_id=a.event_id WHERE f.event_id IS NULL").fetchall()
             rows.sort(key=lambda row: (row[0], int(row[1].rsplit(":", 1)[1])))
-            for monitor, event_id, payload in rows[:BATCH]:
-                if not self.send({"monitor": monitor, "source": "evaluate", **json.loads(payload)}):
+            # A rejected event holds back only its own host, which keeps its order.
+            sent, blocked = 0, set()
+            for monitor, event_id, payload in rows:
+                if sent >= BATCH:
                     break
+                if monitor in blocked:
+                    continue
+                if not self.send({"monitor": monitor, "source": "evaluate", **json.loads(payload)}):
+                    blocked.add(monitor)
+                    continue
                 with database:
                     database.execute("INSERT INTO forwarded VALUES (?, ?)", (monitor, event_id))
+                sent += 1
         finally:
             database.close()
+
+
+def server(sink, address, certificate, key):
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_3
+    tls.load_cert_chain(certificate, key)
+    listener = ThreadingHTTPServer(address, handler(sink))
+    # The handshake runs in the request thread under its timeout, never in accept().
+    listener.socket = tls.wrap_socket(listener.socket, server_side=True, do_handshake_on_connect=False)
+    return listener
 
 
 def handler(sink):
@@ -161,12 +189,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     os.umask(0o077)
     sink = Sink(args.tokens, args.state, args.max_age, args.notify)
-    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    tls.minimum_version = ssl.TLSVersion.TLSv1_3
-    tls.load_cert_chain(args.certificate, args.key)
-    server = ThreadingHTTPServer((args.listen, args.port), handler(sink))
-    server.socket = tls.wrap_socket(server.socket, server_side=True)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    listener = server(sink, (args.listen, args.port), args.certificate, args.key)
+    threading.Thread(target=listener.serve_forever, daemon=True).start()
     started = int(time.time())
     while True:
         try:
