@@ -214,15 +214,29 @@ def sbom_coverage(report, runtime_ids, identity):
             "additionalOutputPaths": len(output_ids - runtime_ids)}
 
 
-def versioned_sbom(report, root_id, identity):
+def versioned_sbom(report, root_id, identity, allowed=frozenset()):
+    """Require a version on every component; return the allowed names that had none.
+
+    Grype silently matches nothing for a versionless package, so each such name
+    must be stated by the caller.
+    """
+    skipped, unknown = set(), set()
     for component, is_metadata, paths in sbom_components(report):
         version = component.get("version", "")
         require(isinstance(version, str))
-        if not version.strip():
-            require(is_metadata and len(paths) == 1)
-            path, = paths
-            require(identity(path) == root_id
-                    and re.fullmatch(r"windmill-runtime-[0-9]+(?:\.[0-9]+)+", Path(path).name[33:]))
+        if version.strip():
+            continue
+        if component["name"] in allowed:
+            skipped.add(component["name"])
+            continue
+        path = next(iter(paths), "")
+        if not (is_metadata and len(paths) == 1 and identity(path) == root_id
+                and re.fullmatch(r"windmill-runtime-[0-9]+(?:\.[0-9]+)+", Path(path).name[33:])):
+            unknown.add(component["name"])
+    if unknown:
+        print("Components without a version: " + ", ".join(sorted(unknown)), file=sys.stderr)
+    require(not unknown)
+    return sorted(skipped)
 
 
 def rewrite_sbom(original, rewritten, old_root, new_root, old_paths, new_paths, identity):
@@ -391,7 +405,7 @@ def audited_findings(directory):
             and isinstance(sbom["components"], list) and len(sbom["components"]) == closure["components"])
 
     helpers = runpy.run_path(str(HERE / "nix-runtime-closure"))
-    versioned_sbom(sbom, closure["rootId"], helpers["identity"])
+    versioned_sbom(sbom, closure["rootId"], helpers["identity"], frozenset(closure.get("unversioned", ())))
     if "rewrite" in closure:
         replay_rewrite(directory, closure, sbom, helpers)
     else:
@@ -503,7 +517,9 @@ def scan(args):
         sbom = work / "closure.cdx.json"
         run([tools / "bin/sbomnix", root, "--cdx", sbom], env, work, timeout=300)
         document, sbom_hash = read_json(sbom)
-        closure.update(sbom_coverage(document, {identity(path) for path in runtime_paths}, identity))
+        allowed = frozenset(getattr(args, "unversioned", None) or ())
+        closure.update(sbom_coverage(document, {identity(path) for path in runtime_paths
+                                                if Path(path).name[33:] not in allowed}, identity))
         if before_root is not None:
             rewritten_sbom = work / "closure.rewritten.raw.cdx.json"
             sbom.rename(rewritten_sbom)
@@ -520,7 +536,11 @@ def scan(args):
             closure["rewrite"] = rewrite
             extras.extend((rewritten_sbom, original_sbom))
             sbom_hash = digest(sbom)
-        versioned_sbom(document, closure["rootId"], identity)
+        skipped = versioned_sbom(document, closure["rootId"], identity, allowed)
+        skipped = sorted({*skipped, *(Path(path).name[33:] for path in runtime_paths
+                                      if Path(path).name[33:] in allowed)})
+        if skipped:
+            closure["unversioned"] = skipped
         closure["sbomSha256"] = sbom_hash
 
         STAGE = "closure vulnerability scan"
@@ -576,6 +596,8 @@ def main():
         signal.signal(signum, cancel)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--before-rewrite-root")
+    parser.add_argument("--unversioned", action="append", metavar="NAME",
+                        help="a reviewed component that carries no version and is not matched")
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("OLD", "NEW"))
     for option in ("tools", "db-archive", "output", "archive"):
         parser.add_argument("--" + option, type=Path)

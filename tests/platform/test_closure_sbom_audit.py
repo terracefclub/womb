@@ -608,5 +608,15 @@ class ServiceScanTest(unittest.TestCase):
         SCAN["load_exceptions"](SCAN["EXCEPTIONS"], datetime.date.today())
 
 
+class UnversionedComponentTest(unittest.TestCase):
+    def test_only_a_named_component_may_lack_a_version(self):
+        report = {"bomFormat": "CycloneDX", "components": [{"name": "local-wrapper"}]}
+        with patch.dict(audit["versioned_sbom"].__globals__,
+                        {"sbom_components": lambda _: [(report["components"][0], False, {STORE})]}):
+            with redirect_stderr(io.StringIO()), self.assertRaises(ValueError):
+                audit["versioned_sbom"](report, "root", str)
+            self.assertEqual(audit["versioned_sbom"](report, "root", str, {"local-wrapper"}), ["local-wrapper"])
+
+
 if __name__ == "__main__":
     unittest.main()
