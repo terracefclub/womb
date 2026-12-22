@@ -88,6 +88,7 @@ jobs:
           python3 -B tests/platform/test_frigate_onvif_shutdown.py -v
           python3 -B tests/platform/test_nix_runtime_closure.py -v
           python3 -B tests/platform/test_closure_sbom_audit.py -v
+          python3 -B tests/platform/test_closure_release_gate.py -v
           python3 -B tests/platform/test_website_load_check.py -v
           python3 -B tests/platform/test_https_probe.py -v
           python3 -B tests/platform/test_monitor_incidents.py -v

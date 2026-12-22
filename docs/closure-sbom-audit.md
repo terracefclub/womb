@@ -118,3 +118,23 @@ Recognized advisory IDs and package identifiers use a restricted format.
 Other findings contribute counts without exposing raw identifiers, paths or
 scanner descriptions. Exit 1 means the new audit is blocked. Exit 2 means
 the comparison could not be verified.
+
+## Release gate and exceptions
+
+The audit keeps every finding. To judge a completed run against reviewed
+exceptions:
+
+```sh
+direnv exec . python3 tools/closure-release-gate.py \
+  --audit "$private/new-closure-audit" --exceptions "$exceptions"
+```
+
+Each service keeps its own reviewed file and sets `exceptions` to its path. Each entry names one advisory, package type, package, version and the scopes
+it covers, with a reason, evidence and an expiry at most 60 days ahead. It
+applies only to Critical and High findings. There are no wildcards. The gate
+fails on an uncovered finding, an expired entry or an entry that matches
+nothing, so a rebuilt or upgraded package needs a fresh review. Exit 0 passes,
+1 blocks and 2 means the input is invalid. The verdict repeats the raw totals.
+A passing gate is not approval to promote a runtime.
+
+Test with `direnv exec . python3 -B tests/platform/test_closure_release_gate.py -v`.
