@@ -75,9 +75,8 @@ def hostile_search_path(machine):
 def refused_start(machine, reason):
     """The server must fail to start for this reason, not for another one."""
     machine.fail("systemctl start " + SERVER, timeout=960)
-    # Read the whole log: an early exit from grep would fail the pipeline.
-    machine.wait_until_succeeds("journalctl --namespace=terrace-apps -u " + SERVER + " -o cat --no-pager | grep -cF "
-                                + shlex.quote(reason), timeout=20)
+    # The test base sends this unit's output to a private file instead of the journal.
+    machine.succeed("grep -qF " + shlex.quote(reason) + " /var/lib/windmill-test-launcher.log", timeout=20)
     machine.succeed("systemctl stop " + SERVER)
 
 
