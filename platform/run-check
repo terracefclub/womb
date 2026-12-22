@@ -71,6 +71,46 @@ def stop_group(child, grace):
         raise RuntimeError()
 
 
+class Interrupted(Exception):
+    pass
+
+
+def interrupt(signum, _frame):
+    raise Interrupted(signum)
+
+
+def held_by_ancestor(fd):
+    """True when a parent already holds this lock (a `flock` wrapper on the same file)."""
+    inode = str(os.fstat(fd).st_ino)
+    holders = set()
+    with open("/proc/locks") as locks:
+        for line in locks:
+            fields = line.split()
+            if fields[1] == "FLOCK" and fields[5].rsplit(":", 1)[1] == inode:
+                holders.add(int(fields[4]))
+    # Starting at our own PID covers `flock --no-fork`.
+    pid = os.getpid()
+    while pid > 1:
+        if pid in holders:
+            return True
+        with open(f"/proc/{pid}/stat") as status:
+            pid = int(status.read().rsplit(") ", 1)[1].split()[1])
+    return False
+
+
+def acquire(fd, seconds):
+    """Wait in the kernel's lock queue. A polling waiter never gets a turn while
+    blocking `flock` waiters keep arriving."""
+    previous = {signum: signal.signal(signum, interrupt) for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGALRM)}
+    try:
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
+
+
 def main():
     arguments = sys.argv[1:]
     if sys.platform != "linux" or not arguments:
@@ -111,18 +151,17 @@ def main():
     fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
     child = None
     try:
-        deadline = time.monotonic() + lock_seconds
-        while True:
-            if cancelled:
-                return 128 + cancelled
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    print("Terrace check lock wait expired; no build started.", file=sys.stderr)
-                    return 75
-                time.sleep(0.1)
+        if held_by_ancestor(fd):
+            print("Terrace check lock is already held by a parent process; do not wrap the check in flock "
+                  "on its BUILD_LOCK.", file=sys.stderr)
+            return 75
+        try:
+            acquire(fd, lock_seconds)
+        except Interrupted as stopped:
+            if stopped.args[0] != signal.SIGALRM:
+                return 128 + stopped.args[0]
+            print("Terrace check lock wait expired; no build started.", file=sys.stderr)
+            return 75
         if cancelled:
             return 128 + cancelled
         command = ["nix", "build", *arguments, "--timeout", str(build_seconds),
