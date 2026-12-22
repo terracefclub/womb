@@ -88,7 +88,8 @@ def held_by_ancestor(fd):
             fields = line.split()
             if fields[1] == "FLOCK" and fields[5].rsplit(":", 1)[1] == inode:
                 holders.add(int(fields[4]))
-    pid = os.getppid()
+    # Starting at our own PID covers `flock --no-fork`.
+    pid = os.getpid()
     while pid > 1:
         if pid in holders:
             return True
