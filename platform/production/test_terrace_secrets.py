@@ -13,6 +13,7 @@ import io
 import json
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -566,6 +567,87 @@ class StoreTest(Fixture):
         self.assertNotIn(bootstrap, self.argv_log())
         self.refused("apply", "app", "identity/client/terrace-web", "--address", "app")
         self.assertIn("no finish step", self.refused("apply", "app", "identity/bootstrap-admin-password", "--finish", "--address", "app"))
+
+
+class RecoveryExportTest(Fixture):
+    def test_exports_only_backup_credentials_privately(self):
+        self.bootstrap()
+        destination = self.root / "recovery"
+        out = self.ok("recovery-export", "app", str(destination))
+        values = self.plaintext()
+        self.assertEqual(sorted(path.name for path in destination.iterdir()), ["primary-password", "primary-sftp-key"])
+        self.assertEqual(stat.S_IMODE(destination.stat().st_mode), 0o700)
+        for path in destination.iterdir():
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o400)
+        self.assertEqual((destination / "primary-password").read_text().strip(), values["backup/primary/repository-password"])
+        for value in values.values():
+            self.assertNotIn(value, out)
+            self.assertNotIn(value, self.argv_log())
+
+    def test_refuses_unsafe_destinations(self):
+        self.bootstrap()
+        existing = self.root / "there"
+        existing.mkdir()
+        checkout = self.root / "checkout"
+        (checkout / ".git").mkdir(parents=True)
+        for destination in (existing, self.store / "out", checkout / "out", self.root / "missing" / "out"):
+            self.refused("recovery-export", "app", str(destination))
+        with mock.patch.object(tool, "memory_filesystem", lambda path: False), mock.patch.dict(os.environ, {"TERRACE_SECRETS_SCRATCH_IS_RAMDISK": ""}):
+            self.assertIn("--on-disk", self.refused("recovery-export", "app", str(self.root / "disk")))
+            self.ok("recovery-export", "app", str(self.root / "disk"), "--on-disk")
+
+
+REAL_TOOLS = ("sops", "age-keygen", "ssh-keygen", "ssh-to-age", "restic")
+
+
+@unittest.skipUnless(all(__import__("shutil").which(name) for name in REAL_TOOLS), "needs the dev shell tools")
+class RestoreWithoutMaintainersTest(unittest.TestCase):
+    """Synthetic owner: escrow identity + private store + repository are enough to get the data back."""
+
+    def test_escrow_and_store_are_enough(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            scratch = root / "scratch"
+            scratch.mkdir(mode=0o700)
+            escrow, stranger = root / "escrow.age", root / "stranger.age"
+            env = {"TERRACE_SECRETS_STORE": str(root / "store"), "TERRACE_SECRETS_SCRATCH": str(scratch),
+                   "TERRACE_SECRETS_INVENTORY": str(HERE / "inventory.json"), "SOPS_AGE_KEY_FILE": str(escrow)}
+            with mock.patch.dict(os.environ, env), mock.patch.object(tool, "memory_filesystem", lambda path: True):
+                def ok(*argv):
+                    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+                        self.assertEqual(tool.main(list(argv)), 0, err.getvalue())
+                ok("escrow", "create", str(escrow))
+                os.environ["TERRACE_ESCROW_RECIPIENT"] = (root / "store" / "escrow.recipient").read_text().strip()
+                ok("host", "create", "app", "--role", "app", "--stage", str(root / "stage"))
+                ok("generate", "app")
+                # The host and the operator's staging copy are gone; only store and escrow remain.
+                __import__("shutil").rmtree(root / "stage")
+                source = root / "source"
+                source.mkdir()
+                (source / "page.txt").write_text("synthetic page\n")
+                repository = str(root / "repository")
+                ok("recovery-export", "app", str(root / "before"))
+
+                def restic(directory, *argv, check=True):
+                    return subprocess.run(["restic", "-r", repository, "--password-file", str(directory / "primary-password"),
+                                           "--no-cache", "--quiet", *argv], capture_output=True, check=check)
+                restic(root / "before", "init")
+                restic(root / "before", "backup", str(source))
+                __import__("shutil").rmtree(root / "before")
+                __import__("shutil").rmtree(source)
+
+                subprocess.run(["age-keygen", "-o", str(stranger)], capture_output=True, check=True)
+                os.chmod(stranger, 0o600)
+                with mock.patch.dict(os.environ, {"SOPS_AGE_KEY_FILE": str(stranger)}), \
+                        contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(tool.main(["recovery-export", "app", str(root / "intruder")]), 1)
+                self.assertFalse((root / "intruder").exists())
+
+                ok("recovery-export", "app", str(root / "after"))
+                restic(root / "after", "restore", "latest", "--target", str(root / "restored"))
+                self.assertEqual((root / "restored" / str(source).lstrip("/") / "page.txt").read_text(), "synthetic page\n")
+                subprocess.run(["ssh-keygen", "-y", "-P", "", "-f", str(root / "after" / "primary-sftp-key")],
+                               capture_output=True, check=True)
 
 
 class HostTest(Fixture):

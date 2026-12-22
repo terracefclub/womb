@@ -57,6 +57,19 @@ Work top to bottom. Tick the box when the "Worked if" line is true. Do not skip 
 
 ## Part 1. Things only you can provide
 
+Shortest list for the real-data, retention and owner-access work (Womb #11). The numbered items below give the detail.
+
+| Needed from you | Why it blocks |
+| --- | --- |
+| Full Kinsta backup ZIP, and Kinsta's redirects, Nginx rules and DNS (1.1, 1.2) | No media originals, menus or redirect parity, and nothing to rehearse a real import or WordPress restore on |
+| Approval to apply real content to a named target, and the content freeze date (3.10) | Nothing writes real data without it |
+| Storage Box sub-account, verified host key, and whether to add B2 (1.14) | No off-site repository, so no real backup, restore drill or recovery time |
+| An owner per dataset, and a named alert responder and receiver (7.3, G-23) | Backup failures are detected but nobody is told |
+| Backup retention: keep 3/7/4/6, or other numbers, knowing erased data stays until it expires (7.6a) | Real member data should not enter backups under an unaccepted policy |
+| Application retention periods (1.10) and acceptable data loss and recovery time | Moderated content is never purged; recovery targets stay unmeasured |
+| Escrow key custody, a second holder, one SSH key per operator, two deploy keys (1.28, 1.31) | Hosts cannot be installed or recovered; [owner recovery](owner-recovery.md) needs these to exist |
+| Hetzner Console access and a fresh approval for each lease (1.4, 1.20) | No provider drill or production host |
+
 Tick each when done. "Unblocks" says what waits on it. "Default now" is what the code or docs assume until you decide.
 
 - [ ] **1.1 Full Kinsta backup ZIP** (database and files).
@@ -441,11 +454,19 @@ Use `PRIV` for an existing owner-only (0700) directory outside every Git checkou
         - Privacy: the tools' output (counts, hashes, fixed refusal text) and exit status reach only your terminal; the website VM proof checked that no journal entry's message, and no field of the tool units' own journal entries, contains the tool's output or its arguments (the unit has a fixed description); the command-line fields of unrelated processes are excluded from that check by design. While a tool runs, its command line, which carries the operator email and file paths, is visible to every local user through `ps`, `systemctl status`, `systemctl show` and `systemctl cat` (checked in the VM as `nobody`). The Womb document now also names the other places a command line can be recorded: sudo's own log of the command (the system journal), audit `execve` records if auditing is on, and root's shell history; none of them was tested. It advises not to run the tools on a host with unprivileged interactive users until the website tools can take the operator email from a file or an environment variable (a website-repository follow-up in the backlog); Womb's production hosts have no such users today. Put personal data in files, never in arguments.
     - Limits stated by the sources: everything above is proven in VM proofs only (the website proof, and the production-profile proof, which had 205 assertions at Womb `e7403a5` and `4a5083b` (PRs 68 and 72) and 263 at `9664be1` (PR 74, 6.7), and which runs through the wrapper only a roster dry run with the sops-rendered environment); the website VM swaps the protected `cms.env` for a public-profile variant for the tools' writes while the CMS server stays on the proof's loopback profile; the operator directory is purged by hand; what the VM stopped at the bound (exit 1) and killed with SIGKILL (exit 255) was the real `roster-invite` dry run while it was blocked on a held database table lock (`platform/website-test.nix`; a separate unit was frozen only for the privacy check), and the only writing run it stopped was an importer `apply` stopped with `systemctl stop`; a real roster `apply` stopped part-way, and a writing run stopped at the bound or killed, were not produced; no separate deployment command exists (the refusal is in the migration unit, G-47). Since Womb PR 74 CI runs the wrapper's unit tests (`tests/platform/test_cms_tool.py`, Linux only) and `tests/platform/test_terrace_production.py` (`.github/workflows/checks.yml`); the migration preflight's tests and the clean-sources lint are still not run by CI.
     - Worked if: the production report matches the rehearsal counts.
-- [ ] **4.7 Import media bytes, newsletter PDFs and menus from the Kinsta ZIP.**
+- [ ] **4.7 Import media bytes and newsletter PDFs from the Kinsta ZIP.** After the preflight (3.3), the plan (4.2) and an apply (4.5 or 4.6).
     - Who: Claude can do this for you, after 1.1
-    - Status: NOT YET BUILT
-    - GAP: only typed stubs exist (`MediaBytesProvider.find()`, `DatabaseTableProvider.menus()`, `pluginOption()`; they report `todo-kinsta-zip`). Needed: the ZIP, a reader for uploads and the SQL dump, a navigation collection for the 11 menu items, and SHA-256 reconciliation of originals and derivatives. Until then no Media can be public and no newsletter, event poster or initiative image can publish. 18 referenced media IDs and 28 body URLs are missing from the export. See G-6 and G-7.
-    - Worked if: every Media reference has verified bytes and the `media-bytes-pending` flag clears.
+    - Status: TESTED IN CODE ONLY, synthetic ZIP (website repo `docs/wordpress-import.md`, "Media originals from the ZIP"; needs the website change that adds `attach-media`, which is not in the pinned release until Womb re-pins to it). Never run on a real export.
+    - Do:
+    ```bash
+    python3 -B web/tools/kinsta-media-extract.py $PRIV/kinsta.zip $PRIV/plan.json $PRIV/media
+    cd cms
+    direnv exec . tools/with-local bun tools/wp-import.ts attach-media --plan $PRIV/plan.json --media $PRIV/media --dry-run
+    direnv exec . tools/with-local bun tools/wp-import.ts attach-media --plan $PRIV/plan.json --media $PRIV/media --report $PRIV/media-report.json
+    ```
+    Form uploads and the SQL dump are never copied. Undo with `rollback --run <attach run id>`, before any rollback of the apply run.
+    - Worked if: `failed` is 0, every entry in `$PRIV/media/manifest.json` `skipped` has a reason you accept, and the files are still private.
+    - GAP: menus and plugin settings from the SQL dump, rewriting upload links in bodies, and clearing `media-bytes-pending` (editors publish those documents by hand) are not built. 18 referenced media IDs and 28 body URLs are missing from the WXR export. See G-6 and G-7.
 - [ ] **4.8 Review the held-back items.** Documents carrying `divi-layout-review` (24: Divi layouts flattened to text and basic HTML), `empty-body` (11: under 200 characters of text, mostly pages that are only a heading) or `leftover-shortcode` (5: raw `[tt-event]`, Google Drive and payment-receipt shortcodes) are blocked from bulk publish. Compare each with the live WordPress page, then record each decision in a private review file (`{"kind":"wp-import-review","schemaVersion":1,"reviewed":[{"ordinal":N,"sourceHash":"<64 hex from the safe report>","flags":["divi-layout-review"]}]}`) and plan again with `--reviewed`; the flag becomes `<flag>-reviewed` and stops blocking, only for that unchanged source record.
     - Who: You (editors)
     - Status: NOT YET BUILT
@@ -1173,6 +1194,10 @@ Restic, client-side encrypted, to a Hetzner Storage Box (primary) and optionally
 
 Not covered: the K3s datastore and server token, local PV data, repository passwords, SFTP key and B2 keys (these are never in a backup), and Home Assistant and Frigate real data. (The website outbox is now covered by the website module.) **On the production profile the website backup set is the `terrace_cms` database, the media directory, the outbox, and the `keycloak` database. It does not include the website's environment files (`cms.env`, `web.env`: rendered from secrets, and the module backs up its input directory only when `inputFiles` is null, `platform/website.nix` line 576, while production sets it), the CMS migration marker (`/var/lib/terrace-cms/migrated-revision`), ACME state (`/var/lib/acme`) or the operator directory.** Whether that set is intended is your decision (D-44, G-54); `docs/website-host.md` still says the module backs up "the entire protected input directory" (a document correction recorded in the backlog, not made).
 
+- [ ] **7.0 Owner access, break-glass and recovery without the maintainers.** Follow [owner access and recovery](owner-recovery.md): what you hold, day-to-day access, each break-glass path, and restoring with only the escrow key, the private store and the repository.
+    - Who: You (holding the items), Claude (running the drill)
+    - Status: PROVEN with synthetic identities (`terrace-secrets recovery-export`, a real restic restore from a local repository). No real escrow key, account or SFTP provider was used.
+    - Worked if: the drill command in that document passes, and you can name where both copies of every item are.
 - [ ] **7.1 Create the off-site accounts.** A Storage Box sub-account (SFTP key, host key verified out of band) and optionally a B2 bucket and application key. Created by you; credentials never go in chat.
     - Who: You
     - Status: NOT YET BUILT (an account step)
@@ -1216,16 +1241,25 @@ Not covered: the K3s datastore and server token, local PV data, repository passw
     terrace-backup restic primary snapshots
     ```
     - Worked if: `snapshots` lists one snapshot and `terrace-backup age` shows a small age.
-- [ ] **7.6 Tell whether backups are fresh.**
+- [ ] **7.6 Tell whether backups are fresh and verified.**
     - Who: Claude can do this for you
-    - Status: PROVEN IN VM REHEARSAL (age signal, staleness flag, one failing target not blocking the other)
+    - Status: PROVEN IN VM REHEARSAL (age signal, staleness flag, one failing target not blocking the other; missed, failed and overdue verification)
     - Do:
     ```bash
     terrace-backup age
     systemctl --failed
     ```
-    Metrics are written to `/var/lib/terrace-backup/metrics/terrace_backup.prom` (`terrace_backup_last_success_timestamp_seconds`, `terrace_backup_last_run_ok` and others, per target). The hourly `terrace-backup-freshness` unit fails when a target is older than 26 hours or has never succeeded.
-    - Worked if: `terrace-backup age` exits 0 (it exits 1 when stale or never run). Alerting on `time() - last_success > 93600` is not wired (G-23).
+    Metrics are written to `/var/lib/terrace-backup/metrics/terrace_backup.prom` (`terrace_backup_last_success_timestamp_seconds`, `terrace_backup_last_run_ok` and others, per target). The hourly `terrace-backup-freshness` unit fails when a target is older than 26 hours, has never succeeded, had a failed latest run or `restic check`, or has gone 9 days without a passing check. `terrace-production health` reports the same, so the external monitor delivers an incident once you deploy it (G-23).
+    - Worked if: `terrace-backup age` exits 0. Nobody is notified until the [external monitor](monitor-external.md) has a named responder and a receiver (G-23).
+- [ ] **7.6a See and apply the retention policy.** The daily run keeps the last 3 snapshots plus 7 daily, 4 weekly and 6 monthly, per target.
+    - Who: Claude can do this for you (preview); applying by hand is your decision, because pruned snapshots cannot be recovered
+    - Status: PROVEN IN VM REHEARSAL (26 backdated synthetic snapshots over 15 months, exactly the expected 15 kept)
+    - Do (as root):
+    ```bash
+    terrace-backup retention primary           # preview, changes nothing
+    terrace-backup retention primary --apply   # only if you need it before the next daily run
+    ```
+    - Worked if: the preview lists what it would keep and remove, and after `--apply` `terrace-backup check primary` passes. To change the numbers, set `terrace.backup.retention.*` and deploy. Erased members' data remains in backups until the snapshots holding it expire.
 - [ ] **7.7 Run a restore drill into an isolated directory.** The restore script never touches live data: it restores into a new directory with a throwaway socket-only PostgreSQL cluster and reconciles against the embedded manifests. It sends no mail, makes no payment call and starts no application. Never restore over a live host to "test".
     - Who: Claude can do this for you
     - Status: PROVEN IN VM REHEARSAL (synthetic data). A real off-site drill from a different host and network has not been done.

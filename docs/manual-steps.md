@@ -1,6 +1,6 @@
 # External prerequisites
 
-Updated 2026-11-18 (rows below marked historical were last checked 2026-10-28). Record completion evidence; never credentials or exports. The [owner runbook](owner-runbook.md) lists each owner input with its default and what it unblocks.
+Updated 2026-11-18 (rows below marked historical were last checked 2026-10-28). Record completion evidence; never credentials or exports. [Owner access and recovery](owner-recovery.md) lists what the owner must hold. The [owner runbook](owner-runbook.md) lists each owner input with its default and what it unblocks.
 
 | Prerequisite | Completion criterion | Resume |
 | --- | --- | --- |

@@ -1,5 +1,5 @@
 # terrace-backup: encrypted restic backups of database dumps, media and Headscale state.
-# Usage: terrace-backup init TARGET | run [TARGET...] | check [TARGET...] | age | metrics | restic TARGET ARGS...
+# Usage: terrace-backup init TARGET | run [TARGET...] | check [TARGET...] | age | retention TARGET [--apply] | metrics | restic TARGET ARGS...
 
 DUMPS=$STATE/dumps
 REHEARSAL_MANIFEST=$STATE/rehearsal-files.json
@@ -10,7 +10,9 @@ usage() {
 usage: terrace-backup init TARGET        initialise the restic repository (once; never automatic)
        terrace-backup run [TARGET...]    dump databases, hash files, back up, prune
        terrace-backup check [TARGET...]  restic check (metadata plus a data subset)
-       terrace-backup age                print backup age; exit 1 if stale or invalid
+       terrace-backup age                print backup and verification state; exit 1 if stale, failed or invalid
+       terrace-backup retention TARGET [--apply]
+                                         preview (default) or apply the retention policy
        terrace-backup metrics            rewrite the Prometheus textfile
        terrace-backup restic TARGET ...  run restic against a configured target
 USAGE
@@ -105,11 +107,16 @@ backup_target_inner() { # target; run inside a subshell
     done
   done
   restic "${ROPTS[@]}" backup --tag terrace --host "$BACKUP_HOST" --quiet "${eargs[@]}" "${paths[@]}" || return 1
-  restic "${ROPTS[@]}" forget --tag terrace --group-by host,tags --prune --quiet \
-    --keep-last "$KEEP_LAST" --keep-daily "$KEEP_DAILY" --keep-weekly "$KEEP_WEEKLY" --keep-monthly "$KEEP_MONTHLY" || return 1
+  forget_snapshots --prune --quiet || return 1
   if bytes=$(restic "${ROPTS[@]}" stats --mode raw-data --json 2>/dev/null | jq -er .total_size); then
     status_set "$t" repo_bytes "$bytes"
   fi
+}
+
+# The one place the retention policy is spelled out; `run` and `retention` both use it.
+forget_snapshots() { # extra restic forget arguments
+  restic "${ROPTS[@]}" forget --tag terrace --group-by host,tags "$@" \
+    --keep-last "$KEEP_LAST" --keep-daily "$KEEP_DAILY" --keep-weekly "$KEEP_WEEKLY" --keep-monthly "$KEEP_MONTHLY"
 }
 
 backup_target() { # target
@@ -119,6 +126,8 @@ backup_target() { # target
   if (backup_target_inner "$t"); then
     end=$(date +%s)
     status_set "$t" backup_last_success "$end"
+    # Start of the grace period for a repository that has never been verified.
+    [[ -n $(status_get "$t" backup_first_success) ]] || status_set "$t" backup_first_success "$end"
     status_set "$t" backup_last_ok 1
     status_set "$t" backup_last_duration "$((end - start))"
     log "target $t: backup succeeded in $((end - start))s"
@@ -205,9 +214,48 @@ cmd_check() {
   exit "$failed"
 }
 
+cmd_retention() {
+  local t apply=()
+  [[ $# -ge 1 ]] || usage
+  t=$1
+  shift
+  if [[ $# -eq 1 && $1 == --apply ]]; then
+    apply=(--prune)
+  elif [[ $# -ne 0 ]]; then
+    usage
+  else
+    apply=(--dry-run)
+  fi
+  select_target "$t"
+  exec 9>"$STATE/lock"
+  flock -w 3600 9 || die "another terrace-backup operation holds the lock"
+  forget_snapshots "${apply[@]}"
+}
+
+# Verification state of one target; prints a line only when something is wrong.
+verification_problem() { # target now max-age
+  local t=$1 now=$2 max=$3 checked since
+  if [[ $(status_get "$t" check_last_ok) == 0 ]]; then
+    echo "target $t: VERIFICATION FAILED (the last repository check did not pass)"
+    return 1
+  fi
+  checked=$(status_get "$t" check_last_success)
+  since=${checked:-$(status_get "$t" backup_first_success)}
+  [[ -n $since ]] || return 0 # no successful backup yet; reported by the backup age
+  if [[ ! $since =~ ^[1-9][0-9]{0,11}$ ]] || ((since > now)); then
+    echo "target $t: invalid verification timestamp"
+    return 1
+  elif ((now - since > max)); then
+    echo "target $t: VERIFICATION OVERDUE, none for $((now - since))s (limit ${max}s)"
+    return 1
+  fi
+}
+
 cmd_age() {
   local max=${TERRACE_BACKUP_MAX_AGE:-$MAX_AGE} now t last rc=0
   [[ $max =~ ^(0|[1-9][0-9]{0,11})$ ]] || die "invalid backup age limit"
+  local max_check=${TERRACE_BACKUP_MAX_CHECK_AGE:-$MAX_CHECK_AGE}
+  [[ $max_check =~ ^(0|[1-9][0-9]{0,11})$ ]] || die "invalid verification age limit"
   now=$(date +%s)
   for t in "${TARGETS[@]}"; do
     last=$(status_get "$t" backup_last_success)
@@ -223,6 +271,11 @@ cmd_age() {
     else
       echo "target $t: ok, last success $((now - last))s ago (limit ${max}s)"
     fi
+    if [[ $(status_get "$t" backup_last_ok) == 0 ]]; then
+      echo "target $t: LAST RUN FAILED"
+      rc=1
+    fi
+    verification_problem "$t" "$now" "$max_check" || rc=1
   done
   exit "$rc"
 }
@@ -244,6 +297,7 @@ case "$cmd" in
   run) cmd_run "$@" ;;
   check) cmd_check "$@" ;;
   age) cmd_age ;;
+  retention) cmd_retention "$@" ;;
   metrics) write_metrics ;;
   _stage) prepare_dumps ;;
   restic) cmd_restic "$@" ;;

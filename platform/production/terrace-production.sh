@@ -130,7 +130,7 @@ health() {
   fi
   if [[ -e $hold ]]; then
     echo 'HELD backup freshness assessment after restore'
-  elif (( ${#targets[@]} )) && timeout -k 1 5 env -u TERRACE_BACKUP_MAX_AGE "$current_system/sw/bin/terrace-backup" age >/dev/null 2>&1; then
+  elif (( ${#targets[@]} )) && timeout -k 1 5 env -u TERRACE_BACKUP_MAX_AGE -u TERRACE_BACKUP_MAX_CHECK_AGE "$current_system/sw/bin/terrace-backup" age >/dev/null 2>&1; then
     echo 'PASS backup freshness for all configured targets'
   else
     echo 'FAIL backup freshness stale, missing or unavailable'

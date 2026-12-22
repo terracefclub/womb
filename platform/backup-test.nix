@@ -326,6 +326,70 @@ in {
         assert prom("primary", "terrace_backup_check_last_ok") == 1
         assert prom("secondary", "terrace_backup_check_last_success_timestamp_seconds") > 0
 
+    with subtest("missed, failed and overdue verification all raise the age signal"):
+        status = "/var/lib/terrace-backup/status/primary.env"
+        source.succeed("terrace-backup age")
+        # Overdue: the last passing check is older than the limit.
+        out = source.fail("sleep 2; TERRACE_BACKUP_MAX_CHECK_AGE=1 terrace-backup age")
+        assert "VERIFICATION OVERDUE" in out, out
+        source.succeed(f"cp {status} /root/status.bak")
+        # Never checked: the grace period runs from the first successful backup.
+        source.succeed(f"sed -i '/^check_last/d' {status}")
+        source.succeed("terrace-backup age")
+        source.succeed(f"sed -i 's/^backup_first_success=.*/backup_first_success=1000000000/' {status}")
+        out = source.fail("terrace-backup age")
+        assert "VERIFICATION OVERDUE" in out, out
+        source.succeed(f"cp /root/status.bak {status}")
+        # A repository that fails its check is reported even while backups are fresh.
+        source.succeed(f"chmod 0644 {S}/primary-password")
+        source.fail("systemctl start terrace-backup-check.service")
+        out = source.fail("terrace-backup age")
+        assert "VERIFICATION FAILED" in out, out
+        source.fail("systemctl start terrace-backup-freshness.service")
+        source.succeed(f"chmod 0400 {S}/primary-password")
+        source.succeed("systemctl start terrace-backup-check.service")
+        source.succeed("terrace-backup age && systemctl reset-failed && systemctl start terrace-backup-freshness.service")
+        # A failed latest run is reported even while an earlier success is recent.
+        source.succeed(f"chmod 0644 {S}/secondary-password")
+        source.fail("terrace-backup run secondary")
+        out = source.fail("terrace-backup age")
+        assert "target secondary: LAST RUN FAILED" in out, out
+        source.succeed(f"chmod 0400 {S}/secondary-password")
+        source.succeed("terrace-backup run secondary && terrace-backup age")
+
+    with subtest("the retention policy keeps exactly the expected synthetic history"):
+        # A separate host name is a separate retention group, so the expected set does
+        # not depend on the snapshots the earlier subtests made today.
+        days = [f"2025-{m:02d}-15 12:00:00" for m in range(1, 13)]
+        days += ["2026-01-15 12:00:00", "2026-02-15 12:00:00"]
+        days += [f"2026-03-{d:02d} 12:00:00" for d in range(1, 11)]
+        days += ["2026-03-10 13:00:00", "2026-03-10 14:00:00"]
+        source.succeed("mkdir -p /root/retention-drill && echo synthetic > /root/retention-drill/file")
+        for when in days:
+            source.succeed(
+                "terrace-backup restic primary backup --quiet --tag terrace --host retention-drill"
+                f" --time '{when}' /root/retention-drill"
+            )
+
+        def drill():
+            found = snapshots("primary")
+            return sorted(s["time"][:16].replace("T", " ") for s in found if s["hostname"] == "retention-drill")
+
+        others = sorted(s["id"] for s in snapshots("primary") if s["hostname"] != "retention-drill")
+        source.succeed("terrace-backup retention primary")  # preview only
+        assert len(drill()) == len(days), drill()
+        source.fail("terrace-backup retention primary --delete-everything")
+        source.succeed("terrace-backup retention primary --apply")
+        expected = sorted(
+            [f"2025-{m}-15 12:00" for m in (10, 11, 12)]
+            + ["2026-01-15 12:00", "2026-02-15 12:00", "2026-03-01 12:00"]
+            + [f"2026-03-{d:02d} 12:00" for d in range(4, 10)]
+            + [f"2026-03-10 {h}:00" for h in (12, 13, 14)]
+        )
+        assert drill() == expected, drill()
+        assert sorted(s["id"] for s in snapshots("primary") if s["hostname"] != "retention-drill") == others
+        source.succeed("systemctl start terrace-backup-check.service")
+
     with subtest("repository is encrypted"):
         # Positive control: the markers exist in the plaintext source.
         source.succeed(f"grep -rqF {MARKER_FILE} {MEDIA['cms']}")

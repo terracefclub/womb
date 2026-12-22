@@ -69,6 +69,18 @@ Per target, applied after every successful run with `restic forget --prune`
 snapshot when there are fewer calendar periods than requested; see its
 [retention rules](https://restic.readthedocs.io/en/stable/060_forget.html).
 These overlapping rules bound the retained snapshot count to at most 21.
+`keepLast` must be at least 1. Preview what the policy would remove, or apply it
+now, with the same command the daily run uses:
+
+```sh
+terrace-backup retention primary           # preview only (restic --dry-run)
+terrace-backup retention primary --apply   # forget and prune
+```
+
+The VM test seeds 26 backdated synthetic snapshots across 15 months and checks
+the exact 15 that survive. Expired data, including a since-erased person's
+records, stays in backups until the last snapshot holding it expires (about six
+months with the defaults). Whether that is acceptable is an owner decision.
 `restic check` runs weekly (Sunday 05:30, randomized by up to 30 minutes,
 plus the 1 minute timer accuracy window) with a 5% data subset
 (`terrace.backup.check.readDataSubset`), so each week re-reads a different slice.
@@ -173,7 +185,7 @@ terrace-backup restic primary snapshots
 | --- | --- | --- |
 | `terrace-backup.service` / `.timer` | daily 03:15, up to 10 min randomized delay plus 1 min accuracy, persistent | stage dumps and manifests, back up, forget and prune, per target |
 | `terrace-backup-check.service` / `.timer` | Sundays 05:30, up to 30 min randomized delay plus 1 min accuracy | `restic check --read-data-subset=5%` per target |
-| `terrace-backup-freshness.service` / `.timer` | hourly | fails while any target is older than `staleAfterHours` (26) or has never succeeded |
+| `terrace-backup-freshness.service` / `.timer` | hourly | fails while any target is older than `staleAfterHours` (26), has never succeeded, had a failed latest run or check, or has gone `check.staleAfterDays` (9) without a passing check |
 
 The shipped backup and maintenance timer calendars, randomized delays, and
 accuracy windows are declared together in `platform/maintenance.json`; see
@@ -213,9 +225,14 @@ After each run the tool rewrites `/var/lib/terrace-backup/metrics/terrace_backup
 and `terrace_backup_check_last_ok`, each labelled by target. The success timestamp
 moves only on full success of that target. Alert on `time() - last_success > 93600`
 when monitoring exists (the foundation has none yet; point a node-exporter textfile
-collector at that directory). Without monitoring, `terrace-backup age` prints each
-target's age and exits 1 when stale or never run, and the hourly freshness unit
-shows up in `systemctl --failed`.
+collector at that directory). `terrace-backup age` prints each target's age and exits 1 when a backup is
+stale or never ran, the latest run failed, the last `restic check` failed, or no
+check has passed for `check.staleAfterDays` (a new repository gets that long
+from its first successful backup). The hourly freshness unit runs the same
+command and shows up in `systemctl --failed`. `terrace-production health` uses
+it too, so the [external monitor](monitor-external.md) raises and delivers an
+incident for missed or failed backups and verification once it is deployed.
+Until then nobody is notified.
 
 ## Restore procedure
 
