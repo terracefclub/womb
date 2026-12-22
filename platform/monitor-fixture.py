@@ -20,7 +20,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         receipt = monitor_receive.accept_once(
             self.rfile.read(length), self.headers.get("Authorization"),
-            token=(BASE / "bearer").read_bytes(), monitor="app", source="evaluate",
+            token=(BASE / "bearer").read_bytes().strip(), monitor="app", source="evaluate",
             database=BASE / "events.sqlite",
         )
         payload = json.dumps(receipt).encode()
