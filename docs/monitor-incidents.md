@@ -87,6 +87,15 @@ receiver. Production scheduling, independent journal replication, retention,
 alert destinations and per-target backup diagnosis remain in
 [Womb #106](https://github.com/terracefclub/womb/issues/106).
 
+## Local units
+
+`--units FILE` takes a JSON list of `{"unit": NAME, "state": ACTIVESTATE}` and
+opens one `unit/NAME` incident for each unit that is not `active` or
+`reloading`, with reason `unit_failed` or `unit_inactive`. A unit that was
+reported before and is missing opens `unit_observation_missing`. With `--units`
+the probe receipt and health status are optional. The
+[host service](monitor-host.md) runs this on a timer.
+
 ## Local disk capacity
 
 Use `--capacity` with the collector or evaluator on a production-profile host.

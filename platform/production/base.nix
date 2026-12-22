@@ -156,6 +156,8 @@
       + builtins.readFile ./terrace-production.sh;
   };
 in {
+  imports = [../monitor.nix];
+
   options.terrace.production = {
     enable = lib.mkOption {
       type = lib.types.bool;
@@ -423,6 +425,14 @@ in {
       security.sudo.wheelNeedsPassword = false;
       networking.firewall.enable = true;
       environment.systemPackages = [adopt];
+
+      # Off unless the operator enables it (docs/monitor-host.md). Every writer of
+      # the role is watched, so a new service cannot be added without an alert.
+      terrace.monitor = {
+        name = lib.mkDefault cfg.role;
+        units = lib.mkDefault (map lib.toLower cfg.writers);
+        healthCommand = lib.mkDefault "${adopt}/bin/terrace-production";
+      };
 
       # Writers start only after `terrace-production adopt`: a blank replacement
       # must not initialise an empty database before its backup is restored.

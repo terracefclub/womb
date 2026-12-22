@@ -303,7 +303,7 @@ let
   in
     map (a: "assertion: " + a.message) (lib.filter (a: !a.assertion) cfg.assertions)
     ++ check "boot services: ${toString (lib.subtractLists allowedServices bootServices)}" (subset bootServices allowedServices && subset allowedBoot.required bootServices)
-    ++ check "boot timers: ${toString (bootUnits cfg "timers")}" (sorted (bootUnits cfg "timers") == sorted allowedBoot.timers)
+    ++ check "boot timers: ${toString (bootUnits cfg "timers")}" (sorted (bootUnits cfg "timers") == sorted (allowedBoot.timers ++ lib.optional cfg.terrace.monitor.enable "terrace-monitor"))
     ++ check "boot sockets: ${toString (bootUnits cfg "sockets")}" (sorted (bootUnits cfg "sockets") == sorted allowedBoot.sockets)
     ++ check "boot paths: ${toString (bootUnits cfg "paths")}" (bootUnits cfg "paths" == allowedBoot.paths)
     ++ check "boot targets: ${toString (lib.subtractLists bootTargets (bootUnits cfg "targets"))}" (lib.subtractLists bootTargets (bootUnits cfg "targets") == allowedBoot.targets)
@@ -866,4 +866,19 @@ in
   in
     t.repository == "sftp:terrace@127.0.0.1:app" && t.sftp.port == 22433 && c.environment.etc."terrace/backup/primary-known-hosts".text == "[127.0.0.1]:22433 ${operatorKey}\n") "Lease backup repository";
   assert lib.assertMsg (lease.installOutputs.device == "/dev/sda" && lease.installOutputs.role == "app" && toString lease.installOutputs.system == toString leaseSystems.v0.config.system.build.toplevel) "Lease install outputs";
+  # Enabling the monitor keeps every invariant and watches every service of the role.
+  assert lib.assertMsg (lib.all (entry: let
+    system = entry.system {terrace.monitor.enable = true;};
+    p = system.config.terrace.production;
+  in
+    violations entry.role system == [] && system.config.terrace.monitor.units == p.writers && system.config.terrace.monitor.name == entry.role) [
+    {
+      role = "app";
+      system = app;
+    }
+    {
+      role = "relay";
+      system = extra: relayAs "rehearsal" extra;
+    }
+  ]) "Monitoring must watch every writer and keep the production invariants";
   assert lib.all lib.id negatives; "PASS: production app, static-network app, Hetzner-hardware app, relay and rehearsal instance (app, relay and rehearsal also with ACME) hold every invariant; the lease host and its variants V1 to V3, V5 and the release change too, V4 fails only for its broken unit; ${toString (builtins.length negatives)} rejected variants"

@@ -29,6 +29,9 @@ HTTPS_RESULTS = {
 TLS_RESULTS = {"ok", "expiring", "verification_failed", "handshake_failed", "not_checked", "trust_store_error"}
 EVALUATOR_SUBJECTS = {"host-health", "probe-input"}
 WATCHER_SUBJECTS = {"checker-heartbeat"}
+UNIT_SIGNAL = r"unit/[a-z][a-z0-9-]{0,63}"
+UNIT_OK = {"active", "reloading"}
+UNIT_REASONS = {"unit_failed", "unit_inactive", "unit_observation_missing"}
 
 
 def read_json(path, max_bytes=MAX_BYTES):
@@ -104,6 +107,33 @@ def probe_signals(probes):
     return signals
 
 
+def unit_signals(rows):
+    if not isinstance(rows, list) or not 0 < len(rows) <= MAX_CHECKS:
+        raise ValueError
+    signals = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.keys() != {"unit", "state"}:
+            raise ValueError
+        subject, state = f'unit/{row["unit"]}', row["state"]
+        if not matches(UNIT_SIGNAL, subject) or subject in signals or not matches(r"[a-z-]{1,32}", state):
+            raise ValueError
+        signals[subject] = None if state in UNIT_OK else "unit_failed" if state == "failed" else "unit_inactive"
+    return signals
+
+
+def evaluate_units(state, path):
+    """Each declared unit is its own incident; a unit that stops being reported stays visible."""
+    known = {subject for subject in state["subjects"] if matches(UNIT_SIGNAL, subject)}
+    try:
+        observed = unit_signals(read_json(path))
+    except (OSError, ValueError, TypeError, RecursionError):
+        if not known:
+            raise ValueError from None
+        observed = {}
+    state["subjects"] = sorted(set(state["subjects"]) | observed.keys())
+    return {subject: observed.get(subject, "unit_observation_missing") for subject in known | observed.keys()}
+
+
 def probe_pattern(mode):
     return EDGE_SIGNAL if mode == "probe" else PROBE_SIGNAL
 
@@ -113,7 +143,7 @@ def required_subjects(mode):
 
 
 def evaluate_probes(state, path):
-    known = set(state["subjects"]) - EVALUATOR_SUBJECTS - {capacity.SUBJECT}
+    known = {subject for subject in state["subjects"] if matches(probe_pattern(state["mode"]), subject)}
     try:
         observed = probe_signals(read_json(path))
     except (OSError, ValueError, TypeError, RecursionError):
@@ -194,7 +224,9 @@ def validate_state(state, mode, monitor):
     extras = set(subjects) - required
     if subjects != sorted(required | extras):
         raise ValueError
-    if extras and (mode not in {"evaluate", "probe"} or not all(matches(probe_pattern(mode), item) for item in extras)):
+    if extras and (mode not in {"evaluate", "probe"} or not all(
+        matches(probe_pattern(mode), item) or (mode == "evaluate" and matches(UNIT_SIGNAL, item)) for item in extras
+    )):
         raise ValueError
     if not (
         integer(state["version"], 1, 1) and state["mode"] == mode and state["monitor"] == monitor
@@ -224,6 +256,7 @@ def validate_events(pending, mode, monitor, subjects, sequence=2**53 - 1, observ
     allowed_reasons.update({subject: {"https_failed", "probe_observation_missing"} |
                             {"tls_" + result for result in TLS_RESULTS - {"ok", "not_checked"}} for subject in subjects
                             if matches(PROBE_SIGNAL, subject)})
+    allowed_reasons.update({subject: UNIT_REASONS for subject in subjects if matches(UNIT_SIGNAL, subject)})
     previous_sequence = previous_time = 0
     for event in pending:
         if not isinstance(event, dict) or event.keys() != {
@@ -340,8 +373,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     subcommands = parser.add_subparsers(dest="mode", required=True)
     evaluator = subcommands.add_parser("evaluate")
-    evaluator.add_argument("--probe", type=Path, required=True)
-    signals = evaluator.add_mutually_exclusive_group(required=True)
+    evaluator.add_argument("--probe", type=Path)
+    evaluator.add_argument("--units", type=Path, help="local systemd unit states, one incident per unit")
+    signals = evaluator.add_mutually_exclusive_group()
     signals.add_argument("--health-exit", type=int)
     evaluator.add_argument("--approval", type=Path)
     evaluator.add_argument("--capacity", action="store_true", help="enable local /var/lib sampling for this state")
@@ -362,11 +396,15 @@ def main(argv=None):
         if not matches(LABEL, args.monitor):
             raise ValueError
         if args.mode == "evaluate":
-            if not args.probe_only and not integer(args.health_exit, 0, 255):
+            if args.health_exit is not None and not integer(args.health_exit, 0, 255):
                 raise ValueError
-            if args.probe_only and (not args.monitor.startswith("edge-") or args.capacity or args.approval):
+            # Without unit states a host cycle still needs the probe receipt and the health status.
+            if args.units is None and (args.probe is None or (args.health_exit is None and not args.probe_only)):
                 raise ValueError
-            inputs = [args.probe, args.approval]
+            if args.probe_only and (not args.monitor.startswith("edge-") or args.capacity or args.approval
+                                    or args.units or args.probe is None):
+                raise ValueError
+            inputs = [args.probe, args.units, args.approval]
         elif args.mode == "watch":
             if args.heartbeat_source == "probe" and not args.monitor.startswith("edge-"):
                 raise ValueError
@@ -397,10 +435,12 @@ def main(argv=None):
                     state["pending_events"] = [event for event in events if event["event_id"] not in acknowledged]
                     save_state(args.state, state)
             elif args.mode == "evaluate":
-                signals = evaluate_probes(state, args.probe)
+                signals = evaluate_probes(state, args.probe) if args.probe else {}
+                if args.units:
+                    signals.update(evaluate_units(state, args.units))
                 if args.capacity or "capacity" in state:
                     signals[capacity.SUBJECT], extra["capacity"] = capacity.observe(state, now)
-                if not args.probe_only:
+                if args.health_exit is not None:
                     signals["host-health"] = host_signal(state, args.health_exit, load_approval(args.approval), now)
             else:
                 signals = {"checker-heartbeat": heartbeat_signal(
