@@ -51,23 +51,14 @@
         nodes =
           test.nodes
           // {
-            ${machine} = args: {
+            # One line switches monitoring on; the probe fails for a unit it
+            # does not cover.
+            ${machine} = {
               imports = [original ./monitor.nix];
               terrace.monitor = {
                 enable = true;
                 interval = "5s";
               };
-              # One line switched monitoring on; this pins what that line must cover.
-              assertions = [
-                {
-                  # A specialisation that switches the service off watches nothing of it.
-                  assertion =
-                    args.config.terrace.monitor.serviceUnits
-                    == []
-                    || lib.subtractLists args.config.terrace.monitor.units units == [];
-                  message = "terrace.monitor does not list every unit of ${test.name}";
-                }
-              ];
             };
           };
         testScript = test.testScript + restore + probe machine units;
