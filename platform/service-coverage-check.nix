@@ -35,7 +35,7 @@ let
 in
   # Turning monitoring on is one line, and it covers every inventoried service.
   assert lib.all (role: let
-    units = (test.nodes.${role}.extendModules {modules = [{terrace.monitor.enable = true;}];}).config.terrace.monitor.units;
+    units = test.nodes.${role}.terrace.monitor.serviceUnits;
     catalogue = import ./monitor-units.nix;
     wanted = lib.concatMap (name:
       if name == "demos"

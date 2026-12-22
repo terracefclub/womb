@@ -64,6 +64,13 @@ in {
       default = null;
       description = "Root-only delivery configuration outside the store (docs/monitor-delivery.md). Without it events stay queued on the host.";
     };
+    serviceUnits = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      readOnly = true;
+      internal = true;
+      default = lib.unique serviceUnits;
+      description = "What switching monitoring on watches, from the enabled Terrace services.";
+    };
     heartbeat = lib.mkEnableOption "a heartbeat to the observer after each good cycle (needs deliveryConfig)";
     interval = lib.mkOption {
       type = lib.types.str;
