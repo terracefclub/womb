@@ -102,11 +102,13 @@ Application recovery and remote storage integrity need separate proof.
 
 ## Vulnerability scan and VM test gate
 
-The closure scan covers every deployed service except Windmill and Documenso,
-which keep their own source audits. It is not yet a CI job: run it, and the VM
-tests (`platform/check single-node relay backup demos identity identity-restore`),
-on a Linux builder for every change under `platform/`. Offline fixtures for the
-gate run in CI with the closure audit tests.
+`.github/workflows/services.yml` runs on changes under `platform/`,
+`infra/nixos/` and `tools/`: the VM tests that need no private input
+(`single-node`, `relay`, `backup`, `demos`, `identity`, `identity-restore` and
+the host monitor), the production profile evaluation and the build tool tests.
+It scans every deployed service closure weekly and on demand. The scan is not a
+pull-request gate until the current findings are cleared. Windmill and Documenso
+keep their own source audits.
 
 `tools/service-closures.nix` names one root per service from the platform lock
 and the module recipes. `tools/service-scan.py` runs the

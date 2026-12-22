@@ -1,0 +1,80 @@
+name: Services
+# Standing gate for the deployed services: NixOS VM tests that need no private
+# input, and the closure vulnerability scan. See docs/service-inventory.md.
+on:
+  push:
+    branches: [trunk]
+    paths: ['platform/**', 'infra/nixos/**', 'tools/**', '.github/workflows/services.yml']
+  pull_request:
+    paths: ['platform/**', 'infra/nixos/**', 'tools/**', '.github/workflows/services.yml']
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: services-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  vm:
+    name: vm-${{ matrix.check }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [single-node, relay, backup, demos, identity, identity-restore]
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          enable_kvm: true
+          extra_nix_config: |
+            system-features = nixos-test benchmark big-parallel kvm
+      - name: Run the NixOS VM test
+        run: nix build --no-link --no-write-lock-file -L "path:./platform#checks.x86_64-linux.${{ matrix.check }}"
+  monitor-and-profile:
+    name: monitor-and-profile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          enable_kvm: true
+          extra_nix_config: |
+            system-features = nixos-test benchmark big-parallel kvm
+      - name: Check the production profile invariants
+        run: nix eval --raw --impure --file infra/nixos/production-eval-check.nix
+      - name: Run the host monitoring VM test
+        run: cd platform && nix build --no-link --impure -L -f monitor-check.nix
+  build-tools:
+    name: build-tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - name: Run the build runner and build farm tests
+        run: python3 -B platform/test-run-check.py -v
+  scan:
+    name: vulnerability-scan
+    # Weekly and on demand until the current findings are cleared; then this
+    # becomes a pull-request gate by removing the condition.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Free runner disk space
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+      - name: Scan every deployed service closure
+        run: tools/service-scan-ci "$RUNNER_TEMP/service-scan"
