@@ -40,7 +40,9 @@
                 monitor_wait("unit/" + monitor_other, False)
   '';
 
-  monitored = test: machine: units: let
+  # `restore` returns a test that ends with the service switched off to its
+  # booted configuration before the probe.
+  monitoredAfter = restore: test: machine: units: let
     original = test.nodes.${machine};
   in
     pkgs.testers.runNixOSTest (test
@@ -58,14 +60,19 @@
               # One line switched monitoring on; this pins what that line must cover.
               assertions = [
                 {
-                  assertion = lib.subtractLists args.config.terrace.monitor.units units == [];
+                  # A specialisation that switches the service off watches nothing of it.
+                  assertion =
+                    args.config.terrace.monitor.serviceUnits
+                    == []
+                    || lib.subtractLists args.config.terrace.monitor.units units == [];
                   message = "terrace.monitor does not list every unit of ${test.name}";
                 }
               ];
             };
           };
-        testScript = test.testScript + probe machine units;
+        testScript = test.testScript + restore + probe machine units;
       });
+  monitored = monitoredAfter "";
   module = path: import path;
 in
   {
@@ -82,10 +89,13 @@ in
         module = module ./relay.nix;
       }) "relay"
       catalogue.relay;
-    demos = monitored (import ./demos-test.nix {
-      inherit pkgs;
-      module = module ./demos.nix;
-    }) "server" (catalogue.homeAssistant ++ catalogue.frigate);
+    demos =
+      monitoredAfter ''
+        server.succeed("/run/booted-system/bin/switch-to-configuration test >&2")
+      '' (import ./demos-test.nix {
+        inherit pkgs;
+        module = module ./demos.nix;
+      }) "server" (catalogue.homeAssistant ++ catalogue.frigate);
     single-node =
       monitored (import ./test.nix {
         inherit pkgs;

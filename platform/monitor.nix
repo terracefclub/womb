@@ -92,8 +92,10 @@ in {
         message = "terrace.monitor.heartbeat needs deliveryConfig.";
       }
       {
-        assertion = cfg.units != [] && lib.length cfg.units < 32;
-        message = "terrace.monitor needs between 1 and 31 units.";
+        # No units is valid: a specialisation may switch every service off while
+        # failed units, host health and disk capacity stay watched.
+        assertion = lib.length cfg.units < 32;
+        message = "terrace.monitor watches at most 31 units.";
       }
       {
         # The store is world-readable; ProtectHome hides /root and /home from the unit.
