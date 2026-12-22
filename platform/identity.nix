@@ -71,7 +71,10 @@ in {
       database = {
         type = "postgresql";
         host = "localhost";
-        createLocally = true;
+        # nixpkgs' local provisioning now insists on socket authentication.
+        # Keep the password role the operator tools rotate and restore: the
+        # keycloakPostgreSQLInit unit below provisions it.
+        createLocally = false;
         useSSL = false;
         passwordFile = cfg.databasePasswordFile;
       };
@@ -104,16 +107,46 @@ in {
         log-file-rotation-rotate-on-boot = true;
       };
     };
+    services.postgresql.enable = true;
     services.postgresql.settings = {
       listen_addresses = lib.mkDefault "127.0.0.1";
       max_connections = lib.mkDefault 40;
       shared_buffers = lib.mkDefault "64MB";
     };
-    systemd.services.keycloakPostgreSQLInit.serviceConfig = {
-      StandardOutput = "null";
-      StandardError = "null";
+    systemd.services.keycloakPostgreSQLInit = {
+      after = ["postgresql.target"];
+      before = ["keycloak.service"];
+      bindsTo = ["postgresql.target"];
+      path = [config.services.postgresql.package];
+      enableStrictShellChecks = true;
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        User = "postgres";
+        Group = "postgres";
+        LoadCredential = ["db_password:${cfg.databasePasswordFile}"];
+        StandardOutput = "null";
+        StandardError = "null";
+      };
+      script = ''
+        set -o errexit -o pipefail -o nounset -o errtrace
+        shopt -s inherit_errexit
+
+        create_role="$(mktemp)"
+        trap 'rm -f "$create_role"' EXIT
+
+        # Double any single quote, as PostgreSQL string constants require.
+        db_password="$(<"$CREDENTIALS_DIRECTORY/db_password")"
+        db_password="''${db_password//\'/\'\'}"
+
+        echo "CREATE ROLE keycloak WITH LOGIN PASSWORD '$db_password' CREATEDB" > "$create_role"
+        psql -tAc "SELECT 1 FROM pg_roles WHERE rolname='keycloak'" | grep -q 1 || psql -tA --file="$create_role"
+        psql -tAc "SELECT 1 FROM pg_database WHERE datname = 'keycloak'" | grep -q 1 || psql -tAc 'CREATE DATABASE "keycloak" OWNER "keycloak"'
+      '';
     };
     systemd.services.keycloak = {
+      after = ["keycloakPostgreSQLInit.service" "postgresql.target"];
+      requires = ["keycloakPostgreSQLInit.service" "postgresql.target"];
       environment.JAVA_OPTS_APPEND = "-Xms256m -Xmx768m -XX:MaxMetaspaceSize=256m";
       preStart = ''
         # Parse only the protected systemd credential, never at Nix evaluation time.

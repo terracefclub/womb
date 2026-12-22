@@ -241,7 +241,8 @@ in {
     };
     nodePackage = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.nodejs_24;
+      default = import ./website-node.nix {inherit (pkgs.stdenv.hostPlatform) system;};
+      defaultText = lib.literalExpression "import ./website-node.nix {}";
       description = "Exact Node runtime required by the accepted bundles.";
     };
     inputsDirectory = lib.mkOption {
