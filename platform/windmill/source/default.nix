@@ -56,6 +56,7 @@ let
       ./patches/upgrade-web-tools.patch
       ./patches/upgrade-ui-deps.patch
       ./patches/source-keycloak-routes.patch
+      ./patches/source-accounts.patch
     ];
     postPatch = ''
       mkdir -p backend/vendor frontend/codegen
@@ -70,6 +71,8 @@ let
       cp ${./codegen-lock.json} frontend/codegen/package-lock.json
       mkdir -p backend/windmill-api/src/oauth2_oss
       cp ${./keycloak.rs} backend/windmill-api/src/oauth2_oss/terrace_keycloak.rs
+      mkdir -p backend/windmill-api/src/users_oss
+      cp ${./accounts.rs} backend/windmill-api/src/users_oss/terrace_accounts.rs
     '';
   };
   npmDepsHash = "sha256-vFahbKv88LENjX5+EGyQeL4jHfAXzUwV5C/37CIEIp4=";

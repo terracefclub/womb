@@ -1,0 +1,10 @@
+{
+  "imageName": "terrace/windmill",
+  "version": "1.917.0",
+  "latestMigration": 20261216223540,
+  "backgroundMigrations": [
+    "retire_legacy_hub_sync_script",
+    "audit_partitioned_workspace_operation_index",
+    "retire_legacy_audit_table"
+  ]
+}

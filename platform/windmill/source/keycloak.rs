@@ -467,32 +467,103 @@ async fn complete(
         .ok_or(StatusCode::UNAUTHORIZED)?
         .claims(&verifier, &attempt.nonce)
         .map_err(|_| StatusCode::UNAUTHORIZED)?;
-    let email = claims
+    // Keycloak has verified this person. Record every outcome from here on.
+    // Earlier failures carry no trusted identity and never reach the database.
+    let subject = claims.subject().as_str();
+    let Some(email) = claims
         .email()
         .filter(|_| claims.email_verified() == Some(true))
         .map(|email| email.as_str().to_ascii_lowercase())
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    let subject = claims.subject().as_str();
+    else {
+        return deny(&db, "email-not-verified", None, subject).await;
+    };
     if email == RECOVERY_EMAIL
         || email.len() > EMAIL_COLUMN_MAX_LEN
         || !VALID_EMAIL.is_match(&email)
         || provider.subjects.get(&email).map(String::as_str) != Some(subject)
-        || attempt.expiry <= Instant::now()
     {
-        return Err(StatusCode::UNAUTHORIZED);
+        return deny(&db, "not-bound", Some(&email), subject).await;
     }
-    create_approved_session(db, provider, email, cookies, attempt.expiry).await?;
+    let login = VerifiedLogin {
+        email: email.clone(),
+        subject: subject.to_owned(),
+        expiry: attempt.expiry,
+    };
+    match create_approved_session(db.clone(), provider, login, cookies).await {
+        Err(StatusCode::UNAUTHORIZED) => {
+            return deny(&db, "not-approved", Some(&email), subject).await;
+        }
+        result => result?,
+    }
     Ok((StatusCode::OK, [(CACHE_CONTROL, "no-store")]).into_response())
+}
+
+struct VerifiedLogin {
+    email: String,
+    subject: String,
+    expiry: Instant,
+}
+
+/// Appends to the login audit. The application role may only insert these
+/// columns. PostgreSQL supplies the time, and the table belongs to `postgres`.
+fn record_login<'a>(
+    connection: &'a mut sqlx::PgConnection,
+    outcome: &'static str,
+    reason: &'static str,
+    email: Option<&str>,
+    subject: &str,
+) -> BoxFuture<'a, LoginResult<()>> {
+    let bounded = |text: &str| text.chars().take(255).collect::<String>();
+    let (email, subject) = (email.map(bounded), bounded(subject));
+    Box::pin(async move {
+        sqlx::query(
+            "INSERT INTO terrace_audit.windmill_login (outcome, reason, email, subject)
+             VALUES ($1, $2, $3, $4)",
+        )
+        .bind(outcome.to_owned())
+        .bind(reason.to_owned())
+        .bind(email)
+        .bind(subject)
+        .execute(connection)
+        .await
+        .map(|_| ())
+        .map_err(|_| {
+            tracing::error!("Terrace Windmill login audit is not writable");
+            StatusCode::SERVICE_UNAVAILABLE
+        })
+    })
+}
+
+/// Records a refused sign-in. It stays refused when the audit is unavailable.
+fn deny(
+    db: &DB,
+    reason: &'static str,
+    email: Option<&str>,
+    subject: &str,
+) -> BoxFuture<'static, LoginResult<Response>> {
+    let (db, email, subject) = (db.clone(), email.map(str::to_owned), subject.to_owned());
+    Box::pin(async move {
+        let mut connection = db
+            .acquire()
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        record_login(&mut connection, "denied", reason, email.as_deref(), &subject).await?;
+        Err(StatusCode::UNAUTHORIZED)
+    })
 }
 
 fn create_approved_session(
     db: DB,
     provider: Provider,
-    email: String,
+    login: VerifiedLogin,
     cookies: Cookies,
-    expiry: Instant,
 ) -> BoxFuture<'static, LoginResult<()>> {
     Box::pin(async move {
+        let VerifiedLogin {
+            email,
+            subject,
+            expiry,
+        } = login;
         let unavailable = |_| StatusCode::SERVICE_UNAVAILABLE;
         let mut tx = db.begin().await.map_err(unavailable)?;
         if Provider::load_from(&mut tx).await.as_ref() != Some(&provider) {
@@ -522,6 +593,8 @@ fn create_approved_session(
         native_session(&email, super_admin, &mut tx, cookies)
             .await
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        // The session and its audit row commit together or not at all.
+        record_login(&mut tx, "granted", "approved", Some(&email), &subject).await?;
         tx.commit().await.map_err(unavailable)
     })
 }

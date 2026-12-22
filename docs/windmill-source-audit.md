@@ -5,6 +5,8 @@ the pinned upstream image. The unmodified public v1.917.0 implementation in
 `backend/windmill-api/src/oauth2_oss.rs` constructs empty provider lists. The
 package adds Terrace's AGPL Keycloak sign-in handler, enabled by explicit
 server configuration in the [source Keycloak integration check](windmill-host.md#source-built-keycloak-integration-check).
+It also adds the account creation and password rotation handlers that
+[first install](windmill-host.md#first-install-bindings-and-sign-in-audit-for-the-source-build) needs.
 The separate upgrade check leaves that configuration unset and requires an empty
 provider list after both migration and a fresh restore. It requests the login and
 callback routes without a session and requires empty 404s without redirects

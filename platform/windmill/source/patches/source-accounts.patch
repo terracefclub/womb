@@ -1,0 +1,52 @@
+diff --git a/backend/windmill-api/src/users_oss.rs b/backend/windmill-api/src/users_oss.rs
+--- a/backend/windmill-api/src/users_oss.rs
++++ b/backend/windmill-api/src/users_oss.rs
+@@ -1,6 +1,9 @@
+ #[cfg(feature = "private")]
+ #[allow(unused)]
+ pub use crate::users_ee::*;
++
++#[cfg(not(feature = "private"))]
++mod terrace_accounts;
+
+ #[cfg(not(feature = "private"))]
+ use std::sync::Arc;
+@@ -31,28 +34,24 @@
+
+ #[cfg(not(feature = "private"))]
+ pub async fn create_user(
+-    _authed: ApiAuthed,
+-    _db: DB,
++    authed: ApiAuthed,
++    db: DB,
+     _webhook: WebhookShared,
+-    _argon2: Arc<Argon2<'_>>,
+-    mut _nu: NewUser,
++    argon2: Arc<Argon2<'_>>,
++    nu: NewUser,
+ ) -> Result<(StatusCode, String)> {
+-    Err(Error::internal_err(
+-        "User creation is not implemented in the open-source version.".to_string(),
+-    ))
++    terrace_accounts::create(&authed, &db, &argon2, nu).await
+ }
+
+ #[cfg(not(feature = "private"))]
+ pub async fn set_password(
+-    _db: DB,
+-    _argon2: Arc<Argon2<'_>>,
++    db: DB,
++    argon2: Arc<Argon2<'_>>,
+     _authed: ApiAuthed,
+-    _user_email: &str,
+-    _ep: EditPassword,
++    user_email: &str,
++    ep: EditPassword,
+ ) -> Result<String> {
+-    Err(Error::internal_err(
+-        "Not implemented in Windmill's Open Source repository".to_string(),
+-    ))
++    terrace_accounts::set_password(&db, &argon2, user_email, &ep.password).await
+ }
+
+ #[cfg(not(feature = "private"))]
