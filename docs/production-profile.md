@@ -315,6 +315,9 @@ routing, signed-in access and remote restore are separate checks. Rerun the
 mocked tests from a clean repository checkout with
 `direnv exec . python3 -B tests/platform/test_terrace_production.py -v`.
 
+`terrace.monitor.enable` runs this command on a timer together with per-service
+alerts ([host monitoring](monitor-host.md)); it is off by default.
+
 ## Cold start of a new deployment
 
 1. Operator: `terrace-secrets host create`, `generate`, `set` each external

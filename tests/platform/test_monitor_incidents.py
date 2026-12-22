@@ -14,6 +14,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 import monitor_incidents
 import monitor_observer
 import monitor_heartbeat
+import monitor_receive
+import monitor_units
 
 BASE = 1_800_000_000
 MONITOR = "fixture-app"
@@ -487,6 +489,100 @@ class IncidentTest(unittest.TestCase):
         self.assertEqual(monitor_observer.evaluate(args, now=BASE), {"status": "not_started", "events": 0})
         self.assertEqual(monitor_observer.evaluate(args, now=BASE + 20), {"status": "expired", "events": 0})
         self.assertFalse(args.incidents_state.exists())
+
+
+FAKE_SYSTEMCTL = """#!{python}
+import json, sys
+states = json.load(open({states!r}))
+if sys.argv[1] == "show":
+    print(states.get(sys.argv[-1].removesuffix(".service"), "inactive"))
+else:
+    for name, state in states.items():
+        if state == "failed":
+            print(name + ".service loaded failed failed synthetic")
+"""
+
+
+class UnitCycleTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.states = self.root / "states.json"
+        self.state = self.root / "check.state"
+        self.systemctl = self.root / "systemctl"
+        self.systemctl.write_text(FAKE_SYSTEMCTL.format(python=sys.executable, states=str(self.states)))
+        self.systemctl.chmod(0o700)
+
+    def cycle(self, states, units=("nginx", "keycloak")):
+        self.states.write_text(json.dumps(states))
+        arguments = ["--monitor", "app", "--state", str(self.state), "--systemctl", str(self.systemctl)]
+        for unit in units:
+            arguments += ["--unit", unit]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(monitor_units.main(arguments), 0)
+        return sorted(line for line in output.getvalue().splitlines() if "unit/" in line)
+
+    def test_each_unit_opens_and_recovers_once(self):
+        healthy = {"nginx": "active", "keycloak": "active"}
+        self.assertEqual(self.cycle(healthy), [])
+        down = {"nginx": "inactive", "keycloak": "active"}
+        self.assertEqual(self.cycle(down), ["opened unit/nginx unit_inactive"])
+        self.assertEqual(self.cycle(down), [])
+        self.assertEqual(self.cycle(healthy), ["recovered unit/nginx healthy"])
+        self.assertEqual(
+            self.cycle({"nginx": "active", "keycloak": "failed"}),
+            ["opened unit/failed-units unit_failed", "opened unit/keycloak unit_failed"],
+        )
+
+    def test_unit_dropped_from_the_list_stays_visible(self):
+        self.cycle({"nginx": "active", "keycloak": "active"})
+        self.assertEqual(
+            self.cycle({"nginx": "active"}, units=("nginx",)),
+            ["opened unit/keycloak unit_observation_missing"],
+        )
+
+    def test_receiver_accepts_the_queued_unit_events(self):
+        self.cycle({"nginx": "inactive", "keycloak": "active"})
+        events = [e for e in json.loads(self.state.read_text())["pending_events"] if e["subject"].startswith("unit/")]
+        token = b"a" * 32
+        receipt = monitor_receive.accept_once(
+            json.dumps({"schema": 1, "monitor": "app", "source": "evaluate", "events": events}).encode(),
+            "Bearer " + token.decode(), token=token, monitor="app", source="evaluate",
+            database=self.root / "events.sqlite",
+        )
+        self.assertEqual(receipt["acceptedEventIds"], [event["event_id"] for event in events])
+        forged = [dict(events[0], reason="host_failed")]
+        with self.assertRaises(monitor_receive.ReceiveError):
+            monitor_receive.accept_once(
+                json.dumps({"schema": 1, "monitor": "app", "source": "evaluate", "events": forged}).encode(),
+                "Bearer " + token.decode(), token=token, monitor="app", source="evaluate",
+                database=self.root / "other.sqlite",
+            )
+
+    def test_delivery_is_attempted_when_evaluation_fails(self):
+        self.state.write_text("{}")
+        self.state.chmod(0o600)
+        config = self.root / "delivery.json"
+        config.write_text("{}")
+        self.states.write_text("{}")
+        errors = io.StringIO()
+        with redirect_stderr(errors), redirect_stdout(io.StringIO()):
+            code = monitor_units.main(["--monitor", "app", "--state", str(self.state), "--unit", "nginx",
+                                       "--systemctl", str(self.systemctl), "--delivery-config", str(config)])
+        self.assertEqual(code, 2)
+        self.assertIn("delivery failed", errors.getvalue())
+
+    def test_more_units_than_probe_checks(self):
+        units = [f"svc-{index}" for index in range(12)]
+        self.assertEqual(self.cycle({unit: "active" for unit in units}, units=units), [])
+        self.assertEqual(self.cycle({}, units=units)[:1], ["opened unit/svc-0 unit_inactive"])
+
+    def test_evaluator_still_requires_probe_and_health_without_units(self):
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(monitor_incidents.main(
+                ["evaluate", "--monitor", "app", "--state", str(self.state), "--health-exit", "0"]), 2)
 
 
 if __name__ == "__main__":
