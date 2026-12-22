@@ -1,6 +1,8 @@
 {
   "imageName": "terrace/windmill",
   "version": "1.917.0",
+  "sourceHash": "sha256-hwIIf83sbnX7ShOehmXSm4uRf8y/chLiJetbhRFL1kQ=",
+  "cargoHash": "sha256-8ol86r7v0c6mPPTu7GSfUp3ICNzQeDXuG/7Daaxo7HY=",
   "latestMigration": 20261216223540,
   "backgroundMigrations": [
     "retire_legacy_hub_sync_script",

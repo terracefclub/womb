@@ -11,7 +11,8 @@ let
     config = {};
     overlays = [];
   };
-  version = "1.917.0";
+  pin = builtins.fromJSON (builtins.readFile ./release.json);
+  inherit (pin) version cargoHash;
   rev = "e7fdc4a6f7c4afaa993f59f17353252bf4b647e3";
   denoCrate = name: version: hash: changes:
     pkgs.applyPatches {
@@ -34,7 +35,7 @@ let
     src = pkgs.fetchurl {
       name = "windmill-${rev}.tar.gz";
       url = "https://codeload.github.com/windmill-labs/windmill/tar.gz/${rev}";
-      hash = "sha256-hwIIf83sbnX7ShOehmXSm4uRf8y/chLiJetbhRFL1kQ=";
+      hash = pin.sourceHash;
     };
     patches = [
       ./patches/backend-candle-1.917.0.patch
@@ -76,7 +77,6 @@ let
     '';
   };
   npmDepsHash = "sha256-vFahbKv88LENjX5+EGyQeL4jHfAXzUwV5C/37CIEIp4=";
-  cargoHash = "sha256-8ol86r7v0c6mPPTu7GSfUp3ICNzQeDXuG/7Daaxo7HY=";
   npmDeps = pkgs.fetchNpmDeps {
     inherit src;
     name = "terrace-windmill-ui-${version}-npm-deps";
