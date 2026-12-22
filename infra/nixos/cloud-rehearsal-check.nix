@@ -59,6 +59,7 @@ let
     "nix-daemon" # local Nix build daemon socket
     "podman" # Podman's API socket; the Windmill containers are started by their own writers, which stay off
     "systemd-journald-audit" # kernel audit records into the journal
+    "systemd-pcrextend" # systemd's root-only local socket for TPM measurements
   ];
   # No path unit may be wanted at boot.
   bootPathAllowlist = [];

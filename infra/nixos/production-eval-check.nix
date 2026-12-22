@@ -176,7 +176,8 @@ let
     ];
     required = ["sops-install-secrets" "terrace-production-boot" "sshd" "firewall"];
     timers = ["fstrim" "logrotate"];
-    sockets = ["nix-daemon" "systemd-journald-audit"];
+    # systemd-pcrextend is systemd's root-only local socket for TPM measurements.
+    sockets = ["nix-daemon" "systemd-journald-audit" "systemd-pcrextend"];
     paths = [];
     targets = [];
     # Pulled in by NixOS's multi-user.target; no unit of ours.
@@ -211,7 +212,8 @@ let
         "headscale" # loopback 8080, 9090, 50443; STUN UDP 3478
       ]
     );
-  allowedSockets = ["nix-daemon" "systemd-journald-audit"];
+  # systemd-pcrextend is systemd's root-only local socket for TPM measurements.
+  allowedSockets = ["nix-daemon" "systemd-journald-audit" "systemd-pcrextend"];
   # Units the profile's own and NixOS's allowed units may pull in through wants/requires/bindsTo/upholds.
   allowedPulls = role:
     ["network-online.target" "network.target" "network-pre.target" "systemd-logind.service" "sysinit.target" "multi-user.target" "local-fs.target" "remote-fs.target" "nss-lookup.target" "nss-user-lookup.target" "time-sync.target" "systemd-journald.socket" "sops-install-secrets.service" "terrace-production.target" "systemd-journald-sync@terrace-apps.service" "systemd-journald@terrace-apps.service"]
