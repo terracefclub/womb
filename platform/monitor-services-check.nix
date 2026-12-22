@@ -14,9 +14,10 @@
 
   probe = machine: units: ''
 
-    # Monitoring probe
+    # Monitoring probe. reset-failed also clears systemd's start limit, which
+    # repeated stop/start of one unit would otherwise hit.
     import json as monitor_json
-    ${machine}.succeed("${"systemctl start " + lib.concatMapStringsSep " " (unit: "${unit}.service") units}")
+    ${machine}.succeed("${"systemctl reset-failed && systemctl start " + lib.concatMapStringsSep " " (unit: "${unit}.service") units}")
 
     def monitor_active():
         state = ${machine}.succeed("cat /var/lib/terrace-monitor/check.state")
@@ -35,7 +36,7 @@
             ${machine}.succeed(f"systemctl stop {monitor_unit}.service")
             monitor_wait("unit/" + monitor_unit, True)
             # Dependents stop with it; start the whole set again.
-            ${machine}.succeed("${"systemctl start " + lib.concatMapStringsSep " " (unit: "${unit}.service") units}")
+            ${machine}.succeed("${"systemctl reset-failed && systemctl start " + lib.concatMapStringsSep " " (unit: "${unit}.service") units}")
             for monitor_other in monitor_units:
                 monitor_wait("unit/" + monitor_other, False)
   '';
