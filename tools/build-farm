@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Run one Terrace check on a chosen Linux builder from a clean commit (docs/build-farm.md).
+set -euo pipefail
+
+usage() {
+  cat >&2 <<'USAGE'
+usage: tools/build-farm [--lock PATH] [--min-free-gb N] [--keep] [--env NAME=VALUE]... USER@HOST -- COMMAND...
+       tools/build-farm --status USER@HOST...
+BUILD_FARM_SSH sets the ssh program and options (default: ssh).
+USAGE
+  exit 2
+}
+
+read -r -a remote_ssh <<<"${BUILD_FARM_SSH:-ssh}"
+lock="" min_free=100 keep=0 status=0
+assignments=()
+while (($#)); do
+  case $1 in
+    --lock) lock=${2:-}; shift 2 || usage ;;
+    --min-free-gb) min_free=${2:-}; shift 2 || usage ;;
+    --env) [[ ${2:-} =~ ^[A-Z][A-Z0-9_]*= ]] || usage; assignments+=("$2"); shift 2 ;;
+    --keep) keep=1; shift ;;
+    --status) status=1; shift ;;
+    -h | --help) usage ;;
+    -*) usage ;;
+    *) break ;;
+  esac
+done
+[[ $min_free =~ ^[0-9]+$ ]] || usage
+[[ -z $lock || $lock == /* ]] || usage
+host_pattern='^[A-Za-z0-9_][A-Za-z0-9._@-]*$'
+
+if ((status)); then
+  (($#)) || usage
+  for host in "$@"; do
+    [[ $host =~ $host_pattern ]] || usage
+    printf '%s: ' "$host"
+    "${remote_ssh[@]}" "$host" bash -s <<'REMOTE' || echo unreachable
+printf 'cores=%s load=%s free_home=%s free_nix=%s kvm=%s nix=%s\n' "$(nproc)" "$(cut -d' ' -f1 /proc/loadavg)" \
+  "$(df -BG --output=avail "$HOME" | tail -1 | tr -d ' ')" "$(df -BG --output=avail /nix | tail -1 | tr -d ' ')" \
+  "$([[ -w /dev/kvm ]] && echo yes || echo no)" "$(command -v nix >/dev/null && echo yes || echo no)"
+REMOTE
+  done
+  exit 0
+fi
+
+(($# >= 3)) && [[ $2 == -- ]] || usage
+host=$1
+shift 2
+[[ $host =~ $host_pattern ]] || usage
+root=$(git rev-parse --show-toplevel)
+if [[ -n $(git -C "$root" status --porcelain) ]]; then
+  echo 'build-farm: commit or remove local changes first; only commits are sent.' >&2
+  exit 1
+fi
+sha=$(git -C "$root" rev-parse HEAD)
+# One directory per invocation, so concurrent runs never share or remove each other's checkout.
+dir="terrace-work/farm-${sha:0:12}-$$-$RANDOM"
+
+"${remote_ssh[@]}" "$host" bash -s -- "$dir" "$min_free" <<'REMOTE'
+set -euo pipefail
+for path in "$HOME" /nix; do
+  [[ -d $path ]] || continue
+  free=$(df -BG --output=avail "$path" | tail -1 | tr -dc 0-9)
+  ((free >= $2)) || { echo "build-farm: only ${free}G free on $path, need $2G." >&2; exit 75; }
+done
+mkdir -p "$HOME/terrace-work"
+git init -q "$HOME/$1"
+REMOTE
+
+cleanup() {
+  ((keep)) && { echo "build-farm: checkout kept at $host:~/$dir" >&2; return; }
+  "${remote_ssh[@]}" "$host" bash -s -- "$dir" <<'REMOTE' || echo "build-farm: remove $host:~/$dir by hand." >&2
+git -C "$HOME/$1" fsmonitor--daemon stop >/dev/null 2>&1 || true
+rm -rf -- "${HOME:?}/$1"
+REMOTE
+}
+trap cleanup EXIT
+
+GIT_SSH_COMMAND="${remote_ssh[*]}" git -C "$root" push -q --no-verify --no-signed "$host:$dir" "$sha:refs/heads/candidate"
+
+{
+  printf 'set -euo pipefail\n'
+  printf 'cd "$HOME"/%q\ngit checkout -q candidate\n' "$dir"
+  if [[ -n $lock ]]; then
+    printf 'export BUILD_LOCK=%q\n' "$lock"
+  else
+    printf 'export BUILD_LOCK="$HOME/.terrace-build.lock"\n'
+  fi
+  for assignment in "${assignments[@]+"${assignments[@]}"}"; do
+    printf 'export %q\n' "$assignment"
+  done
+  printf 'echo "build-farm: $(hostname) running %s" >&2\n' "${sha:0:12}"
+  # Server builders may have no python3 (run-check needs it): borrow the one from the pinned nixpkgs.
+  printf 'if ! command -v python3 >/dev/null && [[ -f platform/flake.nix ]]; then run=(nix shell --inputs-from ./platform nixpkgs#python3 --command); else run=(); fi\n'
+  printf '"${run[@]+"${run[@]}"}" '
+  printf '%q ' "$@"
+  printf '</dev/null\n'
+} | "${remote_ssh[@]}" "$host" bash -s && exit 0
+code=$?
+# 255 is a lost connection (or ssh itself): the check may still be running there, so keep its files.
+((code == 255)) && keep=1
+exit "$code"
