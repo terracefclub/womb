@@ -430,7 +430,7 @@ in {
       # the role is watched, so a new service cannot be added without an alert.
       terrace.monitor = {
         name = lib.mkDefault cfg.role;
-        units = lib.mkDefault (map lib.toLower cfg.writers);
+        units = map lib.toLower cfg.writers;
         healthCommand = lib.mkDefault "${adopt}/bin/terrace-production";
       };
 
