@@ -44,6 +44,14 @@ in
     inventory.allServices.${role}.services;
   in
     lib.assertMsg (lib.subtractLists units wanted == []) "Monitoring misses ${role} units: ${toString (lib.subtractLists units wanted)}") ["gateway" "automation" "relay"];
+  # A bare path: reference to platform/ lacks tools/: enabling says so instead of failing obscurely.
+  assert let
+    system = platform.inputs.nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [platform.nixosModules.relay {terrace.monitor.enable = true;}];
+    };
+  in
+    lib.any (a: !a.assertion && lib.hasInfix "not a bare path:" a.message) system.config.assertions;
   assert coverage.check "allServices" "gateway" gateway;
   assert coverage.check "allServices" "automation" automation;
   assert coverage.check "allServices" "relay" relay;
