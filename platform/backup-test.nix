@@ -84,6 +84,7 @@ in {
     # The owner's own machine in the restore-without-us drill: no Terrace module, only public tools and the secrets CLI.
     workstation = {...}: {
       users.users.owner.isNormalUser = true;
+      environment.pathsToLink = ["/share/postgresql"];
       virtualisation.memorySize = 1536;
       environment.etc."terrace-recovery-tool/terrace-secrets".source = ./production/terrace-secrets;
       environment.etc."terrace-recovery-tool/inventory.json".source = ./production/inventory.json;
