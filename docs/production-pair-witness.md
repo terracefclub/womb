@@ -2,12 +2,15 @@
 
 `MacWitness` consumes the builder's JSON request over the caller's authenticated
 SSH transport, independently reads repository config twice per role, downloads
-fresh repository copies through the current `terrace-reader20` pinned SFTP
-exporter, then runs the current `PairReadback` and Restic reader on the Mac.
-It retains separate export directories for both readback checkpoints so file
-and inode reuse is detectable. The Mac must run the latest reader modules from
-the sibling `terrace-reader20` worktree during split worktree integration; after
-merge, the same imports resolve from the repository's `infra/cloud` directory.
+fresh repository copies through the pinned SFTP exporter, then runs
+`PairReadback` and the Restic reader on the Mac. Separate export directories
+for both checkpoints make file and inode reuse detectable.
+
+Request times use whole UTC seconds. If the builder has reached the next
+second first, the reader waits once for its own clock to reach that second
+within the original monotonic deadline. It rechecks the timestamp and lease
+before any SFTP operation. A larger lead, a stalled clock or an exhausted
+deadline stops the run. Neither machine adjusts the evidence timestamps.
 
 The public constructor is:
 
