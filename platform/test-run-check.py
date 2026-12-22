@@ -204,8 +204,8 @@ if [[ $1 == git-receive-pack* ]]; then eval "$*"; else exec "$@"; fi
 """
 
 
-@unittest.skipUnless(shutil.which("df") and subprocess.run(
-    ["df", "-BG", "--output=avail", "/"], capture_output=True).returncode == 0, "needs GNU df")
+@unittest.skipUnless(shutil.which("git") and shutil.which("df") and subprocess.run(
+    ["df", "-BG", "--output=avail", "/"], capture_output=True).returncode == 0, "needs git and GNU df")
 class BuildFarmTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
