@@ -113,7 +113,7 @@ and the module recipes. `tools/service-scan.py` runs the
 [closure audit](closure-sbom-audit.md) on each root and fails on any finding
 with a listed fix, and on any Critical or High finding. An exception goes in
 `platform/vulnerability-exceptions.json` with exactly `service`, `id`,
-`package`, `version`, `reason`, `owner` and `expires` (at most 90 days ahead).
+`package`, `version`, `reason`, `owner` and `expires` (at most 60 days ahead).
 Wildcards are refused and an expired entry stops applying.
 
 On an x86-64 Linux machine with Nix, from a clean checkout:

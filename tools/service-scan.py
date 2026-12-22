@@ -15,7 +15,7 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 NIX_FILE = ROOT / "tools/service-closures.nix"
 EXCEPTIONS = ROOT / "platform/vulnerability-exceptions.json"
-MAX_DAYS = 90
+MAX_DAYS = 60
 SERIOUS = ("CRITICAL", "HIGH")
 FIELDS = {"service", "id", "package", "version", "reason", "owner", "expires"}
 
