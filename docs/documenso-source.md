@@ -196,9 +196,28 @@ direnv exec . python3 -B tests/platform/test_documenso_source_restore.py -v
 ```
 
 The official-image check and production services still use the pinned
-upstream image and digest. A rehearsal that starts with data from the
-published image, then tests rollback and independent off-site recovery,
-remains a separate release gate.
+upstream image and digest. `terrace.documenso.runtime = "source"` selects
+this candidate. The default is `upstream`. The source runtime needs impure
+evaluation for its temporary libc substitution.
+
+## Upgrade and rollback check
+
+Run from the repository root on the amd64 Linux builder.
+
+```sh
+(cd platform && BUILD_LOCK=/absolute/shared/build.lock ./run-check \
+  --impure --file documenso-upgrade-check.nix \
+  --argstr tfcSource /absolute/path/to/tfc)
+```
+
+The VM starts on the published image and runs the functional scenario,
+including signing. It takes an encrypted backup to a separate SFTP guest,
+switches to the source runtime, runs the explicit migration and bootstrap
+units, and signs in again and verifies the signed document. It then restores
+the pre-upgrade copy from the SFTP guest with `terrace-backup-restore`,
+loads that dump into a fresh database, switches back to the published image
+and repeats the sign-in and signature checks. Both images are version 2.21.1,
+so this does not exercise a schema change. All data is synthetic.
 
 ## Security review before promotion
 

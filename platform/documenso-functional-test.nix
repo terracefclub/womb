@@ -2,8 +2,12 @@
   pkgs,
   contract,
   sourceCandidate ? null,
+  # The source candidate to upgrade to from the published image and roll back from.
+  upgradeTo ? null,
 }: let
   withCandidate = pkgs.lib.optionalString (sourceCandidate != null);
+  withUpgrade = pkgs.lib.optionalString (upgradeTo != null);
+  upgrade = import ./documenso/upgrade-phase.nix {inherit pkgs;};
   directory = "/var/lib/terrace-gateway-test";
   inputs = "/var/lib/terrace-documenso-inputs";
   fixture = import ./documenso/fixture-package.nix {inherit pkgs contract;};
@@ -19,15 +23,20 @@
   '';
 in {
   name =
-    if sourceCandidate == null
+    if upgradeTo != null
+    then "terrace-documenso-upgrade"
+    else if sourceCandidate == null
     then "terrace-documenso-functional"
     else "terrace-documenso-source-functional";
   nodes = {
+    ${
+      if upgradeTo == null
+      then null
+      else "offsite"
+    } =
+      upgrade.offsite;
     documents = {lib, ...}: {
-      imports = [./documenso.nix ./identity.nix ./documenso/mailpit-test.nix];
-      _module.args = lib.optionalAttrs (sourceCandidate != null) {
-        terraceDocumensoTestImage = sourceCandidate;
-      };
+      imports = [./documenso.nix ./identity.nix ./documenso/mailpit-test.nix] ++ lib.optional (upgradeTo != null) upgrade.documents;
       virtualisation = {
         memorySize = 6144;
         cores = 2;
@@ -44,6 +53,7 @@ in {
       networking.hosts."127.0.0.1" = ["documents.terrace.invalid" "identity.terrace.invalid"];
       terrace.documenso = {
         enable = true;
+        runtime = lib.mkIf (sourceCandidate != null) "source";
         enableSigning = true;
         hostname = "documents.terrace.invalid";
         identityHostname = "identity.terrace.invalid";
@@ -109,6 +119,8 @@ in {
     };
   };
   testScript = ''
+    ${withUpgrade "UPGRADE_ARCHIVE = ${builtins.toJSON (toString upgradeTo.imageFile)}"}
+    ${withUpgrade "UPGRADE_DIGEST = ${builtins.toJSON (builtins.fromJSON (builtins.readFile ./documenso/image.json)).imageDigest}"}
     ${import ./test-trust.nix {inherit pkgs;}}
     import shlex, tempfile
     from pathlib import Path
@@ -303,6 +315,8 @@ in {
         documents.fail("systemctl is-active --quiet keycloak.service")
         assert documents.succeed("python /etc/documenso-recovery.py").strip() == "Native loopback recovery administrator authenticated without identity."
         assert client.succeed(CURL + "--silent --max-time 5 -X POST -o /dev/null -w '%{http_code}' https://documents.terrace.invalid/api/auth/email-password/authorize").strip() == "403"
+    ${withUpgrade upgrade.script}
+    ${withUpgrade "upgrade_and_rollback()"}
     stop()
     documents.succeed("systemctl stop documenso-test-mailpit.service nginx.service postgresql.target postgresql.service")
     assert documents.succeed("podman ps -q").strip() == ""
