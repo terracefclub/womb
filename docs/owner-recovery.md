@@ -74,35 +74,46 @@ machine with Nix (the repository's dev shell has every tool). No Terrace server.
    ssh_args="-i $R/primary-sftp-key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$PWD/known_hosts"
    restic -r "sftp:USER@HOST:PATH" --password-file $R/primary-password -o sftp.args="$ssh_args" snapshots
    restic -r "sftp:USER@HOST:PATH" --password-file $R/primary-password -o sftp.args="$ssh_args" \
-     restore SNAPSHOT --target /path/to/restored
+     restore latest --tag terrace --target /path/to/restored   # or a snapshot ID from the list
    ```
 
    Add `-p PORT` to `ssh_args` if the sheet names one. For the B2 copy, export
    the lines of `$R/secondary-environment` and use `secondary-password`.
-4. What you get: under `restored/var/lib/terrace-backup/dumps/`, one
-   `postgresql/NAME.dump` per database (`pg_restore -d NAME file`, after
-   `psql -f postgresql/globals.sql`), the row counts taken with them, and
-   `manifests/*.sha256` for the media and configuration files restored beside
-   them. Check the files with `sha256sum -c` from each manifest's directory
-   (`manifests/*.root` names it). `terrace-backup-restore` on a NixOS host does
-   the same checks automatically ([backups](backups.md#restore-procedure)).
+4. What you get under `restored/var/lib/terrace-backup/dumps/`: one `postgresql/NAME.dump` per database,
+   `postgresql/globals.sql` (roles), SQLite copies, row counts, and `manifests/*.sha256` for the media and
+   configuration files restored beside them. Load the databases into a new, private, socket-only cluster, then check the
+   files:
+
+   ```sh
+   D=/path/to/restored/var/lib/terrace-backup/dumps; W=$(mktemp -d)
+   initdb -D $W/pg -U postgres --auth=trust --no-locale -E UTF8
+   pg_ctl -D $W/pg -o "-k $W -c listen_addresses=" -l $W/pg.log start
+   psql -h $W -U postgres -d postgres -f $D/postgresql/globals.sql   # "role postgres already exists" is expected
+   for f in $D/postgresql/*.dump; do pg_restore --create --exit-on-error -h $W -U postgres -d postgres "$f"; done
+   (cd $D && for m in manifests/*.sha256; do
+      (cd /path/to/restored"$(cat "${m%.sha256}.root")" && sha256sum --quiet -c "$D/$m") || echo "MISMATCH $m"
+   done)
+   ```
+
+   Stop it with `pg_ctl -D $W/pg stop`. On a NixOS host `terrace-backup-restore` does these steps and the row-count
+   comparison itself ([backups](backups.md#restore-procedure)).
 5. Delete `$R`. If someone else has seen these files, rotate the repository
    password and SFTP key.
 
 ## Drill
 
-Repeat the synthetic version from a clean checkout:
+The whole procedure above runs in the backup VM test (`platform/check backup`) with a synthetic owner on a separate
+machine that has no Terrace module. The owner creates an escrow key and store, the store's credentials are enrolled in
+the repository, the source host is shut down, and databases, media and Headscale state are restored over SFTP from the
+store and escrow key alone and compared with the source. Another age key gets nothing. The secrets tool's own tests
+cover the same export without a VM:
 
 ```sh
 direnv exec . python3 -B platform/production/test_terrace_secrets.py -v
 ```
 
-`RestoreWithoutMaintainersTest` creates a synthetic escrow identity and store,
-backs up a synthetic file with real restic, discards the host stage and the
-exported credentials, and restores using only the store and escrow key. It also
-checks that another age key gets nothing. It uses a local repository, so SFTP,
-the real providers and a real escrow retrieval stay untested. Run a real drill
-with the owner once the accounts exist, and yearly after that.
+Not covered: the real Storage Box and B2, a real escrow retrieval, and a macOS machine. Run a real drill with the owner
+once the accounts exist, and yearly after that.
 
 The recovery needs a copy of this repository and the pinned packages. A public
 clone of GitHub plus the Nix caches is assumed; neither is under Terrace control.

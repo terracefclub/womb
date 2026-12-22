@@ -1249,8 +1249,13 @@ Not covered: the K3s datastore and server token, local PV data, repository passw
     terrace-backup age
     systemctl --failed
     ```
-    Metrics are written to `/var/lib/terrace-backup/metrics/terrace_backup.prom` (`terrace_backup_last_success_timestamp_seconds`, `terrace_backup_last_run_ok` and others, per target). The hourly `terrace-backup-freshness` unit fails when a target is older than 26 hours, has never succeeded, had a failed latest run or `restic check`, or has gone 9 days without a passing check. `terrace-production health` reports the same, so the external monitor delivers an incident once you deploy it (G-23).
+    Metrics are written to `/var/lib/terrace-backup/metrics/terrace_backup.prom` (`terrace_backup_last_success_timestamp_seconds`, `terrace_backup_last_run_ok` and others, per target). The hourly `terrace-backup-freshness` unit fails when a target is older than 26 hours, has never succeeded, had a failed latest run or `restic check`, or has gone 9 days without a passing check. A failed check clears only when one passes: fix the cause, then run `terrace-backup check TARGET`. `terrace-production health` reports the same, so the external monitor delivers an incident once you deploy it (G-23).
     - Worked if: `terrace-backup age` exits 0. Nobody is notified until the [external monitor](monitor-external.md) has a named responder and a receiver (G-23).
+- [ ] **7.6b Practise getting the data back without us.** Store, escrow key and recovery sheet only; no Terrace server.
+    - Who: you, with help
+    - Status: PROVEN IN VM REHEARSAL (synthetic owner on a separate machine, source host shut down; not the real providers or a real escrow retrieval)
+    - Do: follow [owner recovery](owner-recovery.md#get-the-data-back-without-us) on your own machine, after the accounts exist and then yearly. Rehearse the synthetic version with `platform/check backup` on a Linux builder.
+    - Worked if: the databases load, every manifest checks, and you can name where each item on the recovery sheet is.
 - [ ] **7.6a See and apply the retention policy.** The daily run keeps the last 3 snapshots plus 7 daily, 4 weekly and 6 monthly, per target.
     - Who: Claude can do this for you (preview); applying by hand is your decision, because pruned snapshots cannot be recovered
     - Status: PROVEN IN VM REHEARSAL (26 backdated synthetic snapshots over 15 months, exactly the expected 15 kept)
