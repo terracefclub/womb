@@ -5,7 +5,7 @@ set -euo pipefail
 usage() {
   cat >&2 <<'USAGE'
 usage: tools/build-farm [--lock PATH] [--min-free-gb N] [--keep] [--env NAME=VALUE]... USER@HOST -- COMMAND...
-       tools/build-farm --status USER@HOST...
+       tools/build-farm [--lock PATH] --status USER@HOST...
 BUILD_FARM_SSH sets the ssh program and options (default: ssh).
 USAGE
   exit 2
@@ -35,10 +35,34 @@ if ((status)); then
   for host in "$@"; do
     [[ $host =~ $host_pattern ]] || usage
     printf '%s: ' "$host"
-    "${remote_ssh[@]}" "$host" bash -s <<'REMOTE' || echo unreachable
+    "${remote_ssh[@]}" "$host" bash -s -- "$(printf '%q' "$lock")" <<'REMOTE' || echo unreachable
 printf 'cores=%s load=%s free_home=%s free_nix=%s kvm=%s nix=%s\n' "$(nproc)" "$(cut -d' ' -f1 /proc/loadavg)" \
   "$(df -BG --output=avail "$HOME" | tail -1 | tr -d ' ')" "$(df -BG --output=avail /nix | tail -1 | tr -d ' ')" \
   "$([[ -w /dev/kvm ]] && echo yes || echo no)" "$(command -v nix >/dev/null && echo yes || echo no)"
+# Who holds the check lock and who is queued on it, in kernel queue order. No
+# command lines: another job's arguments may be private.
+lock=${1:-$HOME/.terrace-build.lock}
+[[ -e $lock ]] || exit 0
+describe() {
+  printf '  %s pid=%s %s %s\n' "$1" "$2" "$(ps -o user=,etime=,comm= -p "$2" | tr -s ' ')" "$(readlink "/proc/$2/cwd" || true)"
+}
+awk -v inode="$(stat -c %i "$lock")" '{
+  waiting = ($2 == "->"); kind = waiting ? $3 : $2
+  split(waiting ? $7 : $6, device, ":")
+  if (kind == "FLOCK" && device[3] == inode) print (waiting ? "waiting" : "holder"), (waiting ? $6 : $5)
+}' /proc/locks | while read -r role pid; do
+  if [[ -d /proc/$pid ]]; then
+    describe "$role" "$pid"
+  else
+    # The process that took the lock exited; children kept the descriptor.
+    for fd in /proc/[0-9]*/fd/*; do
+      if [[ $fd -ef $lock ]]; then
+        holder=${fd#/proc/}
+        describe 'holder(inherited)' "${holder%%/*}"
+      fi
+    done 2>/dev/null
+  fi
+done
 REMOTE
   done
   exit 0
