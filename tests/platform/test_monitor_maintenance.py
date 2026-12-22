@@ -74,7 +74,7 @@ class TimerContractTest(unittest.TestCase):
         self.assertEqual(setting(definition(BACKUP, "systemd.timers.terrace-backup-freshness"), "OnCalendar"), '"hourly"')
         for unit in ("terrace-backup", "terrace-backup-check"):
             self.assertEqual(setting(definition(BACKUP, "systemd.services." + unit), "TimeoutStartSec"), '"6h"')
-        self.assertEqual((PLATFORM / "backup/backup.sh").read_text().count('flock -w 3600 9'), 2)
+        self.assertEqual((PLATFORM / "backup/backup.sh").read_text().count('flock -w 3600 9'), 3)
         self.assertGreater(backup[-1][1] + 6 * 3600, check[0][0])
         self.assertGreater(86400 + backup[0][1] - backup[0][0] + 6 * 3600, age_limit())
         self.assertLess(timer["WEEK"] + check[0][1] - check[0][0] + 6 * 3600, 8 * 86400)
@@ -121,7 +121,7 @@ class NativeMaintenanceAlertTest(production.Harness):
         backup = (PLATFORM / "backup/backup.sh").read_text()
         self.backup.write_text(
             f"#!{production.BASH}\nset -euo pipefail\n"
-            f"STATE={shlex.quote(str(self.backup_state))}\nTARGETS=(primary secondary)\nMAX_AGE={age_limit()}\n"
+            f"STATE={shlex.quote(str(self.backup_state))}\nTARGETS=(primary secondary)\nMAX_AGE={age_limit()}\nMAX_CHECK_AGE={9 * 24 * 3600}\n"
             f"date() {{ cat {shlex.quote(str(self.clock))}; }}\n"
             "id() { echo 0; }\n"
             "[[ $# == 1 && ( $1 == age || $1 == metrics ) ]] || exit 99\n" + common + "\n" + backup
@@ -132,9 +132,9 @@ class NativeMaintenanceAlertTest(production.Harness):
                                            "status": 200, "https": "ok", "tls": "ok"}]))
         self.approval = self.dir / "hold.json"
 
-    def target(self, name, last):
+    def target(self, name, last, check_ok=1):
         (self.backup_state / "status" / f"{name}.env").write_text(
-            f"backup_last_success={last}\nbackup_last_ok=1\ncheck_last_success={last - 300}\ncheck_last_ok=0\n"
+            f"backup_last_success={last}\nbackup_last_ok=1\ncheck_last_success={last - 300}\ncheck_last_ok={check_ok}\n"
         )
 
     def health(self, now, expected):
@@ -164,14 +164,15 @@ class NativeMaintenanceAlertTest(production.Harness):
         recovered, = self.evaluate(BASE + 2, self.health(BASE + 2, 0))
         self.assertEqual((recovered["phase"], recovered["incident_id"]), ("recovered", opened["incident_id"]))
 
-    def test_integrity_failure_is_in_native_metrics_but_not_in_host_health(self):
-        for role in ("primary", "secondary"):
-            self.target(role, BASE - 30)
+    def test_integrity_failure_is_in_native_metrics_and_opens_host_incident(self):
+        self.target("primary", BASE - 30)
+        self.target("secondary", BASE - 30, check_ok=0)
         subprocess.run([str(self.backup), "metrics"], env={"PATH": production.TOOLS_PATH}, check=True, timeout=5)
         metrics = (self.backup_state / "metrics/terrace_backup.prom").read_text()
         self.assertIn('terrace_backup_check_last_ok{target="secondary"} 0\n', metrics)
         self.assertIn(f'terrace_backup_check_last_success_timestamp_seconds{{target="secondary"}} {BASE - 330}\n', metrics)
-        self.assertEqual(self.evaluate(BASE, self.health(BASE, 0)), [])
+        opened, = self.evaluate(BASE, self.health(BASE, 1))
+        self.assertEqual((opened["subject"], opened["reason"]), ("host-health", "host_failed"))
 
     def test_native_restore_hold_expires_even_with_inactive_freshness_timer(self):
         self.hold.touch()

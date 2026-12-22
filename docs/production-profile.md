@@ -301,7 +301,8 @@ profile role, configured unit names, and fixed verdicts.
 
 - Exit `0` means adoption is complete, the production target, role's writers
   and configured timers are active, and every enabled backup target has a fresh
-  local success record. On the app role this also requires a successful
+  local success record. A failed latest backup or integrity check, or an
+  integrity check overdue by nine days by default, also fails this. On the app role this also requires a successful
   completed run of the local Keycloak readiness timer's service.
 - Exit `1` means a required check failed or its evidence was unavailable. A CMS
   migration gate that leaves the CMS or website down causes this exit too. If

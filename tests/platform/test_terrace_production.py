@@ -1179,7 +1179,7 @@ class LocalBackupAge(Harness):
         clock.chmod(0o700)
         backup_source = Path(__file__).resolve().parents[2] / "platform/backup"
         backup = self.dir / "local-backup"
-        backup.write_text(f"STATE={shlex.quote(str(self.dir))}\nTARGETS=(primary secondary)\nMAX_AGE=100\n"
+        backup.write_text(f"STATE={shlex.quote(str(self.dir))}\nTARGETS=(primary secondary)\nMAX_AGE=100\nMAX_CHECK_AGE=1000\n"
                           + (backup_source / "common.sh").read_text() + (backup_source / "backup.sh").read_text())
         (status / "primary.env").write_text("backup_last_success=99900\n")
         for timestamp, expected, message in [(None, 1, "no successful backup"), ("99901", 0, "ok"),
@@ -1193,6 +1193,20 @@ class LocalBackupAge(Harness):
                 self.assertEqual(result.returncode, expected, result)
                 self.assertIn(f"target secondary: {message}", result.stdout)
                 self.assertNotIn("synthetic-private", result.stdout + result.stderr)
+        fresh = "backup_last_success=99999\n"
+        for extra, expected, message in [("check_last_success=99000\n", 0, "ok"),
+                                         ("check_last_success=98999\n", 1, "VERIFICATION OVERDUE"),
+                                         ("backup_first_success=99000\n", 0, "ok"),
+                                         ("backup_first_success=98999\n", 1, "VERIFICATION OVERDUE"),
+                                         ("check_last_success=99999\ncheck_last_ok=0\n", 1, "VERIFICATION FAILED"),
+                                         ("check_last_success=100001\n", 1, "invalid verification"),
+                                         ("backup_last_ok=0\n", 1, "LAST RUN FAILED")]:
+            with self.subTest(extra=extra):
+                (status / "secondary.env").write_text(fresh + extra)
+                result = subprocess.run([BASH, "-euo", "pipefail", str(backup), "age"], capture_output=True,
+                                        text=True, timeout=5, env={"FAKE_UID": "0", "PATH": f"{self.bin}:{TOOLS_PATH}"})
+                self.assertEqual(result.returncode, expected, result)
+                self.assertIn(message, result.stdout)
 
 
 if __name__ == "__main__":

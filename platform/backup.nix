@@ -67,6 +67,7 @@
     ${lib.toShellVar "KEEP_MONTHLY" (toString cfg.retention.keepMonthly)}
     ${lib.toShellVar "CHECK_SUBSET" cfg.check.readDataSubset}
     ${lib.toShellVar "MAX_AGE" (toString (cfg.staleAfterHours * 3600))}
+    ${lib.toShellVar "MAX_CHECK_AGE" (toString (cfg.check.staleAfterDays * 86400))}
     ${lib.toShellVar "UPLOAD_LIMIT_KIB" (nullToEmpty cfg.uploadLimitKiB)}
   '';
 
@@ -296,6 +297,11 @@ in {
         default = "5%";
         description = "Portion of pack data re-read and verified by each check (restic --read-data-subset).";
       };
+      staleAfterDays = mkOption {
+        type = types.ints.positive;
+        default = 9;
+        description = "`terrace-backup age` fails when a target has gone this long without a passing check (the schedule is weekly).";
+      };
     };
 
     staleAfterHours = mkOption {
@@ -341,6 +347,10 @@ in {
 
   config = mkIf cfg.enable {
     assertions = [
+      {
+        assertion = cfg.retention.keepLast >= 1;
+        message = "terrace.backup.retention.keepLast must be at least 1 so pruning can never remove the newest snapshot.";
+      }
       {
         assertion = names != [];
         message = "terrace.backup.enable requires at least one enabled terrace.backup.targets.<name>; targets are off by default.";
@@ -438,7 +448,7 @@ in {
 
     # Fails (visible in `systemctl --failed`) while any target's last success is too old.
     systemd.services.terrace-backup-freshness = {
-      description = "Fail when an off-site backup is older than ${toString cfg.staleAfterHours} hours";
+      description = "Fail when an off-site backup is stale or failed, or its verification is overdue or failed";
       serviceConfig = {
         Type = "oneshot";
         ExecStart = "${backupScript}/bin/terrace-backup age";
