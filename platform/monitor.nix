@@ -54,12 +54,13 @@ in {
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = cfg.units != [];
-        message = "terrace.monitor needs at least one unit.";
+        assertion = cfg.units != [] && lib.length cfg.units < 32;
+        message = "terrace.monitor needs between 1 and 31 units.";
       }
       {
-        assertion = cfg.deliveryConfig == null || !(lib.hasPrefix builtins.storeDir cfg.deliveryConfig);
-        message = "terrace.monitor.deliveryConfig must not be in the world-readable store.";
+        # The store is world-readable; ProtectHome hides /root and /home from the unit.
+        assertion = cfg.deliveryConfig == null || !(lib.any (prefix: lib.hasPrefix prefix cfg.deliveryConfig) ["${builtins.storeDir}/" "/root/" "/home/"]);
+        message = "terrace.monitor.deliveryConfig must not be in the store, /root or /home.";
       }
     ];
     systemd.services.terrace-monitor = {

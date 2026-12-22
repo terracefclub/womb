@@ -29,7 +29,7 @@ terrace.monitor = {
 ```
 
 The delivery configuration, its CA and its bearer file are root-owned, mode
-0600, outside the Nix store ([format](monitor-delivery.md)). Without
+0600, outside the Nix store, `/root` and `/home` ([format](monitor-delivery.md)). Without
 `deliveryConfig` events only reach the journal and the queue. The receiver's
 monitor identity is the role name. A failed delivery leaves
 `terrace-monitor.service` failed and retries on the next cycle.

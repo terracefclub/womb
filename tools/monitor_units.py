@@ -65,6 +65,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if len(set(args.unit)) != len(args.unit) or not all(re.fullmatch(UNIT, unit) for unit in args.unit):
         parser.error("units must be distinct service names without the suffix")
+    if len(args.unit) >= 32:
+        parser.error("too many units")
     if FAILED_UNITS in args.unit:
         parser.error(f"{FAILED_UNITS} is reserved")
 
@@ -81,13 +83,15 @@ def main(argv=None):
             evaluated = run(command)
         except (OSError, subprocess.TimeoutExpired):
             evaluated = None
-    if evaluated is None or evaluated.returncode != 0:
+    evaluated_ok = evaluated is not None and evaluated.returncode == 0
+    if evaluated_ok:
+        # Events carry only fixed subjects and reasons, so the journal is a safe local record.
+        for event in json.loads(evaluated.stdout)["events"]:
+            print(f'{event["phase"]} {event["subject"]} {event["reason"]}', flush=True)
+    else:
         print("Monitoring cycle could not be evaluated.", file=sys.stderr)
-        return 2
-    # Events carry only fixed subjects and reasons, so the journal is a safe local record.
-    for event in json.loads(evaluated.stdout)["events"]:
-        print(f'{event["phase"]} {event["subject"]} {event["reason"]}', flush=True)
 
+    # Deliver even after a failed evaluation: a full queue only empties this way.
     if args.delivery_config:
         try:
             delivered = run([sys.executable, "-B", str(DELIVERER), "--monitor", args.monitor,
@@ -97,8 +101,8 @@ def main(argv=None):
             delivered = None
         if delivered is None or delivered.returncode != 0:
             print("Monitoring delivery failed; events stay queued.", file=sys.stderr)
-            return 3
-    return 0
+            return 3 if evaluated_ok else 2
+    return 0 if evaluated_ok else 2
 
 
 if __name__ == "__main__":

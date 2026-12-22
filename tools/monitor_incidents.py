@@ -31,6 +31,7 @@ EVALUATOR_SUBJECTS = {"host-health", "probe-input"}
 WATCHER_SUBJECTS = {"checker-heartbeat"}
 UNIT_SIGNAL = r"unit/[a-z][a-z0-9-]{0,63}"
 UNIT_OK = {"active", "reloading"}
+MAX_UNITS = 32
 UNIT_REASONS = {"unit_failed", "unit_inactive", "unit_observation_missing"}
 
 
@@ -108,7 +109,7 @@ def probe_signals(probes):
 
 
 def unit_signals(rows):
-    if not isinstance(rows, list) or not 0 < len(rows) <= MAX_CHECKS:
+    if not isinstance(rows, list) or not 0 < len(rows) <= MAX_UNITS:
         raise ValueError
     signals = {}
     for row in rows:
@@ -217,12 +218,12 @@ def validate_state(state, mode, monitor):
     active, sequence, hold = state["active"], state["sequence"], state["hold"]
     subjects, observed_at = state["subjects"], state["observed_at"]
     if not (
-        isinstance(subjects, list) and len(subjects) <= len(required) + MAX_CHECKS
+        isinstance(subjects, list) and len(subjects) <= len(required) + MAX_CHECKS + MAX_UNITS
         and all(isinstance(subject, str) for subject in subjects)
     ):
         raise ValueError
     extras = set(subjects) - required
-    if subjects != sorted(required | extras):
+    if subjects != sorted(required | extras) or len({s for s in extras if not matches(UNIT_SIGNAL, s)}) > MAX_CHECKS:
         raise ValueError
     if extras and (mode not in {"evaluate", "probe"} or not all(
         matches(probe_pattern(mode), item) or (mode == "evaluate" and matches(UNIT_SIGNAL, item)) for item in extras

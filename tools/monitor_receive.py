@@ -45,7 +45,7 @@ def _scope(value):
         subjects = set(incidents.required_subjects(value["source"]))
         if value["source"] == "evaluate":
             subjects.add(incidents.capacity.SUBJECT)
-        allowed = len(subjects) + incidents.MAX_CHECKS
+        allowed = len(subjects) + incidents.MAX_CHECKS + incidents.MAX_UNITS
         for event in events:
             if isinstance(event, dict) and (
                 incidents.matches(incidents.probe_pattern(value["source"]), event.get("subject"))

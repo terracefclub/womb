@@ -561,6 +561,24 @@ class UnitCycleTest(unittest.TestCase):
                 database=self.root / "other.sqlite",
             )
 
+    def test_delivery_is_attempted_when_evaluation_fails(self):
+        self.state.write_text("{}")
+        self.state.chmod(0o600)
+        config = self.root / "delivery.json"
+        config.write_text("{}")
+        self.states.write_text("{}")
+        errors = io.StringIO()
+        with redirect_stderr(errors), redirect_stdout(io.StringIO()):
+            code = monitor_units.main(["--monitor", "app", "--state", str(self.state), "--unit", "nginx",
+                                       "--systemctl", str(self.systemctl), "--delivery-config", str(config)])
+        self.assertEqual(code, 2)
+        self.assertIn("delivery failed", errors.getvalue())
+
+    def test_more_units_than_probe_checks(self):
+        units = [f"svc-{index}" for index in range(12)]
+        self.assertEqual(self.cycle({unit: "active" for unit in units}, units=units), [])
+        self.assertEqual(self.cycle({}, units=units)[:1], ["opened unit/svc-0 unit_inactive"])
+
     def test_evaluator_still_requires_probe_and_health_without_units(self):
         with redirect_stderr(io.StringIO()):
             self.assertEqual(monitor_incidents.main(

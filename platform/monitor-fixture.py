@@ -6,7 +6,7 @@ import ssl
 
 import monitor_receive
 
-BASE = Path("/root/receiver")
+BASE = Path("/var/lib/monitor-fixture")
 
 
 class Handler(BaseHTTPRequestHandler):

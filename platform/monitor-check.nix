@@ -33,7 +33,7 @@ in
         units = services;
         interval = "3s";
         healthCommand = "${pkgs.writeShellScript "health" ''exit "$(cat /run/health-exit 2>/dev/null || echo 0)"''}";
-        deliveryConfig = "/root/receiver/delivery.json";
+        deliveryConfig = "/var/lib/monitor-fixture/delivery.json";
       };
       systemd.services =
         lib.genAttrs services (_: {
@@ -57,7 +57,7 @@ in
       import json
 
       services = ${builtins.toJSON services}
-      base = "/root/receiver"
+      base = "/var/lib/monitor-fixture"
 
       def events():
           query = "select payload from accepted_events order by cast(substr(event_id, instr(event_id, 'evaluate:') + 9) as integer)"
@@ -85,7 +85,7 @@ in
           "-addext subjectAltName=DNS:receiver -addext extendedKeyUsage=serverAuth && "
           "openssl rand -hex 32 > bearer && "
           "printf '%s' '{\"schema\":1,\"host\":\"receiver\",\"address\":\"127.0.0.1\",\"port\":9444,"
-          "\"caFile\":\"/root/receiver/ca.pem\",\"bearerFile\":\"/root/receiver/bearer\"}' > delivery.json"
+          "\"caFile\":\"/var/lib/monitor-fixture/ca.pem\",\"bearerFile\":\"/var/lib/monitor-fixture/bearer\"}' > delivery.json"
       )
       machine.succeed("systemctl start monitor-receiver.service")
       machine.wait_for_open_port(9444)
