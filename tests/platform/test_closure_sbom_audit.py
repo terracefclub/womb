@@ -503,6 +503,11 @@ class GateTests(unittest.TestCase):
         high = self.vulnerability("CVE-2026-12345", "high")
         self.directory, _ = self.receipt("audit", closure_matches=[high], archive_matches=[high])
 
+    def test_windmill_exceptions_are_valid(self):
+        path = ROOT / "platform/windmill/source/vulnerability-exceptions.json"
+        accepted, _ = gate["load_exceptions"](path, date.today())
+        self.assertTrue(accepted)
+
     def exceptions(self, *entries, **document):
         path = self.private / "exceptions.json"
         path.write_text(json.dumps({"schemaVersion": 1, "exceptions": list(entries), **document}))

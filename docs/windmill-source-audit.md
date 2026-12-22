@@ -28,8 +28,29 @@ paths. A separate Grype comparison with the previous archive `6e23bd8b3273`
 using the same December 20 database found no added or removed matches.
 The archive retained one High and no Critical findings. The closure
 retained eight High and one Critical. The [glibc](documenso-source.md#glibc-provenance)
-and SQLite package versions require source review. Neither Grype gate
-passed. Preserve these findings and the published runtime pin.
+and SQLite package versions require source review. Preserve these findings
+and the published runtime pin.
+
+### Release gate on 2026-12-22
+
+A rebuilt archive `a08df19beb68` was scanned with the December 22 database.
+The archive had one High finding. The closure had one Critical and eight High.
+Source review of the nine distinct advisories found six already fixed in the
+shipped glibc. The SQLite advisory affects its command-line shell, which is not
+shipped. The other two are old glibc reports that its maintainers do not treat
+as security bugs. Each has an entry with evidence and an expiry in
+[the Windmill exceptions](../platform/windmill/source/vulnerability-exceptions.json).
+The [release gate](closure-sbom-audit.md#release-gate-and-exceptions) passed with
+no uncovered or unused entry. Run it again for each release build:
+
+```sh
+direnv exec . python3 tools/closure-release-gate.py --audit "$private/new-closure-audit" \
+  --exceptions platform/windmill/source/vulnerability-exceptions.json
+```
+
+The gate covers Critical and High only. Medium and Low findings remain in Python
+3.12, whose listed fixes are in newer Python lines, and in the `rsa` crate, whose
+fix is in 0.10.0.
 
 ## Build the candidate
 
