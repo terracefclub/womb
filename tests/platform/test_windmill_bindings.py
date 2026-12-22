@@ -116,6 +116,14 @@ class Bindings(unittest.TestCase):
         self.install()
         self.assertEqual(self.installed()[ADMIN], 'subject-new')
 
+    def test_a_server_started_during_approval_keeps_the_previous_bindings(self):
+        self.provision()
+        database = Database([(ADMIN, 'subject-new'), (OPERATOR, 'subject-b')])
+        digest, states = self.propose(database), iter([True, False])
+        self.rejected('started during', bindings.approve, self.inputs, digest, database, lambda: next(states), OWNER)
+        approved = bindings.parse((self.inputs / bindings.APPROVED).read_bytes())[1]
+        self.assertEqual(approved[ADMIN], 'subject-a')
+
     def test_sessions_without_an_approved_baseline_are_revoked(self):
         database = Database([(ADMIN, 'subject-a'), (OPERATOR, 'subject-b')], tokens=2)
         digest = self.propose(database)

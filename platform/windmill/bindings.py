@@ -181,6 +181,7 @@ def approve(inputs, digest, run=query, stopped=server_stopped, owner=0):
         require(stopped(), 'stop the Windmill server before adding or changing a binding')
         run(REVOKE_QUERY, affected, 'terrace_windmill')
         require(run(SESSIONS_QUERY, affected, 'terrace_windmill') == '0', 'previous sessions remain')
+        require(stopped(), 'the Windmill server started during approval; stop it and approve again')
     replace(inputs, APPROVED, body)
     (Path(inputs) / PROPOSED).unlink()
     return f'Approved {len(accounts)} bindings. The next server start installs them.'

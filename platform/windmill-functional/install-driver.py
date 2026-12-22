@@ -9,6 +9,7 @@ SERVER = "podman-terrace-windmill-server.service"
 WORKER = "podman-terrace-windmill-worker.service"
 PEOPLE = ["local-editorial-admin", "local-member", "local-alumni"]
 RESTORE = "/var/lib/terrace-restore"
+NO_BINDINGS = "Windmill bindings rejected: no approved bindings"
 AUDIT = "SELECT md5(string_agg(l::text, '|' ORDER BY id)) FROM terrace_audit.windmill_login l"
 
 
@@ -71,11 +72,11 @@ def hostile_search_path(machine):
                         + shlex.quote("DROP FUNCTION public.now()"), timeout=10)
 
 
-def refused_start(machine):
-    """The server must fail to start because of its bindings, not for another reason."""
+def refused_start(machine, reason):
+    """The server must fail to start for this reason, not for another one."""
     machine.fail("systemctl start " + SERVER, timeout=300)
     machine.wait_until_succeeds("{ journalctl -b -u " + SERVER + "; journalctl -b --namespace=terrace-apps -u " + SERVER
-                                + "; } 2>/dev/null | grep -q 'Windmill bindings rejected: no approved bindings'", timeout=20)
+                                + "; } 2>/dev/null | grep -q '" + reason + "'", timeout=20)
     machine.succeed("systemctl stop " + SERVER)
 
 
@@ -90,9 +91,10 @@ def hostile_audit_table(machine):
         " CREATE TRIGGER escalate BEFORE DELETE ON terrace_audit.windmill_login FOR EACH ROW EXECUTE FUNCTION terrace_audit.escalate()"), timeout=10)
     machine.fail("systemctl start terrace-windmill-login-audit-prune.service", timeout=60)
     machine.fail("terrace-windmill-logins 1 2>/dev/null", timeout=15)
+    refused_start(machine, "Windmill sign-in audit is not available")
     assert sql(machine, "SELECT count(*) FROM terrace_audit.windmill_login") == "1"
     assert sql(machine, "SELECT rolsuper FROM pg_roles WHERE rolname = 'terrace_windmill'") == "f"
-    machine.succeed("systemctl reset-failed terrace-windmill-login-audit-prune.service; "
+    machine.succeed("systemctl reset-failed terrace-windmill-login-audit-prune.service " + SERVER + "; "
                     + prefix + shlex.quote("DROP SCHEMA terrace_audit CASCADE") + " 2>/dev/null", timeout=10)
 
 
@@ -151,7 +153,7 @@ try:
         seeded = int(sql(host, "SELECT count(*) FROM password"))
         host.succeed("touch /run/windmill-test-release")
         hostile_audit_table(host)
-        refused_start(host)
+        refused_start(host, NO_BINDINGS)
         host.succeed("systemctl reset-failed " + SERVER)
         # An idle MCP grant from an earlier holder of the address has no access token.
         sql(host, "INSERT INTO mcp_oauth_server_client (client_id, client_name, redirect_uris) VALUES ('synthetic', 'synthetic', '{}');"
@@ -255,7 +257,7 @@ try:
         client.wait_until_succeeds(CURL + "--fail https://identity.terrace.invalid/realms/terrace/.well-known/openid-configuration >/dev/null", timeout=120)
         # A lost binding file alone keeps the server and gateway closed.
         replacement.succeed("mv " + INPUTS + "/subjects.json /root/held.json && touch /run/windmill-test-release")
-        refused_start(replacement)
+        refused_start(replacement, NO_BINDINGS)
         assert status(client, "/api/version") == "503"
         replacement.succeed("mv /root/held.json " + INPUTS + "/subjects.json; systemctl reset-failed " + SERVER)
 

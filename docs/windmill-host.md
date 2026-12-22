@@ -419,6 +419,13 @@ session token directly or drop the whole database. Only trusted authors may
 write jobs. Compare surprising entries with Keycloak's own login events. The
 private `admin@windmill.dev` recovery login is not in this table.
 
+The server stays stopped with `Windmill sign-in audit is not available` when
+the table cannot be created or `postgres` does not own the schema and table. If
+the database is healthy, a job may have claimed the names first. Treat that as a
+security incident. Keep a private copy of the schema and find the job that
+created it. Then drop `terrace_audit` as `terrace_windmill`, never as
+`postgres`, and start the server again.
+
 ```sh
 terrace-windmill-logins 50
 ```
