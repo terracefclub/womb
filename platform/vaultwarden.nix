@@ -78,7 +78,7 @@
     && !(lib.hasSuffix ".localhost" value);
   pathOK = value: builtins.match "/[a-zA-Z0-9][a-zA-Z0-9/_.-]*" value != null && !(lib.hasPrefix "/nix/store" value) && !(lib.hasInfix "//" value) && !(lib.hasSuffix "/" value) && lib.all (part: part != "." && part != "..") (lib.splitString "/" value);
 in {
-  imports = [./backup.nix];
+  imports = [./backup.nix ./monitor.nix];
   options.terrace.vaultwarden = {
     enable = lib.mkEnableOption "optional native Vaultwarden with explicit migrations and approved-account bootstrap";
     hostname = lib.mkOption {type = lib.types.str;};

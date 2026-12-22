@@ -32,6 +32,10 @@ WATCHER_SUBJECTS = {"checker-heartbeat"}
 UNIT_SIGNAL = r"unit/[a-z][a-z0-9-]{0,63}"
 UNIT_OK = {"active", "reloading"}
 MAX_UNITS = 32
+# Host mode keeps the queue bounded and reports its own backlog.
+BACKLOG_SUBJECT = "monitor-backlog"
+BACKLOG_ALERT = 200
+QUEUE_LIMIT = 1000
 UNIT_REASONS = {"unit_failed", "unit_inactive", "unit_observation_missing"}
 
 
@@ -208,7 +212,9 @@ def locked_state(path):
 def validate_state(state, mode, monitor):
     required = required_subjects(mode)
     keys = {"version", "mode", "monitor", "observed_at", "subjects", "active", "sequence", "hold"}
-    if not isinstance(state, dict) or state.keys() - {"pending_events", "capacity"} != keys:
+    if not isinstance(state, dict) or state.keys() - {"pending_events", "capacity", "dropped"} != keys:
+        raise ValueError
+    if "dropped" in state and not (mode == "evaluate" and integer(state["dropped"], 1)):
         raise ValueError
     if "capacity" in state:
         if mode != "evaluate" or not integer(state["observed_at"], 1):
@@ -218,15 +224,16 @@ def validate_state(state, mode, monitor):
     active, sequence, hold = state["active"], state["sequence"], state["hold"]
     subjects, observed_at = state["subjects"], state["observed_at"]
     if not (
-        isinstance(subjects, list) and len(subjects) <= len(required) + MAX_CHECKS + MAX_UNITS
+        isinstance(subjects, list) and len(subjects) <= len(required) + MAX_CHECKS + MAX_UNITS + 1
         and all(isinstance(subject, str) for subject in subjects)
     ):
         raise ValueError
     extras = set(subjects) - required
-    if subjects != sorted(required | extras) or len({s for s in extras if not matches(UNIT_SIGNAL, s)}) > MAX_CHECKS:
+    if subjects != sorted(required | extras) or len({s for s in extras if not matches(UNIT_SIGNAL, s) and s != BACKLOG_SUBJECT}) > MAX_CHECKS:
         raise ValueError
     if extras and (mode not in {"evaluate", "probe"} or not all(
-        matches(probe_pattern(mode), item) or (mode == "evaluate" and matches(UNIT_SIGNAL, item)) for item in extras
+        matches(probe_pattern(mode), item)
+        or (mode == "evaluate" and (matches(UNIT_SIGNAL, item) or item == BACKLOG_SUBJECT)) for item in extras
     )):
         raise ValueError
     if not (
@@ -253,6 +260,7 @@ def validate_events(pending, mode, monitor, subjects, sequence=2**53 - 1, observ
         "host-health": {"host_failed", "host_unavailable", "hold_unapproved", "hold_expired"},
         "probe-input": {"probe_receipt_missing_or_invalid", "probe_inventory_changed"},
         "checker-heartbeat": {"heartbeat_missing_or_invalid", "heartbeat_future", "heartbeat_stale"},
+        BACKLOG_SUBJECT: {"queue_backlog"},
     }
     allowed_reasons.update({subject: {"https_failed", "probe_observation_missing"} |
                             {"tls_" + result for result in TLS_RESULTS - {"ok", "not_checked"}} for subject in subjects
@@ -346,10 +354,20 @@ def save_state(path, state):
         Path(temporary).unlink(missing_ok=True)
 
 
-def record_observation(path, state, signals, now):
+def backlog_signal(state):
+    state["subjects"] = sorted(set(state["subjects"]) | {BACKLOG_SUBJECT})
+    return "queue_backlog" if len(state.get("pending_events", [])) >= BACKLOG_ALERT else None
+
+
+def record_observation(path, state, signals, now, limit=None):
     events = transitions(state, signals, now)
     state["observed_at"] = now
     state.setdefault("pending_events", []).extend(events)
+    if limit is not None and len(state["pending_events"]) > limit:
+        # Oldest first: the active incidents stay in the state, and the loss is counted.
+        excess = len(state["pending_events"]) - limit
+        del state["pending_events"][:excess]
+        state["dropped"] = state.get("dropped", 0) + excess
     validate_state(state, state["mode"], state["monitor"])
     save_state(path, state)
     return events
@@ -381,6 +399,8 @@ def main(argv=None):
     evaluator.add_argument("--approval", type=Path)
     evaluator.add_argument("--capacity", action="store_true", help="enable local /var/lib sampling for this state")
     signals.add_argument("--probe-only", action="store_true", help="isolated independent probe state; no host signals")
+    evaluator.add_argument("--bounded-queue", action="store_true",
+                           help="drop the oldest queued events past the limit and report the backlog")
     watcher = subcommands.add_parser("watch")
     watcher.add_argument("--heartbeat-source", choices=("evaluate", "probe"), default="evaluate")
     watcher.add_argument("--heartbeat", type=Path, required=True)
@@ -447,7 +467,16 @@ def main(argv=None):
                 signals = {"checker-heartbeat": heartbeat_signal(
                     args.heartbeat, args.monitor, args.max_age, now, args.heartbeat_source)}
             if args.mode != "drain":
-                events = record_observation(args.state, state, signals, now)
+                limit = None
+                if getattr(args, "bounded_queue", False):
+                    limit = QUEUE_LIMIT
+                    signals[BACKLOG_SUBJECT] = backlog_signal(state)
+                events = record_observation(args.state, state, signals, now, limit)
+                if limit is not None:
+                    extra["queue"] = {
+                        "pending": len(state["pending_events"]), "dropped": state.get("dropped", 0),
+                        "backlog": BACKLOG_SUBJECT in state["active"],
+                    }
     except (ValueError, TypeError, OSError, RuntimeError):
         print("Invalid or unavailable monitoring input or state.", file=sys.stderr)
         return 2

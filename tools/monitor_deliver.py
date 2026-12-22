@@ -24,6 +24,7 @@ SOCKET_SECONDS = 3
 MAX_BATCH_EVENTS = 128
 LOCAL_CLI_SECONDS = 10
 ENDPOINT_PATH = "/v1/terrace-monitor/events"
+HEARTBEAT_PATH = "/v1/terrace-monitor/heartbeat"
 DRAIN_CLI = Path(__file__).with_name("monitor_incidents.py")
 
 
@@ -110,7 +111,7 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
             raise
 
 
-def _bounded_request(host, address, port, context, token, payload):
+def _bounded_request(host, address, port, context, token, payload, path=ENDPOINT_PATH):
     """Run one HTTP exchange with an overall wall deadline and socket timeouts."""
     if len(payload) > MAX_BODY:
         raise DeliveryError("delivery batch exceeds limit")
@@ -124,7 +125,7 @@ def _bounded_request(host, address, port, context, token, payload):
     previous = signal.signal(signal.SIGALRM, expired)
     try:
         signal.setitimer(signal.ITIMER_REAL, REQUEST_SECONDS)
-        connection.request("POST", ENDPOINT_PATH, body=payload,
+        connection.request("POST", path, body=payload,
                            headers={"Authorization": "Bearer " + token,
                                     "Content-Type": "application/json", "Accept": "application/json",
                                     "Content-Length": str(len(payload)), "Connection": "close"})
@@ -148,6 +149,15 @@ def _bounded_request(host, address, port, context, token, payload):
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
         connection.close()
+
+
+def heartbeat_once(monitor, config):
+    """Tell an independent observer that this monitor completed a cycle."""
+    host, address, port, context, token = _load_config(Path(config))
+    payload = json.dumps({"schema": 1, "monitor": monitor}, separators=(",", ":")).encode()
+    receipt = _bounded_request(host, address, port, context, token, payload, HEARTBEAT_PATH)
+    if receipt != {"schema": 1, "accepted": True}:
+        raise DeliveryError("observer did not accept the heartbeat")
 
 
 def deliver_once(state, monitor, source, config):
@@ -187,10 +197,15 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", required=True, type=Path)
     parser.add_argument("--monitor", required=True)
-    parser.add_argument("--source", required=True, choices=("evaluate", "watch", "probe"))
+    parser.add_argument("--source", choices=("evaluate", "watch", "probe"), default="evaluate")
+    parser.add_argument("--heartbeat", action="store_true", help="send a liveness heartbeat instead of queued events")
     parser.add_argument("--config", required=True, type=Path, help="private endpoint and bearer-file configuration")
     args = parser.parse_args(argv)
     try:
+        if args.heartbeat:
+            heartbeat_once(args.monitor, args.config)
+            print('{"status": "heartbeat"}')
+            return 0
         result = deliver_once(args.state, args.monitor, args.source, args.config)
     except (OSError, ValueError, TypeError, RecursionError, subprocess.SubprocessError):
         raise SystemExit("Monitoring delivery failed. Check pending events before retrying.") from None

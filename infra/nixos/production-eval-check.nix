@@ -876,7 +876,7 @@ in
     };
     p = system.config.terrace.production;
   in
-    violations entry.role system == [] && system.config.terrace.monitor.units == p.writers && system.config.terrace.monitor.name == entry.role) [
+    violations entry.role system == [] && sorted system.config.terrace.monitor.units == sorted p.writers && system.config.terrace.monitor.name == entry.role) [
     {
       role = "app";
       system = app;

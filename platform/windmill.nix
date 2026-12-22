@@ -157,7 +157,7 @@
     exit 1
   '';
 in {
-  imports = [./backup.nix];
+  imports = [./backup.nix ./monitor.nix];
   options.terrace.windmill = {
     enable = lib.mkEnableOption "optional unchanged Windmill CE server/worker prototype";
     membershipRuntime = lib.mkEnableOption "pinned offline Python SDKs for the reviewed synthetic membership workload";

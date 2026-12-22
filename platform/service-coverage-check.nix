@@ -33,6 +33,17 @@ let
   rejects = role: config: overrides:
     !(builtins.tryEval (coverage.check "allServices" role (lib.recursiveUpdate config overrides))).success;
 in
+  # Turning monitoring on is one line, and it covers every inventoried service.
+  assert lib.all (role: let
+    units = (test.nodes.${role}.extendModules {modules = [{terrace.monitor.enable = true;}];}).config.terrace.monitor.units;
+    catalogue = import ./monitor-units.nix;
+    wanted = lib.concatMap (name:
+      if name == "demos"
+      then catalogue.homeAssistant ++ catalogue.frigate
+      else catalogue.${name})
+    inventory.allServices.${role}.services;
+  in
+    lib.assertMsg (lib.subtractLists units wanted == []) "Monitoring misses ${role} units: ${toString (lib.subtractLists units wanted)}") ["gateway" "automation" "relay"];
   assert coverage.check "allServices" "gateway" gateway;
   assert coverage.check "allServices" "automation" automation;
   assert coverage.check "allServices" "relay" relay;

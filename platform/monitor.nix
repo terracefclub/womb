@@ -8,6 +8,16 @@
   ...
 }: let
   cfg = config.terrace.monitor;
+  present = builtins.pathExists (cfg.source + "/monitor_units.py");
+  # Every enabled Terrace module contributes its units.
+  catalogue = import ./monitor-units.nix;
+  on = path: lib.attrByPath (path ++ ["enable"]) false config;
+  serviceUnits = lib.concatLists [
+    (lib.concatMap (name: lib.optionals (on ["terrace" name]) catalogue.${name}) ["identity" "website" "websiteGateway" "windmill" "documenso" "vaultwarden" "singleNode" "relay"])
+    (lib.optionals (on ["terrace" "demos"] && config.terrace.demos.homeAssistant.enable) catalogue.homeAssistant)
+    (lib.optionals (on ["terrace" "demos"] && config.terrace.demos.frigate.enable) catalogue.frigate)
+    (lib.optionals (on ["services" "tailscale"]) catalogue.tailnet)
+  ];
   # Only the programs the cycle needs, so unrelated tool changes do not rebuild hosts.
   tools = pkgs.runCommand "terrace-monitor-tools" {} ''
     mkdir -p "$out"
@@ -21,7 +31,8 @@
     ["--monitor" cfg.name "--state" "/var/lib/terrace-monitor/check.state"]
     ++ lib.concatMap (unit: ["--unit" unit]) cfg.units
     ++ lib.optionals (cfg.healthCommand != null) ["--health-command" cfg.healthCommand]
-    ++ lib.optionals (cfg.deliveryConfig != null) ["--delivery-config" cfg.deliveryConfig];
+    ++ lib.optionals (cfg.deliveryConfig != null) ["--delivery-config" cfg.deliveryConfig]
+    ++ lib.optional cfg.heartbeat "--heartbeat";
 in {
   options.terrace.monitor = {
     enable = lib.mkEnableOption "the local Terrace monitoring cycle";
@@ -33,12 +44,15 @@ in {
     };
     name = lib.mkOption {
       type = lib.types.strMatching "[a-z][a-z0-9-]{0,31}";
+      default = config.networking.hostName;
+      defaultText = lib.literalExpression "config.networking.hostName";
       description = "Monitor identity the receiver knows this host by.";
     };
     units = lib.mkOption {
       type = lib.types.listOf (lib.types.strMatching "[a-z][a-z0-9-]{0,63}");
       default = [];
-      description = "Services (without .service) that must be active.";
+      apply = lib.unique;
+      description = "Services (without .service) that must be active. Enabled Terrace services are listed automatically.";
     };
     healthCommand = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
@@ -50,6 +64,7 @@ in {
       default = null;
       description = "Root-only delivery configuration outside the store (docs/monitor-delivery.md). Without it events stay queued on the host.";
     };
+    heartbeat = lib.mkEnableOption "a heartbeat to the observer after each good cycle (needs deliveryConfig)";
     interval = lib.mkOption {
       type = lib.types.str;
       default = "1min";
@@ -58,7 +73,17 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
+    terrace.monitor.units = lib.mkDefault serviceUnits;
+
     assertions = [
+      {
+        assertion = present;
+        message = "terrace.monitor: the programs are missing. Reference the platform flake through the repository (git+...?dir=platform), not a bare path: to platform/.";
+      }
+      {
+        assertion = !cfg.heartbeat || cfg.deliveryConfig != null;
+        message = "terrace.monitor.heartbeat needs deliveryConfig.";
+      }
       {
         assertion = cfg.units != [] && lib.length cfg.units < 32;
         message = "terrace.monitor needs between 1 and 31 units.";

@@ -71,7 +71,7 @@
     TimeoutStopSec = 30;
   };
 in {
-  imports = [./backup.nix];
+  imports = [./backup.nix ./monitor.nix];
   options.terrace.documenso = {
     enable = lib.mkEnableOption "optional pinned Documenso runtime and approved-account bootstrap";
     runtime = lib.mkOption {
