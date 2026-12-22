@@ -11,11 +11,11 @@
   # Only the programs the cycle needs, so unrelated tool changes do not rebuild hosts.
   tools = pkgs.runCommand "terrace-monitor-tools" {} ''
     mkdir -p "$out"
-    cp ${../tools/https_probe.py} "$out/https_probe.py"
-    cp ${../tools/monitor_capacity.py} "$out/monitor_capacity.py"
-    cp ${../tools/monitor_deliver.py} "$out/monitor_deliver.py"
-    cp ${../tools/monitor_incidents.py} "$out/monitor_incidents.py"
-    cp ${../tools/monitor_units.py} "$out/monitor_units.py"
+    cp ${cfg.source + "/https_probe.py"} "$out/https_probe.py"
+    cp ${cfg.source + "/monitor_capacity.py"} "$out/monitor_capacity.py"
+    cp ${cfg.source + "/monitor_deliver.py"} "$out/monitor_deliver.py"
+    cp ${cfg.source + "/monitor_incidents.py"} "$out/monitor_incidents.py"
+    cp ${cfg.source + "/monitor_units.py"} "$out/monitor_units.py"
   '';
   arguments =
     ["--monitor" cfg.name "--state" "/var/lib/terrace-monitor/check.state"]
@@ -25,6 +25,12 @@
 in {
   options.terrace.monitor = {
     enable = lib.mkEnableOption "the local Terrace monitoring cycle";
+    source = lib.mkOption {
+      type = lib.types.path;
+      default = ../tools;
+      internal = true;
+      description = "Directory of the monitoring programs. A `path:` reference to platform/ alone does not contain it.";
+    };
     name = lib.mkOption {
       type = lib.types.strMatching "[a-z][a-z0-9-]{0,31}";
       description = "Monitor identity the receiver knows this host by.";

@@ -37,6 +37,10 @@ monitor identity is the role name. A failed delivery leaves
 Read the queue on the host with
 `journalctl -u terrace-monitor.service`.
 
+The programs come from `tools/`, so the platform flake must be referenced
+through the repository (`git+...?dir=platform`, as `infra/nixos` does), not as
+a bare `path:` to `platform/`.
+
 ## What this does not cover
 
 - A stopped or unreachable host cannot report itself. That needs the

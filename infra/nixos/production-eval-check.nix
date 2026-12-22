@@ -868,7 +868,12 @@ in
   assert lib.assertMsg (lease.installOutputs.device == "/dev/sda" && lease.installOutputs.role == "app" && toString lease.installOutputs.system == toString leaseSystems.v0.config.system.build.toplevel) "Lease install outputs";
   # Enabling the monitor keeps every invariant and watches every service of the role.
   assert lib.assertMsg (lib.all (entry: let
-    system = entry.system {terrace.monitor.enable = true;};
+    system = entry.system {
+      terrace.monitor = {
+        enable = true;
+        source = ../../tools;
+      };
+    };
     p = system.config.terrace.production;
   in
     violations entry.role system == [] && system.config.terrace.monitor.units == p.writers && system.config.terrace.monitor.name == entry.role) [
