@@ -94,8 +94,9 @@ delivery receipts.
 
 The current aggregate host-health evaluator has no separate incidents for the
 jobs below. In particular, it checks timer activity alongside backup age and
-app readiness. A failed integrity check or sweep can leave aggregate health
-green, and an old successful identity probe can still pass its readiness
+app readiness. A failed integrity check, or one with no success for nine days
+by default, fails the backup age signal and therefore host health, without an
+incident of its own. A failed sweep can leave aggregate health green, and an old successful identity probe can still pass its readiness
 check. The following rules are proposed for additional collection. Scope
 each event to the host and, where applicable, the enabled target.
 
@@ -119,5 +120,5 @@ prune a repository. [Restore promotion](restore-promotion.md) · [Incident seman
 `python3 -B tests/platform/test_monitor_maintenance.py -v` reads the shipped
 timer defaults and Nix unit settings, then exercises native backup-age and
 health logic with synthetic clocks and unit state. The test covers the
-26-hour boundary, the weekly-integrity signal gap, and expiry of an approved
+26-hour boundary, the integrity-failure host incident, and expiry of an approved
 restore hold. It uses no deployed services or notification endpoints.

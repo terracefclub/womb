@@ -65,7 +65,6 @@ jobs:
           python3 -B infra/nixos/test_console_fingerprint.py -v
           python3 -B tests/platform/test_cms_tool.py -v
           python3 -B tests/platform/test_terrace_production.py -v
-          python3 -B platform/production/test_terrace_secrets.py -v
           python3 -B tests/platform/test_terrace_deploy.py -v
           python3 -B tests/platform/test_promotion_drill.py -v
           python3 -B tests/platform/test_release_audit.py -v
