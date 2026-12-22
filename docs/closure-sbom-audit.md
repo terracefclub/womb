@@ -129,12 +129,13 @@ direnv exec . python3 tools/closure-release-gate.py \
   --audit "$private/new-closure-audit" --exceptions "$exceptions"
 ```
 
-Each service keeps its own reviewed file and sets `exceptions` to its path. Each entry names one advisory, package type, package, version and the scopes
-it covers, with a reason, evidence and an expiry at most 60 days ahead. It
+Each service keeps its own reviewed file and sets `exceptions` to its path. Each entry names one advisory, package type, package, version, reviewed severity
+and the scopes it covers, with a reason, evidence and an expiry at most 60 days ahead. It
 applies only to Critical and High findings. There are no wildcards. The gate
 fails on an uncovered finding, an expired entry or an entry that matches
 nothing, so a rebuilt or upgraded package needs a fresh review. Exit 0 passes,
 1 blocks and 2 means the input is invalid. The verdict repeats the raw totals.
-A passing gate is not approval to promote a runtime.
+Check the reported `subject` hashes against
+the artifact you intend to release. A passing gate is not approval to promote a runtime.
 
-Test with `direnv exec . python3 -B tests/platform/test_closure_release_gate.py -v`.
+The synthetic checks above also cover the gate.

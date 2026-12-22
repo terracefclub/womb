@@ -19,7 +19,7 @@ MAX_DAYS = 60
 SCOPES = ("closure", "archive")
 BLOCKING = ("CRITICAL", "HIGH")
 ADVISORY = re.compile(r"CVE-[0-9]{4}-[0-9]{4,12}|GHSA(?:-[a-z0-9]{4}){3}|RUSTSEC-[0-9]{4}-[0-9]{4}")
-FIELDS = {"advisory", "packageType", "package", "version", "scopes", "reason", "evidence", "expires"}
+FIELDS = {"advisory", "packageType", "package", "version", "severity", "scopes", "reason", "evidence", "expires"}
 
 
 def text(value, minimum=1):
@@ -37,6 +37,8 @@ def load_exceptions(path, today):
         require(isinstance(entry, dict) and set(entry) == FIELDS)
         require(ADVISORY.fullmatch(text(entry["advisory"])))
         key = tuple(text(entry[field]) for field in ("advisory", "packageType", "package", "version"))
+        severity = entry["severity"]
+        require(severity in BLOCKING)
         scopes = entry["scopes"]
         require(isinstance(scopes, list) and scopes and len(set(scopes)) == len(scopes)
                 and all(scope in SCOPES for scope in scopes))
@@ -48,7 +50,7 @@ def load_exceptions(path, today):
         require(expires <= today + timedelta(days=MAX_DAYS))
         for scope in scopes:
             require((scope, key) not in accepted)
-            accepted[scope, key] = expires
+            accepted[scope, key] = expires, severity
     return accepted, digest
 
 
@@ -63,11 +65,15 @@ def judge(directory, exceptions, today):
         for key, (severity, _) in findings.items():
             if severity not in BLOCKING:
                 continue
-            expires = accepted.get((scope, key))
+            expires, reviewed = accepted.get((scope, key), (None, None))
             if expires is None:
                 unexcepted.append(key)
                 continue
             used.add((scope, key))
+            # A finding rated worse than what was reviewed needs a new review.
+            if reviewed != "CRITICAL" and severity == "CRITICAL":
+                unexcepted.append(key)
+                continue
             (excepted if today < expires else expired).append(key)
         result[scope] = {
             **audit["finding_totals"](findings.values()),
@@ -79,7 +85,11 @@ def judge(directory, exceptions, today):
     stale = [{"scope": scope, "advisory": key[0], "package": key[2], "version": key[3]}
              for scope, key in sorted(accepted.keys() - used)]
     passed = not stale and not any(row["unexceptedCount"] for row in result.values())
-    return {"passed": passed, "evaluated": today.isoformat(), "exceptionsSha256": digest,
+    summary, _ = audit["read_json"](directory / "summary.json")
+    subject = {"closureRootId": summary["closure"]["rootId"],
+               "archiveSha256": summary["archive"]["archiveSha256"],
+               "databaseArchiveSha256": summary["databaseArchiveSha256"]}
+    return {"passed": passed, "subject": subject, "evaluated": today.isoformat(), "exceptionsSha256": digest,
             "stale": stale, "scopes": result}
 
 
