@@ -1,0 +1,42 @@
+# One root per deployed service, taken from the platform's locked nixpkgs and
+# the same recipes the modules use. Input of tools/service-scan.py.
+# Windmill and Documenso have their own source audits.
+let
+  platform = builtins.getFlake (toString ../platform);
+  system = "x86_64-linux";
+  pkgs = import platform.inputs.nixpkgs {
+    inherit system;
+    config = {};
+    overlays = [];
+  };
+  # Home Assistant, Frigate and go2rtc are composed by their NixOS modules.
+  demos =
+    (platform.inputs.nixpkgs.lib.nixosSystem {
+      inherit system;
+      modules = [
+        ../platform/demos.nix
+        {
+          terrace.demos.enable = true;
+          system.stateVersion = "26.05";
+        }
+      ];
+    }).config.services;
+  vaultwarden = import ../platform/vaultwarden/release.nix {inherit pkgs;};
+in {
+  inherit (pkgs) keycloak nginx openssh podman restic tailscale k3s;
+  postgresql = pkgs.postgresql_18;
+  node = pkgs.nodejs_24;
+  headscale = import ../platform/headscale-package.nix {inherit pkgs;};
+  vaultwarden = vaultwarden.server;
+  vaultwarden-webvault = vaultwarden.webvault;
+  # The package the unit runs, with the configured components' dependencies.
+  home-assistant = demos.home-assistant.finalPackage;
+  # The Frigate module rebuilds nginx with extra modules.
+  nginx-frigate = pkgs.nginx.override {modules = pkgs.nginx.modules ++ demos.nginx.additionalModules;};
+  # Frigate and go2rtc run ffmpeg from their settings, outside their closures.
+  ffmpeg-frigate = demos.frigate.settings.ffmpeg.path;
+  ffmpeg-go2rtc = dirOf (dirOf demos.go2rtc.settings.ffmpeg.bin);
+  frigate = demos.frigate.package;
+  go2rtc = demos.go2rtc.package;
+  sops-install-secrets = platform.inputs.sops-nix.packages.${system}.sops-install-secrets;
+}

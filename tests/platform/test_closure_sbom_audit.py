@@ -1,4 +1,5 @@
 """Synthetic tests of closure and Docker archive audit receipts and their release gate."""
+import datetime
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, timedelta
@@ -553,6 +554,58 @@ class GateTests(unittest.TestCase):
             with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 self.assertEqual(gate["main"](["--audit", str(self.directory), "--exceptions", str(path)]),
                                  expected)
+
+
+SCAN = runpy.run_path(str(ROOT / "tools/service-scan.py"))
+TODAY = datetime.date(2026, 12, 22)
+
+
+def scan_match(advisory, severity, fix=()):
+    return {"vulnerability": {"id": advisory, "severity": severity, "fix": {"versions": list(fix)}},
+            "artifact": {"name": "pkg", "version": "1"}}
+
+
+def scan_exception(**changes):
+    return {"service": "nginx", "id": "CVE-1", "package": "pkg", "version": "1",
+            "reason": "no upstream fix", "owner": "operator", "expires": "2027-01-31", **changes}
+
+
+def scan_accepted(*entries):
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "exceptions.json"
+        path.write_text(json.dumps({"schemaVersion": 1, "exceptions": list(entries)}))
+        return SCAN["load_exceptions"](path, TODAY)
+
+
+class ServiceScanTest(unittest.TestCase):
+    def test_gate_fails_serious_and_fixable_only(self):
+        report = {"matches": [scan_match("CVE-1", "High"), scan_match("CVE-2", "Low", ["2"]), scan_match("CVE-3", "Medium")]}
+        counts, failing = SCAN["evaluate"]("nginx", report, set())
+        self.assertEqual(counts, {"total": 3, "serious": 1, "fixable": 1, "excepted": 0})
+        self.assertEqual([f["id"] for f in failing], ["CVE-1", "CVE-2"])
+
+    def test_exception_is_exact(self):
+        report = {"matches": [scan_match("CVE-1", "Critical")]}
+        self.assertEqual(SCAN["evaluate"]("nginx", report, scan_accepted(scan_exception()))[1], [])
+        self.assertEqual(len(SCAN["evaluate"]("restic", report, scan_accepted(scan_exception()))[1]), 1)
+        self.assertEqual(len(SCAN["evaluate"]("nginx", report, scan_accepted(scan_exception(version="2")))[1]), 1)
+
+    def test_expired_exception_no_longer_applies(self):
+        self.assertEqual(scan_accepted(scan_exception(expires="2026-12-21")), set())
+
+    def test_rejects_blanket_long_or_unowned(self):
+        unowned = scan_exception()
+        del unowned["owner"]
+        for entry in (scan_exception(id="*"), scan_exception(expires="2028-01-01"), unowned):
+            with self.assertRaises(ValueError):
+                scan_accepted(entry)
+
+    def test_suppressed_report_is_rejected(self):
+        with self.assertRaises(ValueError):
+            SCAN["findings"]({"matches": [], "ignoredMatches": [{}]})
+
+    def test_committed_exception_file_is_valid(self):
+        SCAN["load_exceptions"](SCAN["EXCEPTIONS"], datetime.date.today())
 
 
 if __name__ == "__main__":
