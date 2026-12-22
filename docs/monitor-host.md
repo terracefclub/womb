@@ -44,15 +44,19 @@ monitor identity is the role name. A failed delivery leaves
 Read the queue on the host with
 `journalctl -u terrace-monitor.service`.
 
+Entries of your own in `terrace.monitor.units` are added to the automatic list.
+
 The programs come from `tools/`, so the platform flake must be referenced
 through the repository (`git+...?dir=platform`, as `infra/nixos` does), not as
 a bare `path:` to `platform/`.
 
 ## Backlog
 
-The queue keeps the newest 1000 events. Older ones are dropped and counted in
+The queue is held to 1000 events. The oldest ones are dropped and counted in
 the state file, the journal says how many, and new transitions keep being
-recorded. Open incidents stay in the state even when their events were dropped.
+recorded. The newest event of each subject is never dropped, so an open incident
+or its recovery still arrives. A new state numbers its events from the clock, so
+a reinstalled host does not collide with what its receiver already holds.
 Without a `deliveryConfig` the backlog alert appears after 200 events: set up a
 receiver, or clear the queue with `monitor_incidents.py drain --ack-event`.
 
@@ -61,7 +65,8 @@ receiver, or clear the queue with `monitor_incidents.py drain --ack-event`.
 A stopped host cannot report itself. `platform/monitor-observer.nix` runs on a
 **different machine**: it receives events and heartbeats, raises
 `checker-heartbeat` when a watched host is silent for `maxAge` seconds (300 by
-default), and hands every event to a destination.
+default), and hands every event to a destination. After its own
+restart it waits `maxAge` before calling any host silent.
 
 ```nix
 # Observer (import platform/monitor-observer.nix)
@@ -87,7 +92,8 @@ The monitor name is the host name (production roles: `app`, `relay`).
 **Destination interface:** `notifyCommand` is a program that gets one JSON
 object on stdin (`monitor`, `source`, `subject`, `phase`, `reason`,
 `event_id`, `incident_id`, `observed_at`) and exits 0 once it has accepted it.
-A non-zero exit is retried, so it must tolerate a repeated `event_id`. Without
+A non-zero exit is retried, so it must tolerate a repeated `event_id`. While one
+host's event is refused, that host's later events wait; other hosts continue. Without
 it events go to the observer's journal. No destination that reaches a person is
 shipped; the choice is the owner's.
 
