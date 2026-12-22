@@ -120,7 +120,7 @@ else:
             self.assertEqual(directory.parent, self.work)
             self.assertEqual(stat.S_IMODE(directory.stat().st_mode), 0o700)
 
-    def staged_scan(self, drift=False, archive_db=DATABASE, omit_runtime=False):
+    def staged_scan(self, drift=False, archive_db=DATABASE, omit_runtime=False, hook=None):
         db = self.work / "db"
         db.write_bytes(b"offline database fixture")
         image = self.work / "recorded-image"
@@ -128,7 +128,8 @@ else:
         out = self.work / "receipts"
         args = argparse.Namespace(closure=STORE, tools=Path(TOOLS), output=out,
                                   db_archive=db, db_sha256=sha(db.read_bytes()),
-                                  archive=image, archive_sha256=sha(image.read_bytes()))
+                                  archive=image, archive_sha256=sha(image.read_bytes()),
+                                  unversioned=[hook[44:]] if hook else None)
         commands = []
 
         def execute(command, env, work, output=None, timeout=180):
@@ -139,6 +140,9 @@ else:
                 self.assertEqual(arguments, ["path-info", "--offline", "--recursive", "--json", STORE])
                 data = {STORE: {"narHash": NAR, "narSize": 1 + (drift and "-after" in output.name),
                                 "references": []}}
+                if hook:
+                    data[STORE]["references"] = [hook]
+                    data[hook] = {"narHash": NAR, "narSize": 1, "references": []}
             elif Path(executable).name == "sbomnix":
                 output = Path(arguments[-1])
                 data = {"bomFormat": "CycloneDX", "components": [
@@ -183,6 +187,13 @@ else:
         self.assertTrue(receipt["archive"]["blocked"])
         self.assertEqual(receipt["archive"]["reportSha256"], sha((out / "archive.grype.json").read_bytes()))
         self.assertEqual(len([c for c in commands if c[0] == "path-info"]), 2)
+
+    def test_exempt_runtime_path_receipt_still_verifies(self):
+        out, _ = self.staged_scan(hook="/nix/store/" + "d" * 32 + "-strip.sh")
+        closure = json.loads((out / "summary.json").read_text())["closure"]
+        self.assertEqual((closure["runtimePaths"], closure["coveredRuntimePaths"],
+                          closure["exemptRuntimePaths"], closure["unversioned"]), (2, 1, 1, ["strip.sh"]))
+        audit["audited_findings"](out)
 
     def test_sbom_omission_fails_without_scanning_or_publishing_receipt(self):
         _, commands = self.staged_scan(omit_runtime=True)
@@ -606,6 +617,16 @@ class ServiceScanTest(unittest.TestCase):
 
     def test_committed_exception_file_is_valid(self):
         SCAN["load_exceptions"](SCAN["EXCEPTIONS"], datetime.date.today())
+
+
+class UnversionedComponentTest(unittest.TestCase):
+    def test_only_a_named_component_may_lack_a_version(self):
+        report = {"bomFormat": "CycloneDX", "components": [{"name": "local-wrapper"}]}
+        with patch.dict(audit["versioned_sbom"].__globals__,
+                        {"sbom_components": lambda _: [(report["components"][0], False, {STORE})]}):
+            with redirect_stderr(io.StringIO()), self.assertRaises(ValueError):
+                audit["versioned_sbom"](report, "root", str)
+            self.assertEqual(audit["versioned_sbom"](report, "root", str, {"local-wrapper"}), ["local-wrapper"])
 
 
 if __name__ == "__main__":

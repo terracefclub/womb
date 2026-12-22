@@ -17,6 +17,12 @@ NIX_FILE = ROOT / "tools/service-closures.nix"
 EXCEPTIONS = ROOT / "platform/vulnerability-exceptions.json"
 MAX_DAYS = 60
 SERIOUS = ("CRITICAL", "HIGH")
+# Versionless local wrappers, hooks and model data: no advisory can name them.
+UNVERSIONED = {
+    "podman": ["podman-helper-binary-wrapper"],
+    "frigate": ["coco_91cl_bkgr.txt", "expand-response-params", "ssdlite_mobiledet_coco_qat_postprocess.tflite",
+                "ssdlite_mobiledet_coco_qat_postprocess_edgetpu.tflite", "strip.sh"],
+}
 FIELDS = {"service", "id", "package", "version", "reason", "owner", "expires"}
 
 
@@ -79,13 +85,18 @@ def service_names():
 
 def audit(service, args):
     """Build one root and run the existing offline closure audit on it."""
-    root = args.output / "roots" / service
-    subprocess.run(["nix", "build", "--impure", "-f", str(NIX_FILE), service, "--out-link", str(root)], check=True)
+    # Some roots have several outputs: realise them, then scan the default one.
+    subprocess.run(["nix", "build", "--impure", "-f", str(NIX_FILE), service,
+                    "--out-link", str(args.output / "roots" / service)], check=True)
+    root = subprocess.run(["nix", "eval", "--impure", "--raw", "-f", str(NIX_FILE), service,
+                           "--apply", "toString"], check=True, capture_output=True, text=True).stdout
     directory = args.output / service
     code = subprocess.run([sys.executable, "-B", str(ROOT / "tools/closure-sbom-audit.py"),
-                           "--tools", str(args.tools), "--closure", str(root.resolve()),
+                           "--tools", str(args.tools), "--closure", root,
                            "--db-archive", str(args.db_archive), "--db-sha256", args.db_sha256,
-                           "--output", str(directory)], stdout=subprocess.DEVNULL).returncode
+                           "--output", str(directory),
+                           *(f"--unversioned={name}" for name in UNVERSIONED.get(service, ()))],
+                          stdout=subprocess.DEVNULL).returncode
     if code not in (0, 1) or not (directory / "summary.json").is_file():
         raise RuntimeError(f"audit of {service} is incomplete")
     return json.loads((directory / "closure.grype.json").read_text())
