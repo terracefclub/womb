@@ -75,8 +75,9 @@ def hostile_search_path(machine):
 def refused_start(machine, reason):
     """The server must fail to start for this reason, not for another one."""
     machine.fail("systemctl start " + SERVER, timeout=960)
-    machine.wait_until_succeeds("{ journalctl -b -u " + SERVER + "; journalctl -b --namespace=terrace-apps -u " + SERVER
-                                + "; } 2>/dev/null | grep -q '" + reason + "'", timeout=20)
+    # Read the whole log: an early exit from grep would fail the pipeline.
+    machine.wait_until_succeeds("journalctl --namespace=terrace-apps -u " + SERVER + " -o cat --no-pager | grep -cF "
+                                + shlex.quote(reason), timeout=20)
     machine.succeed("systemctl stop " + SERVER)
 
 
