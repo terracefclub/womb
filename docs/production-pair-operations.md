@@ -12,8 +12,9 @@ expiry cleanup script in the private run directory. Generate one stock
 bootstrap key pair there as `operator-ed25519` and `operator-ed25519.pub`.
 Keep that key distinct from the installed operator and the four host keys.
 Provide one IPv4 /32, an allowed EU location and two x86 server types to
-`Placement`. Both generations use that placement. The controller should
-verify the app capacity and keep the storage region separate.
+`Placement`. For the [live rehearsal](production-pair-live.md), verify
+capacity for both server types in Nuremberg and Falkenstein. The latter
+hosts the replacement pair. Keep the independent store in Helsinki.
 
 Call `Workflow(directory, writer.plan, operations).run(writer.approved_sha256)`
 with the independently reviewed configuration. The host factory receives

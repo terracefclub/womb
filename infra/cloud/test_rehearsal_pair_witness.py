@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import rehearsal_pair_witness as witness
@@ -67,6 +68,51 @@ class WitnessTest(unittest.TestCase):
                          [self.manifests[r] for r in lease.ROLES])
         bad=dict(self.manifests); bad["app"]=bad["app"].replace(b'"app"',b'"relay"',1)
         with self.assertRaises(pair.Refused): witness.make_request(self.call(witness.STEPS[0]),self.snapshots,bad)
+
+    def test_reader_waits_for_next_tick_before_parsing_either_checkpoint(self):
+        for step in witness.STEPS:
+            request = self.request(step)
+            tick = request["requestedAt"]
+            clock = Mock()
+            clock.time.return_value = tick - 0.375
+            clock.sleep.side_effect = lambda delay: setattr(clock.time, "return_value", tick)
+            with self.subTest(step=step), patch.object(witness, "time", clock):
+                snapshots, _, _ = witness._parse_request(
+                    self.plan, request, deadline=2, monotonic=lambda: 1)
+                self.assertEqual(snapshots, self.snapshots)
+                clock.sleep.assert_called_once_with(0.375)
+                self.assertEqual(request["requestedAt"], tick)
+
+    def test_reader_never_waits_past_lease_expiry(self):
+        request = self.request(witness.STEPS[0])
+        request["requestedAt"] = self.plan.expires_at
+        with patch.object(witness, "time") as clock:
+            clock.time.return_value = self.plan.expires_at - 0.25
+            with self.assertRaises(pair.Refused):
+                witness._parse_request(self.plan, request, deadline=2, monotonic=lambda: 1)
+            clock.sleep.assert_not_called()
+
+    def test_future_request_fails_closed(self):
+        request = self.request(witness.STEPS[0])
+        tick = request["requestedAt"]
+        for label, fields, deadline, ticks, sleeps in (
+            ("producer", {}, None, [], 0),
+            ("wrong scope", {"readerScope": "0"*64}, 2, [], 0),
+            ("invalid time", {"requestedAt": True}, 2, [], 0),
+            ("large skew", {"requestedAt": tick+1}, 2, [], 0),
+            ("insufficient budget", {}, 1.25, [1], 0),
+            ("frozen clock", {}, 2, [1, 1.5], 1),
+            ("overslept", {}, 2, [1, 2], 1),
+        ):
+            clock = Mock()
+            clock.time.return_value = tick - 0.5
+            if label == "overslept":
+                clock.sleep.side_effect = lambda delay: setattr(clock.time, "return_value", tick)
+            with self.subTest(label=label), patch.object(witness, "time", clock):
+                with self.assertRaises(pair.Refused):
+                    witness._parse_request(self.plan, {**request, **fields}, deadline=deadline,
+                                           monotonic=Mock(side_effect=ticks))
+                self.assertEqual(clock.sleep.call_count, sleeps)
 
     def test_response_verification_writes_both_receipts_for_workflow(self):
         req=self.request(witness.STEPS[0]); response=self.response(req)

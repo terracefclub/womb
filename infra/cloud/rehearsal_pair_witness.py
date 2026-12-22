@@ -101,7 +101,7 @@ def make_request(call, snapshots, producer_manifests):
     return request
 
 
-def _parse_request(plan, request):
+def _parse_request(plan, request, *, deadline=None, monotonic=time.monotonic):
     pair.require(type(request) is dict and request.keys() == {
         "schema", "run", "approvalSha256", "step", "readerScope", "storageScope", "sourceScope",
         "requestedAt", "snapshots", "producerManifests"}, "Mac witness request shape rejected")
@@ -109,8 +109,20 @@ def _parse_request(plan, request):
                  and request["run"] == plan.run and request["approvalSha256"] == plan.approval_sha256()
                  and request["step"] in STEPS and request["readerScope"] == plan.reader_scope
                  and request["storageScope"] == plan.storage_scope and request["sourceScope"] == plan.builder_scope
-                 and type(request["requestedAt"]) is int and 1 <= request["requestedAt"] <= int(time.time()),
+                 and type(request["requestedAt"]) is int and request["requestedAt"] >= 1,
                  "Mac witness request scope rejected")
+    requested = request["requestedAt"]
+    now = time.time()
+    # Only the receiving clock may wait for the next whole-second timestamp.
+    if requested > now and deadline is not None:
+        pair.require(requested == int(now) + 1 and requested < plan.expires_at,
+                     "Mac witness request clock too far ahead")
+        delay = requested - now
+        pair.require(monotonic() + delay < deadline, "Mac witness clock wait exceeds deadline")
+        time.sleep(delay)
+        pair.require(monotonic() < deadline, "Mac witness clock wait timed out")
+    pair.require(requested <= int(time.time()) < plan.expires_at,
+                 "Mac witness request outside local time window")
     pair.require(type(request["snapshots"]) is list and len(request["snapshots"]) == len(ROLES)
                  and type(request["producerManifests"]) is list and len(request["producerManifests"]) == len(ROLES),
                  "Mac witness request pair missing")
@@ -246,7 +258,8 @@ class MacWitness:
         """Export and fully restore the request's two exact snapshots, then return Mac receipts."""
         pair.require(type(request) is dict and step in STEPS and request.get("step") == step
                      and request.get("run") == self.plan.run, "Mac witness readback step rejected")
-        snapshots, _expected, manifests = _parse_request(self.plan, request)
+        snapshots, _expected, manifests = _parse_request(
+            self.plan, request, deadline=deadline, monotonic=self.monotonic)
         pair.require(all(s.storage_scope == self.plan.storage_scope for s in snapshots),
                      "Mac witness snapshots use another storage scope")
         passwords = {role: _repository_password(self.passwords[role]) for role in ROLES}
