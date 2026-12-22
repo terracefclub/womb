@@ -61,7 +61,8 @@ in
 
       def events():
           query = "select payload from accepted_events order by cast(substr(event_id, instr(event_id, 'evaluate:') + 9) as integer)"
-          raw = machine.succeed(f'sqlite3 {base}/events.sqlite "{query}" 2>/dev/null || true')
+          # Never let sqlite3 create the ledger: the receiver refuses a file it did not make.
+          raw = machine.succeed(f'test ! -e {base}/events.sqlite || sqlite3 -readonly {base}/events.sqlite "{query}" 2>/dev/null || true')
           return [(e["phase"], e["subject"], e["reason"]) for e in map(json.loads, raw.splitlines())]
 
       def expect(*wanted):
