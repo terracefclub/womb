@@ -228,9 +228,14 @@ in {
             target.succeed("systemctl restart sshd.service")
             target.wait_for_open_port(22)
             check_kex("${classicalKex}")
-            failure = source.fail("timeout 15 terrace-backup restic primary snapshots --json 2>&1")
-            assert "no matching key exchange method found" in failure.lower()
-            assert "their offer: ${classicalKex}" in failure.lower()
+            source.fail("timeout 15 terrace-backup restic primary snapshots --json 2>&1")
+            # restic can exit before it relays ssh's message, so read the server's record.
+            # It shows that the client offered only the hybrid exchange.
+            target.wait_until_succeeds(
+                "journalctl -b -t sshd-session --no-pager "
+                "| grep -F 'no matching key exchange method found. Their offer: ${hybridKex},ext-info-c'",
+                timeout=15,
+            )
             assert snapshots("secondary") == []
         finally:
             target.succeed("rm -f ${kexOverride} && systemctl restart sshd.service")
