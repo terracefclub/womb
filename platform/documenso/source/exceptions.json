@@ -80,7 +80,7 @@
       "evidence": [
         "platform/glibc-244.nix",
         "https://github.com/NixOS/nixpkgs/blob/d80fb7ed7a1846797248a23168a35dc472b31089/pkgs/development/libraries/glibc/2.44-master.patch",
-        "https://github.com/NixOS/nixpkgs/blob/d80fb7ed7a1846797248a23168a35dc472b31089/pkgs/development/libraries/glibc/2.44-master.patch",
+        "https://sourceware.org/bugzilla/show_bug.cgi?id=17142",
         "docs/documenso-source.md#release-gate-exceptions"
       ],
       "expires": "2027-02-05"
@@ -182,7 +182,7 @@
       "scopes": [
         "archive"
       ],
-      "reason": "The upstream SCRAM iteration limit is backported into the vendored crate; eight regression tests run in postgresCheck.",
+      "reason": "The upstream SCRAM iteration limit is backported into the vendored crate; its regression tests run in postgresCheck.",
       "evidence": [
         "platform/documenso/source/prisma-postgres-scram.patch",
         "platform/documenso/source/postgres-check.nix",

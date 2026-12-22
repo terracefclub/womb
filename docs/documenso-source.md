@@ -205,7 +205,8 @@ evaluation for its temporary libc substitution.
 Run from the repository root on the amd64 Linux builder.
 
 ```sh
-(cd platform && BUILD_LOCK=/absolute/shared/build.lock ./run-check \
+(cd platform && BUILD_LOCK=/absolute/shared/build.lock \
+  CHECK_TIMEOUT=14400 CHECK_BUILD_TIMEOUT=10800 ./run-check \
   --impure --file documenso-upgrade-check.nix \
   --argstr tfcSource /absolute/path/to/tfc)
 ```

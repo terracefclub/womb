@@ -20,6 +20,9 @@ in {
   documents = {
     # Test nodes disable switching by default.
     system.switch.enable = true;
+    # A timer that fires before the first backup leaves a failed unit, and
+    # switch-to-configuration then exits non-zero.
+    systemd.timers = pkgs.lib.genAttrs ["terrace-backup" "terrace-backup-check" "terrace-backup-freshness"] (_: {wantedBy = pkgs.lib.mkForce [];});
     # Two images and an isolated restore share the guest disk.
     virtualisation.diskSize = pkgs.lib.mkForce 16384;
     specialisation.source.configuration.terrace.documenso.runtime = "source";
@@ -52,7 +55,7 @@ in {
         return documents.succeed("podman inspect --format '{{.Image}}' terrace-documenso", timeout=10).strip().removeprefix("sha256:")
 
     def switch_runtime(system, identity):
-        documents.succeed(system + "/bin/switch-to-configuration test >/dev/null 2>&1", timeout=600)
+        documents.succeed(system + "/bin/switch-to-configuration test 2>&1", timeout=600)
         documents.succeed("systemctl restart terrace-documenso-image.service", timeout=300)
         documents.succeed("systemctl restart terrace-documenso-migrate.service", timeout=240)
         documents.succeed("systemctl restart terrace-documenso-bootstrap.service", timeout=240)
