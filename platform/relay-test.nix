@@ -43,6 +43,7 @@ in {
     start_all()
     relay.wait_for_unit("headscale.service")
     relay.wait_for_unit("nginx.service")
+    relay.wait_for_open_port(8080)  # headscale reports started before it listens
     client.wait_for_unit("multi-user.target")
     trust_consistent(client, "${certificate}/cert.pem", "relay:443", ["relay"], "relay")
     # The guard's failing path inside a VM: a certificate for the same name with a different key, made now.
