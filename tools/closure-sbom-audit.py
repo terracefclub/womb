@@ -397,8 +397,10 @@ def audited_findings(directory):
     coverage = {"coveredRuntimePaths", "additionalOutputPaths"}
     if coverage & closure.keys():
         require(coverage <= closure.keys())
+        exempt = closure.get("exemptRuntimePaths", 0)
+        require(type(exempt) is int and (exempt == 0 or exempt > 0 and closure.get("unversioned")))
         require(type(closure["coveredRuntimePaths"]) is int
-                and closure["coveredRuntimePaths"] == closure["runtimePaths"]
+                and closure["coveredRuntimePaths"] + exempt == closure["runtimePaths"]
                 and type(closure["additionalOutputPaths"]) is int and closure["additionalOutputPaths"] >= 0)
     sbom, sbom_hash = read_json(directory / "closure.cdx.json")
     require(sbom_hash == closure["sbomSha256"] and sbom["bomFormat"] == "CycloneDX"
@@ -518,8 +520,8 @@ def scan(args):
         run([tools / "bin/sbomnix", root, "--cdx", sbom], env, work, timeout=300)
         document, sbom_hash = read_json(sbom)
         allowed = frozenset(getattr(args, "unversioned", None) or ())
-        closure.update(sbom_coverage(document, {identity(path) for path in runtime_paths
-                                                if Path(path).name[33:] not in allowed}, identity))
+        exempt = {path for path in runtime_paths if Path(path).name[33:] in allowed}
+        closure.update(sbom_coverage(document, {identity(path) for path in runtime_paths - exempt}, identity))
         if before_root is not None:
             rewritten_sbom = work / "closure.rewritten.raw.cdx.json"
             sbom.rename(rewritten_sbom)
@@ -537,8 +539,14 @@ def scan(args):
             extras.extend((rewritten_sbom, original_sbom))
             sbom_hash = digest(sbom)
         skipped = versioned_sbom(document, closure["rootId"], identity, allowed)
-        skipped = sorted({*skipped, *(Path(path).name[33:] for path in runtime_paths
-                                      if Path(path).name[33:] in allowed)})
+        # An exempt path may still be in the SBOM; count only those it misses.
+        missing = {path for path in exempt
+                   if identity(path) not in {identity(out) for _, _, paths in sbom_components(document)
+                                             for out in paths}}
+        if missing:
+            closure["exemptRuntimePaths"] = len(missing)
+        closure["coveredRuntimePaths"] = closure["runtimePaths"] - len(missing)
+        skipped = sorted({*skipped, *(Path(path).name[33:] for path in missing)})
         if skipped:
             closure["unversioned"] = skipped
         closure["sbomSha256"] = sbom_hash
