@@ -96,4 +96,8 @@ GIT_SSH_COMMAND="${remote_ssh[*]}" git -C "$root" push -q --no-verify --no-signe
   printf '"${run[@]+"${run[@]}"}" '
   printf '%q ' "$@"
   printf '</dev/null\n'
-} | "${remote_ssh[@]}" "$host" bash -s
+} | "${remote_ssh[@]}" "$host" bash -s && exit 0
+code=$?
+# 255 is a lost connection (or ssh itself): the check may still be running there, so keep its files.
+((code == 255)) && keep=1
+exit "$code"

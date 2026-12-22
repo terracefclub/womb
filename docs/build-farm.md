@@ -21,7 +21,7 @@ tools/build-farm --env CHECK_TIMEOUT=7200 --env CHECK_BUILD_TIMEOUT=3600 \
 Run it from the worktree under test. It refuses uncommitted changes, pushes
 `HEAD` to a new directory under `~/terrace-work` on the builder, runs the
 command there with `BUILD_LOCK` set, and removes that directory afterwards
-(`--keep` leaves it for diagnosis; stop its `git fsmonitor--daemon` before
+(`--keep`, or a lost SSH connection, leaves it for diagnosis; stop its `git fsmonitor--daemon` before
 removing it). The exit status is the command's.
 
 ## Sharing a machine
