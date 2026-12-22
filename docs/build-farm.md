@@ -24,11 +24,25 @@ command there with `BUILD_LOCK` set, and removes that directory afterwards
 (`--keep`, or a lost SSH connection, leaves it for diagnosis; stop its `git fsmonitor--daemon` before
 removing it). The exit status is the command's.
 
-## Sharing a machine
+## Using three builders at once
+
+Give each independent check its own builder and keep the shared-queue host for
+jobs that must run there. With `A` as the builder that has a shared queue lock:
+
+```sh
+tools/build-farm --status "$A" "$B" "$C"
+tools/build-farm "$B" -- platform/monitor-check &
+tools/build-farm "$C" -- platform/check backup relay &
+tools/build-farm "$A" -- flock -w 14400 /path/to/shared.lock platform/check identity
+```
+
+
 
 - One check runs at a time per builder: `run-check` holds `BUILD_LOCK`, by
   default `~/.terrace-build.lock`. Where a builder already has a shared queue
-  lock, join it with `--lock /absolute/path`.
+  lock used with `flock`, wrap the command in `flock -w SECONDS LOCK` as above.
+  `--lock` makes `run-check` poll the lock instead, which can starve behind
+  blocking `flock` waiters.
 - The run is refused (exit 75) with less than 100 GB free on the builder's home
   or Nix store. Change it with `--min-free-gb`.
 - Pick an idle builder with `--status`. Do not use machines that run
