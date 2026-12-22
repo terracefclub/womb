@@ -29,7 +29,13 @@ in {
   headscale = import ../platform/headscale-package.nix {inherit pkgs;};
   vaultwarden = vaultwarden.server;
   vaultwarden-webvault = vaultwarden.webvault;
-  home-assistant = demos.home-assistant.package;
+  # The package the unit runs, with the configured components' dependencies.
+  home-assistant = demos.home-assistant.finalPackage;
+  # The Frigate module rebuilds nginx with extra modules.
+  nginx-frigate = pkgs.nginx.override {modules = pkgs.nginx.modules ++ demos.nginx.additionalModules;};
+  # Frigate and go2rtc run ffmpeg from their settings, outside their closures.
+  ffmpeg-frigate = demos.frigate.settings.ffmpeg.path;
+  ffmpeg-go2rtc = dirOf (dirOf demos.go2rtc.settings.ffmpeg.bin);
   frigate = demos.frigate.package;
   go2rtc = demos.go2rtc.package;
   sops-install-secrets = platform.inputs.sops-nix.packages.${system}.sops-install-secrets;
