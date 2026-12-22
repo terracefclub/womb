@@ -76,6 +76,11 @@ in {
         documents.succeed(f"umask 0377 && head -c 32 /dev/urandom | base64 > {BACKUP}/password && chmod 0400 {BACKUP}/id_ed25519")
         documents.succeed("terrace-backup init primary >/dev/null 2>&1", timeout=120)
 
+    # The browser's one-shot "disabled" phase already ran; the account stays off.
+    def assert_offboarded():
+        assert sql('SELECT count(*) FROM "User" WHERE email=\'local-alumni@terrace.invalid\' AND disabled') == "1"
+        assert sql('SELECT count(*) FROM "Session" WHERE "userId"=(SELECT id FROM "User" WHERE email=\'local-alumni@terrace.invalid\')') == "0"
+
     def upgrade_and_rollback():
         documents.succeed("systemctl start keycloak.service", timeout=300)
         documents.wait_until_succeeds(CURL + "--fail --silent --max-time 5 https://identity.terrace.invalid/realms/terrace/.well-known/openid-configuration >/dev/null", timeout=120)
@@ -91,7 +96,7 @@ in {
             start()
             assert running_image() != published_image
             browser("verify")
-            browser("disabled")
+            assert_offboarded()
             stop()
         with subtest("roll back to the published image from the off-site copy"):
             documents.succeed(f"terrace-backup-restore --target primary --dest {RESTORED} >/dev/null 2>&1", timeout=300)
@@ -106,6 +111,6 @@ in {
             start()
             assert running_image() == published_image
             browser("verify")
-            browser("disabled")
+            assert_offboarded()
   '';
 }
