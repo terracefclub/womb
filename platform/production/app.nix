@@ -236,7 +236,7 @@ in {
     # Server-to-server calls to the public origins stay on this host.
     networking.hosts."127.0.0.1" = cfg.publicHostnames;
 
-    # Upstream keycloakPostgreSQLInit writes the role password through mktemp;
+    # keycloakPostgreSQLInit writes the role password through mktemp;
     # give it a private tmpfs so the value never reaches the root disk. The unit
     # runs as postgres, so the mount must be world-writable and sticky like /tmp.
     systemd.services.keycloakPostgreSQLInit = {
@@ -244,7 +244,7 @@ in {
       # Its CREATE ROLE carries the cleartext password: if it ever failed, PostgreSQL would
       # log the statement text. This session never logs statements.
       environment.PGOPTIONS = "-c log_min_error_statement=panic -c log_statement=none -c log_min_duration_statement=-1";
-      # Upstream runs `psql --file` without ON_ERROR_STOP, so a failed CREATE ROLE still
+      # The init script runs `psql --file` without ON_ERROR_STOP, so a failed CREATE ROLE still
       # exits 0 and the unit reports success with no role. Make psql fail loudly.
       environment.PSQLRC = "${pkgs.writeText "terrace-keycloak-init-psqlrc" "\\set ON_ERROR_STOP on\n"}";
     };

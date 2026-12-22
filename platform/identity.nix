@@ -145,8 +145,9 @@ in {
       '';
     };
     systemd.services.keycloak = {
-      after = ["keycloakPostgreSQLInit.service" "postgresql.target"];
-      requires = ["keycloakPostgreSQLInit.service" "postgresql.target"];
+      # A restore host that brings its own database disables the unit above.
+      after = lib.optionals config.systemd.services.keycloakPostgreSQLInit.enable ["keycloakPostgreSQLInit.service" "postgresql.target"];
+      bindsTo = lib.optionals config.systemd.services.keycloakPostgreSQLInit.enable ["keycloakPostgreSQLInit.service" "postgresql.target"];
       environment.JAVA_OPTS_APPEND = "-Xms256m -Xmx768m -XX:MaxMetaspaceSize=256m";
       preStart = ''
         # Parse only the protected systemd credential, never at Nix evaluation time.
