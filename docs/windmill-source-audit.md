@@ -63,7 +63,9 @@ The gate covers Critical and High only. These Medium and Low findings remain:
 | Image | `rsa` 0.9.10 in the bundled `uv` | The latest `uv` still uses it. Windmill itself uses 0.10.0. |
 | Image | `magic-crypt` 3.1.13, SQLite CVE-2026-152923 | No fixed release. |
 | Image | `flock` 0.4.0 | Reports match by name; the first fixed version listed, 3.0.0.4112, belongs to another product. |
-| Cargo lock only | `jsonwebtoken`, `opentelemetry_sdk`, `thrift`, `lru`, `rand`, `rsa` 0.9.10 | Not in the compiled binary's crate list. |
+| Closure | glibc 2.44-79, 14 Medium and 5 Low | Five list a fix in 2.45 and one in 2.44; the rest list none. Not reviewed one by one. |
+| Closure | GCC 16.2.0 CVE-2023-4039 | The listed fix is dated 2023-09-12, before this release. |
+| Cargo lock only | `jsonwebtoken` 9.3.1, `opentelemetry_sdk` 0.30.0, `thrift` 0.17.0, `lru` 0.12.5, `rand` 0.7.3, `rsa` 0.9.10 | These versions are not in the compiled binary's crate list. |
 | Editor parser lock | `rsa`, `lru`, `magic-crypt` | Separate WebAssembly lock; not checked against the compiled modules. |
 | Frontend | `quill` 2.0.3 | No fixed release. |
 | Code generator | `@hey-api/openapi-ts` 0.43.2 | Build-time only; the fix is a jump to 0.97.3. |

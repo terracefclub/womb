@@ -141,6 +141,14 @@ class AuditTests(unittest.TestCase):
         _, _, rows = binary_audit["source_report"](self.path, self.lock_hash, self.locked, helpers, NOW)
         findings = binary_audit["correlate"](compiled, [*rows, row], helpers)
         self.assertIn(("CVE-2026-1002", "HIGH"), [(v["advisory"], v["severity"]) for v in findings])
+        # A registry copy with the same identity keeps its registry origin.
+        origin = helpers["CRATES_IO"]
+        registry = {origin: {"source": origin, "checksum": "c" * 64}}
+        entry = self.metadata["packages"][2]
+        with patch.dict(entry, {"source": "crates.io"}), patch.dict(
+                self.locked, {("openidconnect", version): registry}):
+            compiled = binary_audit["compiled_packages"](self.metadata, self.locked, "1.917.0", helpers, vendors)
+            self.assertEqual(compiled["openidconnect", version]["source"], "crates.io")
         # A different version of the same crate is not covered by that scan.
         self.metadata["packages"][2]["version"] = "0.0.1"
         self.locked["openidconnect", "0.0.1"] = {"": {}}
