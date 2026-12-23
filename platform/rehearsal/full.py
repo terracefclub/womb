@@ -48,7 +48,7 @@ class Refused(ValueError):
     """A refusal whose reason is a fixed text without paths or values; the command line prints it."""
 
 
-def require_controller_gone(run, run_id):
+def require_controller_gone(run, run_id, owner=False):
     # A failed or incomplete run is purged only when the controller that created it has exited.
     # Runs record it in controller.json (since the failed-run purge); the driver phase also in control.json.
     # Every record present must be well formed and name a process that is not running.
@@ -75,11 +75,12 @@ def require_controller_gone(run, run_id):
         except (OSError, IndexError):
             # Unreadable process state, or a /proc/PID/stat line without the expected fields.
             raise Refused('cannot tell whether the controller in ' + name + ' is running') from None
-        if current == start:
+        # A controller may purge its own failed run once its guests are off.
+        if current == start and not (owner and pid == os.getpid()):
             raise Refused('the controller in ' + name + ' is still running')
 
 
-def purge(path, confirmed=False, failed=False):
+def purge(path, confirmed=False, failed=False, owner=False):
     if not confirmed:
         raise ValueError()
     run, run_id, receipt = checked_run(path)
@@ -91,7 +92,7 @@ def purge(path, confirmed=False, failed=False):
             raise Refused('the receipt is not that of a failed or incomplete run')
         if not unit_off(unit) or owned_guests(run_id):
             raise Refused('the run unit or a tagged guest is still running')
-        require_controller_gone(run, run_id)
+        require_controller_gone(run, run_id, owner)
     # Otherwise only a completed, verified synthetic rehearsal.
     elif receipt.get('complete') is not True or receipt.get('computeOff') is not True or not unit_off(unit) or owned_guests(run_id):
         raise ValueError()
