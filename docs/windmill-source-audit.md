@@ -277,7 +277,8 @@ direnv exec . python3 -B -m unittest discover -s tests/platform \
 After a successful source scan, use the same checkout and store outputs.
 The ELF checker obtains the inner executable, source, release identity and
 extractor from the pinned Nix recipe. It matches the embedded Cargo graph to
-the lock and the primary and supplemental Trivy inventories. Missing metadata,
+the lock and the primary, supplemental and vendored-crate Trivy inventories, so
+keep the whole `$WINDMILL_AUDIT_OUTPUT` directory together. Missing metadata,
 an unknown graph format, an ambiguous package or stale reports block the gate.
 The receipt includes build and runtime crates. It does not establish which
 code paths each workflow executes.

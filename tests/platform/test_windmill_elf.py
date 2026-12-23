@@ -153,7 +153,8 @@ class AuditTests(unittest.TestCase):
         check(parent, summary["windmillSource"], summary, helpers)
         for change in ({"scanner": "e" * 64}, {"database": {}}, {"manifestSha256": "e" * 64}, {"results": {
                 **combined["results"], "windmill-vendored-cargo": {
-                    **combined["results"]["windmill-vendored-cargo"], "coverage": {"omitted": [{}]}}}}):
+                    **combined["results"]["windmill-vendored-cargo"], "coverage": {"omitted": [{}]}}}},
+                {"results": {**combined["results"], "windmill-source": {}}}):
             self.write("vendor/summary.json", {**combined, **change})
             with self.assertRaises(ValueError):
                 check(parent, summary["windmillSource"], summary, helpers)
@@ -164,6 +165,19 @@ class AuditTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check(parent, summary["windmillSource"], summary, helpers)
             (parent / name).write_bytes(data)
+        evidence = combined["results"]["windmill-vendored-cargo"]
+        changed = {**evidence, "reportSha256": self.write("vendor/windmill-vendored-cargo.json", report(
+            "Cargo.lock", [("openidconnect", binary_audit["VENDOR_CRATES"]["openidconnect"][0])]))}
+        self.write("vendor/summary.json", {**combined, "results": {
+            **combined["results"], "windmill-vendored-cargo": changed}})
+        with self.assertRaisesRegex(ValueError, "vendored Cargo scan"):
+            check(parent, summary["windmillSource"], summary, helpers)
+
+    def test_rejects_vendored_identities_outside_the_pinned_set(self):
+        with patch.dict(binary_audit["VENDOR_CRATES"], {"extra": ("1.0.0", "1" * 64)}):
+            parent, summary, _ = self.vendor_records()
+        with self.assertRaisesRegex(ValueError, "identities"):
+            binary_audit["vendor_report"](parent, summary["windmillSource"], summary, helpers)
 
     def test_rejects_missing_scanner_coverage(self):
         self.scan_records()

@@ -99,7 +99,7 @@ def compiled_packages(metadata, locked, version, helpers, vendors=frozenset()):
         # Cargo aliases can encode the same package edge more than once.
         edges[position] = set(dependencies)
         compiled[pair] = {"name": pair[0], "version": pair[1], "kind": kind,
-                          "source": "vendored" if pair in vendors else category}
+                          "source": "vendored" if not source and pair in vendors else category}
 
     require(len(roots) == 1, "missing unique Windmill root")
     require(any(pkg["kind"] == "runtime" and pkg["source"] not in ("local", "vendored") for pkg in compiled.values()),
