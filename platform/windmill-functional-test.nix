@@ -209,8 +209,10 @@ in
             ${pkgs.lib.optionalString (upgradeImage != null) upgrade.failureCleanup}
             # Native module failures keep the existing bounded private evidence path.
             try:
-                status, _ = host.execute("python /etc/windmill-evidence/capture.py >/dev/null 2>&1", timeout=45)
+                # capture.py prints fixed messages and labelled numbers only; the raw log stays private.
+                status, summary = host.execute("python /etc/windmill-evidence/capture.py 2>/dev/null", timeout=45)
                 if status == 0:
+                    print(summary)
                     assert not str(host.shared_dir).startswith("/nix/store/")
                     private = Path(host.shared_dir) / "windmill-functional-runtime-failure"
                     private.mkdir(mode=0o700)
