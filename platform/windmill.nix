@@ -201,8 +201,8 @@ in {
       enable = lib.mkEnableOption "the Nix-built public source candidate with Terrace's Keycloak sign-in";
       image = lib.mkOption {
         type = lib.types.package;
-        default = (import ./windmill/source).image;
-        defaultText = lib.literalExpression "(import ./windmill/source).image";
+        default = (import ./windmill/source/default.nix).image;
+        defaultText = lib.literalExpression "(import ./windmill/source/default.nix).image";
         description = "Docker archive built by the source recipe.";
       };
       issuer = lib.mkOption {
