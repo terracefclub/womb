@@ -152,9 +152,10 @@ let
     libc
     patch
     ;
-  # Use the original store paths even when another tool also references
-  # the same package. Each path gets exactly one replacement.
-  runtimePath = drv: patch (builtins.storePath (builtins.readFile (pkgs.writeText "documenso-path" (toString drv))));
+  # Use the original store paths even when another tool also references the
+  # same package: each path then gets exactly one replacement. readFile keeps
+  # the path's context, so this needs no impure builtins.storePath.
+  runtimePath = drv: patch (builtins.readFile (pkgs.writeText "documenso-path" (toString drv)));
   app = runtimePath unpatched;
   runtimePrisma = runtimePath prismaEngines;
   engines = enginePaths runtimePrisma;

@@ -21,7 +21,8 @@ class FunctionalFixtureTests(unittest.TestCase):
         for mode in ["create", "verify"]:
             self.assertEqual(fixture.mode_options([mode]), (mode, False))
             self.assertEqual(fixture.mode_options([mode, "--signing"]), (mode, True))
-        for args in [[], ["other"], ["disabled", "--signing"], ["create", "--other"], ["verify", "--signing", "extra"]]:
+        self.assertEqual(fixture.mode_options(["denied"]), ("denied", False))
+        for args in [[], ["other"], ["disabled", "--signing"], ["denied", "--signing"], ["create", "--other"], ["verify", "--signing", "extra"]]:
             with self.assertRaises(ValueError):
                 fixture.mode_options(args)
 

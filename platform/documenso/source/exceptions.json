@@ -140,24 +140,6 @@
       "expires": "2027-02-05"
     },
     {
-      "advisory": "CVE-2026-119586",
-      "packageType": "nix",
-      "package": "sqlite",
-      "version": "3.54.1",
-      "severity": "HIGH",
-      "scopes": [
-        "closure",
-        "archive"
-      ],
-      "reason": "The flaw is in the sqlite3 shell's .recover command. The runtime contains only the library, no sqlite3 program. No fixed release.",
-      "evidence": [
-        "platform/documenso/source/default.nix",
-        "https://www.vulncheck.com/advisories/sqlite-cli-through-3.54.1-command-injection-via-recover-output",
-        "docs/documenso-source.md#release-gate-exceptions"
-      ],
-      "expires": "2027-02-05"
-    },
-    {
       "advisory": "GHSA-hpcx-3pw8-g3j2",
       "packageType": "rust-crate",
       "package": "telemetry",

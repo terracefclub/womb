@@ -1,5 +1,8 @@
-{pkgs}: let
-  pin = builtins.fromJSON (builtins.readFile ./image.json);
+{
+  pkgs,
+  pinFile ? ./image.json,
+}: let
+  pin = builtins.fromJSON (builtins.readFile pinFile);
 in
   pkgs.dockerTools.pullImage {
     inherit (pin) imageName imageDigest sha256;
