@@ -147,6 +147,12 @@ the dedicated project, for one lease window with teardown.
 This proves off-site recovery only. Running the applications on cloud hosts
 is a separate lease and needs its own plan.
 
+## Result
+
+2026-12-22, synthetic data, commit `05b5eab` before squash: 46 steps passed on the
+builder with the recovery store on a second guest, and every guest disk was
+purged. The `--offsiteStore` path has unit tests only.
+
 ## Limits
 
 The guests share one builder and one virtual network. This does not show a
