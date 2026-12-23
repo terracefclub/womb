@@ -66,7 +66,13 @@
     imports = [install.nixosModules.hetzner-production-hardware];
     terrace.cloudDisk.device = disk;
   };
+  # The previous kept release runs on its own Node; the update to the pinned release changes it.
+  olderNode = first ? nodePackage && !paired;
   localModule = {
+    terrace.website = lib.optionalAttrs olderNode {
+      inherit (first) nodePackage;
+      nodeVersion = first.node;
+    };
     networking.hostName = "app";
     services.openssh.settings = lib.optionalAttrs paired {
       AllowTcpForwarding = "remote";
@@ -121,11 +127,16 @@
     # The release change and pending CMS migration from V0 (V1 is rolled back first).
     release = extend v0 [
       {
-        terrace.website = {
-          webPackage = lib.mkForce next.web;
-          cmsPackage = lib.mkForce next.cms;
-          revision = lib.mkForce next.revision;
-        };
+        terrace.website =
+          {
+            webPackage = lib.mkForce next.web;
+            cmsPackage = lib.mkForce next.cms;
+            revision = lib.mkForce next.revision;
+          }
+          // lib.optionalAttrs olderNode {
+            nodePackage = lib.mkForce pkgs.nodejs_24;
+            nodeVersion = lib.mkForce (builtins.fromJSON (builtins.readFile ../../platform/website-release.json)).node;
+          };
         terrace.production.app.releaseMigrations = lib.mkForce next.migrations;
       }
     ];
