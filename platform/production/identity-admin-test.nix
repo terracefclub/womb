@@ -728,6 +728,8 @@ in {
         locked_file = f"{H}/master-{locked}.password"
         keep_pattern(locked_file, "recovery-lockout")
         ok(root_only(locked_file) and probe("token", locked, locked_file) == "200", "the recovery account (random name) signs in")
+        # The lockout lasts 60 s and break-glass begin can take longer: the guessing goes on.
+        app.succeed("runuser -u nobody -- python3 /etc/identity-admin-probe.py token ops-alice /tmp/not-the-password")
         ok("lockout cleared" in tia(f"admin enable --admin {locked} --password-stdin --username ops-alice", stdin=locked_file), "recovery account clears the lockout")
         ok(probe("token", "ops-alice", alice) == "200", "named administrator back")
         ok(locked in tia("break-glass end --admin ops-alice --password-stdin", stdin=alice), "recovery account ended")
