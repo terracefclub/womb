@@ -228,7 +228,8 @@ when monitoring exists (the foundation has none yet; point a node-exporter textf
 collector at that directory). `terrace-backup age` prints each target's age and exits 1 when a backup is
 stale or never ran, the latest run failed, the last `restic check` failed, or no
 check has passed for `check.staleAfterDays` (a new repository gets that long
-from its first successful backup). The hourly freshness unit runs the same
+from its first successful backup). A failed check stays reported until one passes: after fixing the cause run
+`terrace-backup check TARGET`. A check that fails before the first backup is not recorded. The hourly freshness unit runs the same
 command and shows up in `systemctl --failed`. `terrace-production health` uses
 it too, so the [external monitor](monitor-external.md) raises and delivers an
 incident for missed or failed backups and verification once it is deployed.

@@ -205,7 +205,9 @@ cmd_check() {
       status_set "$t" check_last_ok 1
       log "target $t: check succeeded"
     else
-      status_set "$t" check_last_ok 0
+      # Before the first backup (not initialised, or unreachable) there is nothing to have verified: the unit fails and
+      # the backup age already reports the target. Recording it would keep a new host red until the next weekly check.
+      if [[ -n $(status_get "$t" backup_last_success) ]]; then status_set "$t" check_last_ok 0; fi
       log "target $t: check FAILED"
       failed=1
     fi
