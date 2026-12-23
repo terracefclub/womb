@@ -6,6 +6,8 @@
 }: let
   cfg = config.terrace.relay;
 in {
+  imports = [./monitor.nix];
+
   options.terrace.relay = {
     enable = lib.mkEnableOption "independent Terrace Headscale relay";
     hostname = lib.mkOption {

@@ -61,6 +61,7 @@ def main(argv=None):
     parser.add_argument("--unit", action="append", default=[], help="service that must be active; repeatable")
     parser.add_argument("--health-command", help="host health program, run with the single argument 'health'")
     parser.add_argument("--delivery-config", type=Path)
+    parser.add_argument("--heartbeat", action="store_true", help="after a good cycle, tell the observer this host is alive")
     parser.add_argument("--systemctl", default="systemctl")
     args = parser.parse_args(argv)
     if len(set(args.unit)) != len(args.unit) or not all(re.fullmatch(UNIT, unit) for unit in args.unit):
@@ -76,7 +77,7 @@ def main(argv=None):
         receipt = Path(temporary) / "units.json"
         receipt.write_text(json.dumps(rows), encoding="utf-8")
         command = [sys.executable, "-B", str(EVALUATOR), "evaluate", "--monitor", args.monitor,
-                   "--state", str(args.state), "--units", str(receipt), "--capacity"]
+                   "--state", str(args.state), "--units", str(receipt), "--capacity", "--bounded-queue"]
         if args.health_command:
             command.extend(("--health-exit", str(health_exit([args.health_command, "health"]))))
         try:
@@ -84,25 +85,44 @@ def main(argv=None):
         except (OSError, subprocess.TimeoutExpired):
             evaluated = None
     evaluated_ok = evaluated is not None and evaluated.returncode == 0
+    backlog = False
     if evaluated_ok:
         # Events carry only fixed subjects and reasons, so the journal is a safe local record.
-        for event in json.loads(evaluated.stdout)["events"]:
+        response = json.loads(evaluated.stdout)
+        queue = response["queue"]
+        backlog = queue["backlog"]
+        if backlog or queue["dropped"]:
+            print(f'Undelivered events: {queue["pending"]} queued, {queue["dropped"]} dropped since this state began.',
+                  file=sys.stderr)
+        for event in response["events"]:
             print(f'{event["phase"]} {event["subject"]} {event["reason"]}', flush=True)
     else:
         print("Monitoring cycle could not be evaluated.", file=sys.stderr)
 
     # Deliver even after a failed evaluation: a full queue only empties this way.
+    delivered_ok = True
     if args.delivery_config:
-        try:
-            delivered = run([sys.executable, "-B", str(DELIVERER), "--monitor", args.monitor,
-                             "--state", str(args.state), "--source", "evaluate",
-                             "--config", str(args.delivery_config)])
-        except (OSError, subprocess.TimeoutExpired):
-            delivered = None
-        if delivered is None or delivered.returncode != 0:
+        base = [sys.executable, "-B", str(DELIVERER), "--monitor", args.monitor, "--state", str(args.state),
+                "--config", str(args.delivery_config)]
+        commands = [base]
+        # A broken evaluator must look dead to the observer.
+        if args.heartbeat and evaluated_ok:
+            commands.append([*base, "--heartbeat"])
+        for command in commands:
+            try:
+                delivered = run(command)
+            except (OSError, subprocess.TimeoutExpired):
+                delivered = None
+            if delivered is None or delivered.returncode != 0:
+                delivered_ok = False
+        if not delivered_ok:
             print("Monitoring delivery failed; events stay queued.", file=sys.stderr)
-            return 3 if evaluated_ok else 2
-    return 0 if evaluated_ok else 2
+    if not evaluated_ok:
+        return 2
+    if not delivered_ok:
+        return 3
+    # A failed unit keeps an unread backlog visible on the host itself.
+    return 4 if backlog else 0
 
 
 if __name__ == "__main__":

@@ -47,7 +47,7 @@ in {
     trust_consistent(client, "${certificate}/cert.pem", "relay:443", ["relay"], "relay")
     # The guard's failing path inside a VM: a certificate for the same name with a different key, made now.
     client.wait_for_unit("terrace-test-system-trust.service")
-    client.succeed("curl --fail --max-time 5 https://relay/health")  # the system bundle alone trusts the served chain
+    client.wait_until_succeeds("curl --fail --max-time 5 https://relay/health")  # the system bundle alone trusts the served chain
     client.succeed("${pkgs.openssl.bin}/bin/openssl req -x509 -newkey rsa:2048 -sha256 -days 1 -nodes -keyout /tmp/other-key.pem -out /tmp/other.pem -subj /CN=relay -addext subjectAltName=DNS:relay 2>/dev/null")
     try:
         trust_consistent(client, "/tmp/other.pem", "relay:443", ["relay"], "deliberately wrong anchor")

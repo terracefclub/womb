@@ -223,7 +223,7 @@
   in
     a == b || a == "/" || lib.hasPrefix (a + "/") b;
 in {
-  imports = [./backup.nix];
+  imports = [./backup.nix ./monitor.nix];
   options.terrace.website = {
     enable = lib.mkEnableOption "optional native Terrace website and CMS (loopback only)";
     webPackage = lib.mkOption {

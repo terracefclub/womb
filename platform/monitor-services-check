@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'Run the monitoring check on an x86_64 Linux builder.' >&2; exit 1; }
+: "${BUILD_LOCK:?set the shared build lock path}"
+[[ $# -ge 1 ]] || { echo 'usage: platform/monitor-services-check identity|vaultwarden|relay|demos|single-node|documenso|windmill [--argstr NAME VALUE]...' >&2; exit 2; }
+name=$1
+shift
+cd "$(dirname "$0")"
+exec ./run-check --impure --file monitor-services-check.nix "$name" "$@"

@@ -24,6 +24,8 @@
     '';
   };
 in {
+  imports = [./monitor.nix];
+
   options.terrace.identity = {
     enable = lib.mkEnableOption "single-node Terrace identity host";
     hostname = lib.mkOption {

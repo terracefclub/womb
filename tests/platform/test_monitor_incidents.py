@@ -1,11 +1,16 @@
 from contextlib import redirect_stderr, redirect_stdout
 import fcntl
+import http.client
 import io
 import json
 from pathlib import Path
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -15,6 +20,7 @@ import monitor_incidents
 import monitor_observer
 import monitor_heartbeat
 import monitor_receive
+import monitor_sink
 import monitor_units
 
 BASE = 1_800_000_000
@@ -583,6 +589,124 @@ class UnitCycleTest(unittest.TestCase):
         with redirect_stderr(io.StringIO()):
             self.assertEqual(monitor_incidents.main(
                 ["evaluate", "--monitor", "app", "--state", str(self.state), "--health-exit", "0"]), 2)
+
+
+class BoundedQueueTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.state = self.root / "check.state"
+        self.units = self.root / "units.json"
+
+    def cycle(self, state):
+        self.units.write_text(json.dumps([{"unit": f"svc-{i}", "state": state} for i in range(20)]))
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(monitor_incidents.main([
+                "evaluate", "--monitor", "app", "--state", str(self.state), "--units", str(self.units),
+                "--bounded-queue"]), 0)
+        return json.loads(output.getvalue())
+
+    def test_queue_stays_bounded_reports_itself_and_keeps_journalling(self):
+        with patch.object(monitor_incidents, "BACKLOG_ALERT", 50), patch.object(monitor_incidents, "QUEUE_LIMIT", 100):
+            self.assertFalse(self.cycle("inactive")["queue"]["backlog"])
+            for index in range(12):
+                last = self.cycle("active" if index % 2 == 0 else "inactive")
+                # Every transition is still reported after the queue is full.
+                self.assertGreaterEqual(len(last["events"]), 20)
+            self.assertEqual(last["queue"]["pending"], 100)
+            self.assertGreater(last["queue"]["dropped"], 0)
+            self.assertTrue(last["queue"]["backlog"])
+        state = json.loads(self.state.read_text())
+        self.assertIn("monitor-backlog", state["active"])
+        monitor_incidents.validate_state(state, "evaluate", "app")
+
+    def test_trimming_keeps_the_event_of_an_incident_that_is_still_open(self):
+        state = monitor_incidents.load_state(self.state, "evaluate", "app", BASE)
+        state["subjects"] = sorted(state["subjects"] + ["unit/early", "unit/flapping"])
+        monitor_incidents.record_observation(self.state, state, {"unit/early": "unit_failed"}, BASE, limit=4)
+        for index in range(20):
+            monitor_incidents.record_observation(
+                self.state, state, {"unit/flapping": None if index % 2 else "unit_failed"}, BASE + index + 1, limit=4)
+        self.assertEqual(len(state["pending_events"]), 4)
+        self.assertEqual(state["pending_events"][0]["subject"], "unit/early")
+
+
+class SinkTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        (root / "tokens").mkdir()
+        (root / "tokens" / "app").write_text("a" * 32 + "\n")
+        (root / "state").mkdir(mode=0o700)
+        self.received = root / "received"
+        self.broken = root / "broken"
+        notify = root / "notify"
+        notify.write_text(f"#!/bin/sh\ntest ! -e {self.broken} && {{ cat; echo; }} >>{self.received}\n")
+        notify.chmod(0o700)
+        self.sink = monitor_sink.Sink(root / "tokens", root / "state", 60, str(notify))
+        self.auth = "Bearer " + "a" * 32
+
+    def delivered(self):
+        if not self.received.exists():
+            return []
+        return [(e["subject"], e["phase"]) for e in map(json.loads, self.received.read_text().splitlines())]
+
+    def test_silence_alerts_recovers_and_retries_the_destination(self):
+        now = int(time.time())
+        self.sink.check(started=now, now=now)
+        self.assertEqual(self.delivered(), [])
+        self.assertEqual(self.sink.accept(monitor_sink.deliver.HEARTBEAT_PATH, self.auth,
+                                          b'{"schema":1,"monitor":"app"}'), {"schema": 1, "accepted": True})
+        self.sink.check(now=now)
+        self.assertEqual(self.delivered(), [])
+        self.broken.write_text("")
+        self.sink.check(now=now + 600)
+        self.assertEqual(self.delivered(), [])
+        self.broken.unlink()
+        self.sink.check(now=now + 601)
+        self.assertEqual(self.delivered(), [("checker-heartbeat", "opened")])
+
+    def test_one_broken_host_or_event_does_not_silence_the_others(self):
+        (self.sink.tokens / "bpp").write_text("b" * 32 + "\n")
+        now = int(time.time())
+        (self.sink.state / "app.watch").write_text("not json")
+        self.sink.check(now=now)
+        self.assertEqual(self.delivered(), [("checker-heartbeat", "opened")])
+
+    def test_restarted_observer_gives_a_window_before_calling_a_host_stale(self):
+        now = int(time.time())
+        (self.sink.state / "app.heartbeat").write_text(str(now - 3600))
+        self.sink.check(started=now, now=now)
+        self.assertEqual(self.delivered(), [])
+        self.sink.check(started=now, now=now + 61)
+        self.assertEqual(self.delivered(), [("checker-heartbeat", "opened")])
+
+    def test_an_idle_client_does_not_block_the_listener(self):
+        root = self.sink.state.parent
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost",
+                        "-addext", "subjectAltName=DNS:localhost", "-keyout", root / "key", "-out", root / "cert"],
+                       check=True, capture_output=True)
+        listener = monitor_sink.server(self.sink, ("127.0.0.1", 0), root / "cert", root / "key")
+        threading.Thread(target=listener.serve_forever, daemon=True).start()
+        self.addCleanup(listener.server_close)
+        self.addCleanup(listener.shutdown)
+        port = listener.server_address[1]
+        with socket.create_connection(("127.0.0.1", port)):
+            connection = http.client.HTTPSConnection(
+                "localhost", port, timeout=5, context=ssl.create_default_context(cafile=str(root / "cert")))
+            connection.request("POST", monitor_sink.deliver.HEARTBEAT_PATH, b'{"schema":1,"monitor":"app"}',
+                               {"Authorization": self.auth})
+            self.assertEqual(connection.getresponse().status, 200)
+            connection.close()
+
+    def test_rejects_unknown_credentials_and_other_identities(self):
+        for authorization, body in ((None, b"{}"), ("Bearer " + "b" * 32, b"{}"),
+                                    (self.auth, b'{"schema":1,"monitor":"relay"}')):
+            with self.assertRaises(monitor_receive.ReceiveError):
+                self.sink.accept(monitor_sink.deliver.HEARTBEAT_PATH, authorization, body)
 
 
 if __name__ == "__main__":

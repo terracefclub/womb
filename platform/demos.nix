@@ -183,6 +183,8 @@
     '';
   };
 in {
+  imports = [./monitor.nix];
+
   options.terrace.demos = {
     enable = lib.mkEnableOption "synthetic Home Assistant and Frigate demonstrations (no real devices, cameras or cloud)";
     homeAssistant.enable = lib.mkOption {
