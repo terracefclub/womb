@@ -22,6 +22,7 @@ MIGRATED = "terrace_windmill_upgrade_saved"
 SERVER = "terrace-windmill-upgrade-server"
 WORKER = "terrace-windmill-upgrade-worker"
 RUNTIME_SMOKE = "terrace-windmill-runtime-smoke"
+QUIET_TIMEOUT = 10
 OLD_PORT = 18001
 PORT = 18004
 MARKER = Path("/sys/firmware/qemu_fw_cfg/by_name/opt/terrace-windmill-upgrade/raw")
@@ -81,8 +82,13 @@ def restore(path):
 
 
 def require_quiet():
-    assert sql(f"SELECT count(*) FROM pg_stat_activity WHERE datname IN ('{DATABASE}', '{MIGRATED}')",
-               "postgres") == "0"
+    # The previous psql server process or an autovacuum worker can still be
+    # listed for a moment. A writer that stays connected must still fail.
+    deadline = time.monotonic() + QUIET_TIMEOUT
+    while sql(f"SELECT count(*) FROM pg_stat_activity WHERE datname IN ('{DATABASE}', '{MIGRATED}')",
+              "postgres") != "0":
+        assert time.monotonic() < deadline
+        time.sleep(0.2)
 
 
 def database_oid(name):
