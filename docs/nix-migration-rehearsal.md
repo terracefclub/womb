@@ -15,6 +15,10 @@ The Vaultwarden server, Keycloak, PostgreSQL and nginx already come from the
 platform package set and stay the same. They run on the same guest, and their
 data moves with every backup.
 
+The candidate system sets `terrace.documenso.runtime = "source"`,
+`terrace.windmill.sourceBuild.enable = true` and the source-built
+`services.vaultwarden.webVaultPackage`. Nothing else differs.
+
 ## Run
 
 Use the x86-64 Linux builder, the shared build lock and the

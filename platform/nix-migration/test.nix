@@ -189,7 +189,7 @@ in {
           enable = true;
           image = candidates.windmill;
         };
-        _module.args.terraceDocumensoTestImage = candidates.documenso;
+        terrace.documenso.runtime = "source";
         services.vaultwarden.webVaultPackage = lib.mkForce candidates.webVault;
         systemd.services.terrace-vaultwarden-migration-server.environment.WEB_VAULT_FOLDER =
           lib.mkForce "${candidates.webVault}/share/vaultwarden/vault";
