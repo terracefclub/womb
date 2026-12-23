@@ -57,6 +57,7 @@ let
       ./patches/upgrade-npm-lock.patch
       ./patches/upgrade-web-tools.patch
       ./patches/upgrade-ui-deps.patch
+      ./patches/frontend-npm-security-2026-12.patch
       ./patches/source-keycloak-routes.patch
       ./patches/source-accounts.patch
       ./patches/windmill-rsa.patch
@@ -79,7 +80,7 @@ let
       cp ${./accounts.rs} backend/windmill-api/src/users_oss/terrace_accounts.rs
     '';
   };
-  npmDepsHash = "sha256-vFahbKv88LENjX5+EGyQeL4jHfAXzUwV5C/37CIEIp4=";
+  npmDepsHash = "sha256-zp/8QB+SvUiaor3LEDq1cdvquwCr4zGCM+jVQIPKUVQ=";
   npmDeps = pkgs.fetchNpmDeps {
     inherit src;
     name = "terrace-windmill-ui-${version}-npm-deps";
