@@ -344,7 +344,7 @@ changed values) and `verify`, and restores the previous file if either fails.
   escrow decrypts every past ciphertext, rotate every secret of every host
   (above).
 - **Lost (no copy left)**: while the hosts run, each can re-encrypt its own
-  file: make a new escrow key (`age-keygen`, offline), record its recipient as
+  file: make a new escrow key (`age-keygen -pq=false`, offline), record its recipient as
   the store's `escrow.recipient`, then for each host run `terrace-secrets escrow
   adopt <host> --address HOST` with the new key as `SOPS_AGE_KEY_FILE`: over the
   pinned channel the host re-encrypts its own file to {itself, new escrow}, and

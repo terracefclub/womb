@@ -23,7 +23,7 @@
       ssh-keygen -q -t ed25519 -N "" -f "$TMPDIR/operator"
       cp "$TMPDIR/operator.pub" "$out/operator.pub"
       ssh-keygen -q -t ed25519 -N "" -f "$out/repository-host"
-      age-keygen -o "$out/escrow.age" 2>/dev/null
+      age-keygen -pq=false -o "$out/escrow.age" 2>/dev/null
       age-keygen -y "$out/escrow.age" >"$out/escrow.pub"
       openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -sha256 -addext "basicConstraints=critical,CA:TRUE,pathlen:0" -addext "keyUsage=critical,keyCertSign,cRLSign" -subj /CN=TerracePairAppFixture -keyout "$out/ca-key.pem" -out "$out/ca.pem" 2>/dev/null
     '';

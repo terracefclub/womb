@@ -24,7 +24,7 @@
   publicKey = file: lib.removeSuffix "\n" (builtins.readFile "${keys}/${file}.pub");
   escrow = pkgs.runCommand "terrace-tls-rehearsal-escrow" {nativeBuildInputs = [pkgs.age];} ''
     mkdir $out
-    age-keygen -o $out/escrow.age 2>/dev/null
+    age-keygen -pq=false -o $out/escrow.age 2>/dev/null
     age-keygen -y $out/escrow.age >$out/escrow.pub
   '';
   escrowRecipient = lib.removeSuffix "\n" (builtins.readFile "${escrow}/escrow.pub");
