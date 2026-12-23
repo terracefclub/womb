@@ -132,7 +132,7 @@ class PromotionDrillCommands(unittest.TestCase):
             harness["exercise_hold"](machine, role)
             services = ["terrace-backup", "terrace-backup-check", "terrace-backup-freshness"]
             if role == "app":
-                services.append("terrace-identity-health")
+                services += ["terrace-identity-health", "terrace-identity-temporary-admin-check"]
             self.assertEqual(len(order), len(services) + 2)
             for service, (cmd, bound) in zip(services, order[:-2], strict=True):
                 self.assertIn(service + ".service", cmd)

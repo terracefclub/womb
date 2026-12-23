@@ -728,7 +728,11 @@ in {
         locked_file = f"{H}/master-{locked}.password"
         keep_pattern(locked_file, "recovery-lockout")
         ok(root_only(locked_file) and probe("token", locked, locked_file) == "200", "the recovery account (random name) signs in")
-        ok("lockout cleared" in tia(f"admin enable --admin {locked} --password-stdin --username ops-alice", stdin=locked_file), "recovery account clears the lockout")
+        # break-glass restarts Keycloak and outlasts the 60 s lockout, so none may be left: the guessing goes on.
+        for _ in range(6):
+            app.succeed("runuser -u nobody -- python3 /etc/identity-admin-probe.py token ops-alice /tmp/not-the-password")
+        out = tia(f"admin enable --admin {locked} --password-stdin --username ops-alice", stdin=locked_file)
+        ok("lockout cleared" in out, f"recovery account clears the lockout ({out.strip()})")
         ok(probe("token", "ops-alice", alice) == "200", "named administrator back")
         ok(locked in tia("break-glass end --admin ops-alice --password-stdin", stdin=alice), "recovery account ended")
         tia("admin enable --admin ops-alice --password-stdin --username ops-bob", stdin=alice)
