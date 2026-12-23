@@ -7,6 +7,9 @@
     package =
       if entry.id == "headscale"
       then import ./headscale-package.nix {inherit pkgs;}
+      # The website keeps the Node release its bundles were built with.
+      else if entry.id == "node"
+      then import ./website-node.nix {inherit (pkgs.stdenv.hostPlatform) system;}
       else builtins.getAttr entry.pin.package pkgs;
     # nixpkgs treats omitted sourceProvenance as source-built.
     provenance = package.meta.sourceProvenance or [pkgs.lib.sourceTypes.fromSource];

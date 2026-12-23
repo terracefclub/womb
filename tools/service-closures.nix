@@ -26,7 +26,7 @@ let
 in {
   inherit (pkgs) keycloak nginx openssh podman restic tailscale k3s;
   postgresql = pkgs.postgresql_18;
-  node = pkgs.nodejs_24;
+  node = import ../platform/website-node.nix {inherit system;};
   headscale = import ../platform/headscale-package.nix {inherit pkgs;};
   vaultwarden = vaultwarden.server;
   # The package the unit runs, with the configured components' dependencies.

@@ -636,7 +636,7 @@ class RestoreWithoutMaintainersTest(unittest.TestCase):
                 __import__("shutil").rmtree(root / "before")
                 __import__("shutil").rmtree(source)
 
-                subprocess.run(["age-keygen", "-o", str(stranger)], capture_output=True, check=True)
+                subprocess.run(["age-keygen", "-pq=false", "-o", str(stranger)], capture_output=True, check=True)
                 os.chmod(stranger, 0o600)
                 with mock.patch.dict(os.environ, {"SOPS_AGE_KEY_FILE": str(stranger)}), \
                         contextlib.redirect_stderr(io.StringIO()):

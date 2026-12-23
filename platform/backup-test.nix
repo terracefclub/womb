@@ -529,7 +529,7 @@ in {
         source.shutdown()
         R = "/dev/shm/terrace-recovery"
         out_dir = f"{H}/restored"
-        owner(f"age-keygen -o {H}/stranger.age")
+        owner(f"age-keygen -pq=false -o {H}/stranger.age")
         owner(f"{TOOL} recovery-export app /dev/shm/intruder", key=f"{H}/stranger.age", succeed=False)
         workstation.fail("test -e /dev/shm/intruder")
         owner(f"chmod 700 {H}/store && {TOOL} recovery-export app {R}")

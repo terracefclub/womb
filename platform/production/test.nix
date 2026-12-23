@@ -34,7 +34,7 @@
   # can be pinned as a build parameter, exactly as a production host pins the owner's.
   escrow = pkgs.runCommand "terrace-production-rehearsal-escrow" {nativeBuildInputs = [pkgs.age];} ''
     mkdir $out
-    age-keygen -o $out/escrow.age 2>/dev/null
+    age-keygen -pq=false -o $out/escrow.age 2>/dev/null
     age-keygen -y $out/escrow.age >$out/escrow.pub
   '';
   escrowRecipient = lib.removeSuffix "\n" (builtins.readFile "${escrow}/escrow.pub");
@@ -397,7 +397,7 @@ in {
       with subtest("brand-new host: key staged, no secrets until the first push, foreign ciphertext refused"):
           first_boot_without_secrets("new host")
           foreign = "/tmp/shared/foreign.sops.json"
-          op("age-keygen -o /dev/shm/foreign.age 2>/dev/null && sops decrypt --output-type json " + STORE + "/hosts/app/secrets.sops.json | "
+          op("age-keygen -pq=false -o /dev/shm/foreign.age 2>/dev/null && sops decrypt --output-type json " + STORE + "/hosts/app/secrets.sops.json | "
              "sops encrypt --age \"$(cat " + STORE + "/hosts/app/recipient),$(age-keygen -y /dev/shm/foreign.age)\" --input-type json --output-type json --filename-override x >" + foreign + "; rm -f /dev/shm/foreign.age")
           refused = app.fail("terrace-secrets install <" + foreign + " 2>&1")
           ok("recipients differ from exactly this host and the pinned escrow" in refused, "install refuses a foreign recipient")

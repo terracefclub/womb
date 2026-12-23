@@ -312,7 +312,7 @@ in {
         # Frigate's tracker shim bypasses registration but Python 3.13 resets
         # its tracking flag, so unlink asks the tracker to remove unknown names.
         package = assert lib.assertMsg
-        (pkgs.frigate.version == "0.18.2" && lib.versions.majorMinor pkgs.frigate.python.version == "3.13")
+        (pkgs.frigate.version == "0.18.4" && lib.versions.majorMinor pkgs.frigate.python.version == "3.13")
         "Recheck the Frigate shared memory patch after changing Frigate or Python.";
           pkgs.frigate.overridePythonAttrs (finalAttrs: previousAttrs: {
             postPatch =

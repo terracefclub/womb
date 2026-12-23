@@ -87,7 +87,7 @@
       },
       "bindings": {
         "platform/website.nix": [
-          "default = pkgs.nodejs_24;",
+          "default = import ./website-node.nix",
           "lib.getVersion cfg.nodePackage == pin.node"
         ]
       },
