@@ -46,7 +46,8 @@ Take the shared lock for these builds. The rehearsal takes it itself,
 so do not wrap that command in the same lock. It refuses to start with less
 than 100 GB free. When the run ends, pass or fail, it purges the guest disks
 once every guest is off. If a guest survives, or the controller is killed, use
-the [failed-run purge](full-rehearsal.md). It keeps `receipt.json`, the logs and `evidence/`. The evidence directory is
+the [failed-run purge](full-rehearsal.md). The final message does not say that
+disks remain, so check `state/` in the run directory after any failure. It keeps `receipt.json`, the logs and `evidence/`. The evidence directory is
 private. A failed run adds bounded guest logs and masked screenshots under
 `evidence/failure`.
 
@@ -109,6 +110,11 @@ requires an unchanged proposal on the replacement. Approving first bindings
 ends existing Windmill sessions, so each person signs in again after the
 migration.
 
+Restoring the pre-migration Windmill database on rollback also restores its
+sessions and tokens. One that was ended or revoked after the snapshot works
+again until it expires. After a real rollback, revoke them again and have each
+person sign in.
+
 ## Cloud leg
 
 Not run. It needs a new owner approval for a disposable Hetzner lease. The
@@ -151,9 +157,15 @@ is a separate lease and needs its own plan.
 
 2026-12-22, synthetic data, commit `05b5eab` before squash: 46 steps passed on the
 builder with the recovery store on a second guest, and every guest disk was
-purged. The `--offsiteStore` path has unit tests only.
+purged. For `--offsiteStore`, unit tests cover only the target file checks. The
+connection and the guest wiring for an external store have never run.
 
 ## Limits
+
+The gateway log check counts lines with a sign-in code and has no positive
+control in the run. The referrer policy check is the stronger guard. The private
+backend check shows that the client cannot connect, not which layer refuses:
+for ports 18001, 18002 and 18222 it may be the guest firewall alone.
 
 The guests share one builder and one virtual network. This does not show a
 provider install, a different site, public DNS or certificates, real data, or
