@@ -166,7 +166,8 @@ in {
 
     start_all()
     t0 = time.time()
-    source.wait_for_unit("postgresql.service")
+    # The target includes postgresql-setup, which creates the ensured roles after the server is up.
+    source.wait_for_unit("postgresql.target")
     source.wait_for_unit("headscale.service")
     target.wait_for_unit("sshd.service")
     target.wait_for_open_port(22)
