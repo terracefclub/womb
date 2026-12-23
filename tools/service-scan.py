@@ -16,6 +16,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 NIX_FILE = ROOT / "tools/service-closures.nix"
+BEFORE_REWRITE = ("--arg", "beforeRewrite", "true")
 EXCEPTIONS = ROOT / "platform/vulnerability-exceptions"
 GATE = runpy.run_path(str(ROOT / "tools/closure-release-gate.py"))
 # Versionless local wrappers, hooks and model data: no advisory can name them.
@@ -43,8 +44,22 @@ def describe(service, verdict):
 
 
 def service_names():
-    result = subprocess.run(["nix", "eval", "--impure", "--json", "-f", str(NIX_FILE),
-                             "--apply", "builtins.attrNames"], check=True, capture_output=True, text=True)
+    result = subprocess.run(["nix", "eval", "--impure", "--json", "--expr",
+                             f"builtins.attrNames (import {NIX_FILE} {{}})"], check=True, capture_output=True, text=True)
+    return json.loads(result.stdout)
+
+
+def root_path(service, *options):
+    return subprocess.run(["nix", "eval", "--impure", "--raw", "-f", str(NIX_FILE), *options, service,
+                           "--apply", "toString"], check=True, capture_output=True, text=True).stdout
+
+
+def renamed():
+    """Store names that platform/security-fixes changes."""
+    expression = (f"let p = builtins.getFlake (toString {ROOT}/platform); in (import {ROOT}/platform/security-fixes "
+                  "{ pkgs = p.inputs.nixpkgs.legacyPackages.x86_64-linux; }).renamed")
+    result = subprocess.run(["nix", "eval", "--impure", "--json", "--expr", expression],
+                            check=True, capture_output=True, text=True)
     return json.loads(result.stdout)
 
 
@@ -53,13 +68,20 @@ def audit(service, args):
     # Some roots have several outputs: realise them, then scan the default one.
     subprocess.run(["nix", "build", "--impure", "-f", str(NIX_FILE), service,
                     "--out-link", str(args.output / "roots" / service)], check=True)
-    root = subprocess.run(["nix", "eval", "--impure", "--raw", "-f", str(NIX_FILE), service,
-                           "--apply", "toString"], check=True, capture_output=True, text=True).stdout
+    root = root_path(service)
+    rewrite = []
+    before = root_path(service, *BEFORE_REWRITE)
+    if before != root:
+        subprocess.run(["nix", "build", "--impure", "-f", str(NIX_FILE), *BEFORE_REWRITE, service,
+                        "--out-link", str(args.output / "roots" / f"{service}-before")], check=True)
+        rewrite = ["--before-rewrite-root", before]
+        for names in renamed():
+            rewrite += ["--renamed", names["old"], names["new"]]
     directory = args.output / service
     code = subprocess.run([sys.executable, "-B", str(ROOT / "tools/closure-sbom-audit.py"),
                            "--tools", str(args.tools), "--closure", root,
                            "--db-archive", str(args.db_archive), "--db-sha256", args.db_sha256,
-                           "--output", str(directory),
+                           "--output", str(directory), *rewrite,
                            *(f"--unversioned={name}" for name in UNVERSIONED.get(service, ()))],
                           stdout=subprocess.DEVNULL).returncode
     if code not in (0, 1) or not (directory / "summary.json").is_file():

@@ -239,44 +239,63 @@ def versioned_sbom(report, root_id, identity, allowed=frozenset()):
     return sorted(skipped)
 
 
-def rewrite_sbom(original, rewritten, old_root, new_root, old_paths, new_paths, identity):
+def rewrite_sbom(original, rewritten, old_root, new_root, old_paths, new_paths, identity, renamed=(),
+                 allowed=frozenset()):
     def by_basename(paths):
         result = {}
         for path in paths:
             identity(path)
-            name = Path(path).name[33:]
-            require(name not in result)
-            result[name] = path
+            result.setdefault(Path(path).name[33:], []).append(path)
         return result
 
+    keys = ("name", "version", "purl", "cpe")
     previous, current = by_basename(old_paths), by_basename(new_paths)
-    require(previous.keys() == current.keys() and old_root != new_root
-            and old_root in old_paths and new_root in new_paths
-            and previous[Path(new_root).name[33:]] == old_root)
-    versioned_sbom(original, identity(old_root), identity)
+    # A replaced dependency may carry a new version in its store name. Its
+    # component keeps what the rewritten scan read, never the old metadata.
+    updated = set()
+    for old, new in renamed:
+        require(old != new and new not in previous)
+        if old in previous:
+            previous[new] = previous.pop(old)
+            updated.add(new)
+    require({name: len(paths) for name, paths in previous.items()}
+            == {name: len(paths) for name, paths in current.items()}
+            and old_root != new_root and old_root in old_paths and new_root in new_paths
+            and previous[Path(new_root).name[33:]] == [old_root])
+    versioned_sbom(original, identity(old_root), identity, allowed)
     baseline = {}
     for component, _, paths in sbom_components(original):
         for path in paths & old_paths:
             require(path not in baseline)
             baseline[path] = component
+
+    def original_of(name):
+        # Outputs sharing a store name are told apart only by hash, which the
+        # rewrite changes, so they must all have the same identity.
+        first, *others = [baseline[path] for path in previous[name]]
+        require(all(other.get(key) == first.get(key) for other in others for key in keys))
+        return first
+
+    # A synthetic root has no version of its own; a package root keeps its own.
+    unmapped = set() if baseline.get(old_root, {}).get("version") else {new_root}
     enriched = deepcopy(rewritten)
     seen = set()
     for component, _, paths in sbom_components(enriched):
         runtime = paths & new_paths
         require(not (runtime & seen))
         seen.update(runtime)
-        peers = [baseline[previous[Path(path).name[33:]]] for path in runtime if path != new_root]
+        peers = [original_of(Path(path).name[33:]) for path in runtime
+                 if path not in unmapped and Path(path).name[33:] not in updated | allowed]
         if not peers:
             continue
         version = component.get("version", "")
         require(isinstance(version, str) and (version == "" or version.strip()))
-        keys = ("name", "version", "purl", "cpe")
         for peer in peers:
             require(all(isinstance(peer.get(key), str) and peer[key].strip() for key in keys)
                     and peer["cpe"].startswith("cpe:2.3:"))
         if not version:
-            require(paths == runtime and len(peers) == 1)
-            peer, = peers
+            peer = peers[0]
+            require(paths == runtime and all(other.get(key) == peer.get(key) for other in peers for key in keys))
             require("cpe" not in component or component["cpe"] == peer["cpe"])
             require(component["name"] == Path(next(iter(runtime))).name[33:]
                     and component.get("purl") == "pkg:nix/" + component["name"])
@@ -284,7 +303,7 @@ def rewrite_sbom(original, rewritten, old_root, new_root, old_paths, new_paths, 
         else:
             for peer in peers:
                 require(all(component.get(key) == peer.get(key) for key in keys))
-    versioned_sbom(enriched, identity(new_root), identity)
+    versioned_sbom(enriched, identity(new_root), identity, allowed)
     return enriched
 
 
@@ -301,11 +320,17 @@ def replay_rewrite(directory, closure, sbom, helpers):
                 and sbom_hash == checked_digest(rewrite[label]["rawSbomSha256"]))
         evidence = inventory_evidence(expected_root, records[label], helpers)
         require(evidence == rewrite[label]["inventory"])
-        counts = sbom_coverage(documents[label], {identity(p) for p in records[label]}, identity)
+        # Count exempt paths as the scan did, or the receipt cannot replay.
+        exempt = {p for p in records[label] if Path(p).name[33:] in closure.get("unversioned", ())}
+        counts = sbom_coverage(documents[label], {identity(p) for p in set(records[label]) - exempt}, identity)
+        listed = {identity(out) for _, _, paths in sbom_components(sbom) for out in paths}
+        counts["coveredRuntimePaths"] = len(records[label]) - len({p for p in exempt if identity(p) not in listed})
         if label == "rewritten":
             require(all(value == closure[key] for key, value in (evidence | counts).items()))
     expected = rewrite_sbom(documents["before-rewrite"], documents["rewritten"], old_root, root,
-                            set(records["before-rewrite"]), set(records["rewritten"]), identity)
+                            set(records["before-rewrite"]), set(records["rewritten"]), identity,
+                            rewrite.get("renamed", ()),
+                            frozenset(closure.get("unversioned", ())))
     require(expected == sbom and hashlib.sha256((json.dumps(expected, indent=2) + "\n").encode()).hexdigest()
             == closure["sbomSha256"])
 
@@ -502,6 +527,9 @@ def scan(args):
         if before_root is not None:
             baseline, baseline_paths = closure_evidence(tools, before_root, helpers, work, env, "original")
             rewrite = {"beforeRoot": before_root, "rewrittenRoot": root}
+            renamed = getattr(args, "renamed", None) or []
+            if renamed:
+                rewrite["renamed"] = renamed
             for label, name, evidence in (("before-rewrite", "original", baseline),
                                           ("rewritten", "before", closure.copy())):
                 path_report = work / f"closure.{label}.paths.json"
@@ -528,8 +556,10 @@ def scan(args):
             original_sbom = work / "closure.before-rewrite.raw.cdx.json"
             run([tools / "bin/sbomnix", before_root, "--cdx", original_sbom], env, work, timeout=300)
             original, original_hash = read_json(original_sbom)
-            sbom_coverage(original, {identity(path) for path in baseline_paths}, identity)
-            document = rewrite_sbom(original, document, before_root, root, baseline_paths, runtime_paths, identity)
+            sbom_coverage(original, {identity(path) for path in baseline_paths
+                                     if Path(path).name[33:] not in allowed}, identity)
+            document = rewrite_sbom(original, document, before_root, root, baseline_paths, runtime_paths, identity,
+                                    renamed, allowed)
             enriched = (json.dumps(document, indent=2) + "\n").encode()
             require(len(enriched) <= MAX_JSON)
             sbom.write_bytes(enriched)
@@ -604,6 +634,8 @@ def main():
         signal.signal(signum, cancel)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--before-rewrite-root")
+    parser.add_argument("--renamed", action="append", nargs=2, metavar=("OLD", "NEW"),
+                        help="a store name the rewrite changes, such as a newer library")
     parser.add_argument("--unversioned", action="append", metavar="NAME",
                         help="a reviewed component that carries no version and is not matched")
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("OLD", "NEW"))

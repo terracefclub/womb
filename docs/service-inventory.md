@@ -113,7 +113,8 @@ fails the next run until it is fixed or triaged. Windmill and Documenso keep
 their own source audits.
 
 `tools/service-closures.nix` names one root per service from the platform lock
-and the module recipes. `tools/service-scan.py` runs the
+and the module recipes, with the
+[patched libraries](evidence/exceptions-audit-2026-12-23.md) the modules deploy. `tools/service-scan.py` runs the
 [closure audit](closure-sbom-audit.md) on each root and judges it with the
 [release gate](closure-sbom-audit.md#release-gate-and-exceptions): every Critical
 or High finding needs its own entry in

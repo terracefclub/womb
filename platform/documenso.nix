@@ -75,7 +75,7 @@
     TimeoutStopSec = 30;
   };
 in {
-  imports = [./backup.nix ./monitor.nix];
+  imports = [./security-fixes/module.nix ./backup.nix ./monitor.nix];
   options.terrace.documenso = {
     enable = lib.mkEnableOption "optional pinned Documenso runtime and approved-account bootstrap";
     upstreamPin = lib.mkOption {
@@ -137,6 +137,7 @@ in {
     };
   };
   config = lib.mkIf cfg.enable {
+    terrace.securityFixes.enable = true;
     assertions = [
       {
         assertion = pkgs.stdenv.hostPlatform.system == "x86_64-linux";

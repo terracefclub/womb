@@ -183,7 +183,7 @@
     '';
   };
 in {
-  imports = [./monitor.nix];
+  imports = [./monitor.nix ./security-fixes/module.nix];
 
   options.terrace.demos = {
     enable = lib.mkEnableOption "synthetic Home Assistant and Frigate demonstrations (no real devices, cameras or cloud)";
@@ -202,6 +202,7 @@ in {
   config = lib.mkIf cfg.enable (lib.mkMerge [
     {
       environment.systemPackages = [demoCtl];
+      terrace.securityFixes.enable = true;
       assertions = [
         {
           assertion = cfg.homeAssistant.enable || cfg.frigate.enable;

@@ -198,7 +198,7 @@
     exit 1
   '';
 in {
-  imports = [./backup.nix ./monitor.nix];
+  imports = [./security-fixes/module.nix ./backup.nix ./monitor.nix];
   options.terrace.windmill = {
     enable = lib.mkEnableOption "optional unchanged Windmill CE server/worker prototype";
     sourceBuild = {
@@ -250,6 +250,7 @@ in {
     };
   };
   config = lib.mkIf cfg.enable {
+    terrace.securityFixes.enable = true;
     assertions = [
       {
         assertion = pkgs.stdenv.hostPlatform.system == "x86_64-linux" && cfg.port >= 1024 && cfg.port <= 65533 && cfg.uid >= 10000 && cfg.uid <= 60000;

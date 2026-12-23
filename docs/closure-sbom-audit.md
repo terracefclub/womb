@@ -45,12 +45,17 @@ For the [Windmill candidate](windmill-source-audit.md), add
 `--before-rewrite-root "$before"` to the scan command. Supply the two
 runtime roots from the **same reviewed recipe** with and without the
 library rewrite. Never use a different release as a source of package
-identities. The tool checks both path inventories, requires a one-to-one
-match by exact store basename and rejects conflicting identities. Only
+identities. The tool checks both path inventories, requires the same number
+of paths for each store basename and rejects conflicting identities;
+outputs that share a basename must have identical identities. Only
 unambiguous versionless entries receive the original name, version and
 package URL plus the Common Platform Enumeration (CPE) used by Grype.
 The scan keeps the rewritten component references and paths.
-The matching rule assumes that the reviewed rewrite preserves versions.
+A rewrite that replaces a library with a newer one changes its basename:
+name each with `--renamed OLD NEW`, and its identity then comes from the
+rewritten scan. `tools/service-scan.py` does both for
+`platform/security-fixes`.
+The matching rule assumes that every other rewrite preserves versions.
 It does not authenticate the supplied roots or establish patch status.
 
 Keep both `closure.*.raw.cdx.json` documents and both
