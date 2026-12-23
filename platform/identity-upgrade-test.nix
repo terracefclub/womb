@@ -36,7 +36,8 @@ in {
         identity.wait_for_unit("keycloak.service", timeout=300)
         identity.wait_for_unit("nginx.service")
         identity.wait_until_succeeds("curl --fail --silent --max-time 5 http://127.0.0.1:9000/health/ready | jq -e '.status == \"UP\"' >/dev/null", timeout=180)
-        assert f"keycloak-{version}" in identity.succeed("systemctl show keycloak.service -p ExecStart --value")
+        arguments = identity.succeed("ps -ww -eo args | grep -e '[-]Dkc.home.dir='")
+        assert f"-keycloak-{version}/" in arguments, f"running server is not {version}"
 
     def sql(query):
         return identity.succeed("runuser -u postgres -- psql -XAt -v ON_ERROR_STOP=1 -d keycloak -c " + shlex.quote(query)).strip()
