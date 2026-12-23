@@ -105,7 +105,7 @@
   # Stands in for the owner's offline escrow key (step 4 "re-key the store from escrow").
   escrow = pkgs.runCommand "terrace-promotion-drill-escrow" {nativeBuildInputs = [pkgs.age];} ''
     mkdir $out
-    age-keygen -o $out/escrow.age 2>/dev/null
+    age-keygen -pq=false -o $out/escrow.age 2>/dev/null
     age-keygen -y $out/escrow.age >$out/escrow.pub
   '';
   escrowRecipient = lib.removeSuffix "\n" (builtins.readFile "${escrow}/escrow.pub");
