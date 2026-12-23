@@ -5,14 +5,18 @@
   ...
 }: let
   cfg = config.terrace.documenso;
-  pin = builtins.fromJSON (builtins.readFile ./documenso/image.json);
+  pin = builtins.fromJSON (builtins.readFile cfg.upstreamPin);
   # Evaluated only when the source runtime is selected.
   candidate = import ./documenso/source;
   fromSource = cfg.runtime == "source";
   imageFile =
     if fromSource
     then candidate.image
-    else import ./documenso/image.nix {inherit pkgs;};
+    else
+      import ./documenso/image.nix {
+        inherit pkgs;
+        pinFile = cfg.upstreamPin;
+      };
   image =
     if fromSource
     then "terrace/documenso-source:${candidate.version}"
@@ -74,6 +78,12 @@ in {
   imports = [./backup.nix ./monitor.nix];
   options.terrace.documenso = {
     enable = lib.mkEnableOption "optional pinned Documenso runtime and approved-account bootstrap";
+    upstreamPin = lib.mkOption {
+      type = lib.types.path;
+      default = ./documenso/image.json;
+      internal = true;
+      description = "Published image pin; the upgrade test starts from an older one.";
+    };
     runtime = lib.mkOption {
       type = lib.types.enum ["upstream" "source"];
       default = "upstream";

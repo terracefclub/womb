@@ -1,5 +1,6 @@
-# Upgrade from the published image to the Nix source image and back, with an
-# encrypted off-site copy of the pre-upgrade data as the rollback source. Used by
+# Upgrade from the previous published release to the Nix source image and back.
+# The releases differ by a schema migration (EmbedSignature), so the rollback
+# restores the pre-upgrade data from an encrypted off-site copy. Used by
 # ../documenso-functional-test.nix on synthetic data only.
 {pkgs}: let
   secrets = "/var/lib/documenso-backup-test";
@@ -20,6 +21,7 @@ in {
   documents = {
     # Test nodes disable switching by default.
     system.switch.enable = true;
+    terrace.documenso.upstreamPin = ./image-previous.json;
     # A timer that fires before the first backup leaves a failed unit, and
     # switch-to-configuration then exits non-zero.
     systemd.timers = pkgs.lib.genAttrs ["terrace-backup" "terrace-backup-check" "terrace-backup-freshness"] (_: {wantedBy = pkgs.lib.mkForce [];});
@@ -50,6 +52,15 @@ in {
             (SELECT jsonb_agg(row_to_json(u) ORDER BY id) FROM "User" u),
             (SELECT jsonb_agg(row_to_json(e) ORDER BY id) FROM "Envelope" e),
             (SELECT jsonb_agg(row_to_json(m) ORDER BY id) FROM _prisma_migrations m))::text)""")
+
+    def accounts_and_documents():
+        return sql("""SELECT md5(jsonb_build_array(
+            (SELECT jsonb_agg(row_to_json(u) ORDER BY id) FROM "User" u),
+            (SELECT jsonb_agg(row_to_json(e) ORDER BY id) FROM "Envelope" e))::text)""")
+
+    # The migration that 2.21.1 adds.
+    def new_schema():
+        return sql("SELECT to_regclass('\"EmbedSignature\"') IS NOT NULL")
 
     def running_image():
         return documents.succeed("podman inspect --format '{{.Image}}' terrace-documenso", timeout=10).strip().removeprefix("sha256:")
@@ -85,17 +96,22 @@ in {
         documents.succeed("systemctl start keycloak.service", timeout=300)
         documents.wait_until_succeeds(CURL + "--fail --silent --max-time 5 https://identity.terrace.invalid/realms/terrace/.well-known/openid-configuration >/dev/null", timeout=120)
         published_image = running_image()
+        assert new_schema() == "f"
         with subtest("encrypted off-site copy of the published-image data"):
             stop()
             prepare_offsite()
             documents.succeed("systemctl start terrace-backup.service", timeout=300)
             before = database_fixture()
+            data = accounts_and_documents()
         with subtest("upgrade the published image to the Nix source image"):
             switch_runtime("/run/current-system/specialisation/source", "nix:" + UPGRADE_ARCHIVE)
-            assert database_fixture() == before
+            assert new_schema() == "t"
+            assert database_fixture() != before
+            assert accounts_and_documents() == data
             start()
             assert running_image() != published_image
             browser("verify")
+            browser("denied")
             assert_offboarded()
             stop()
         with subtest("roll back to the published image from the off-site copy"):
@@ -107,10 +123,12 @@ in {
             documents.succeed(PG + shlex.quote("ALTER DATABASE terrace_documenso RENAME TO terrace_documenso_upgraded"))
             documents.succeed(f"cat {dump} | runuser -u postgres -- pg_restore -w -e --create -d postgres >/dev/null 2>&1", timeout=120)
             switch_runtime("/run/booted-system", UPGRADE_DIGEST)
+            assert new_schema() == "f"
             assert database_fixture() == before
             start()
             assert running_image() == published_image
             browser("verify")
+            browser("denied")
             assert_offboarded()
   '';
 }

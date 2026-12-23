@@ -120,7 +120,7 @@ in {
   };
   testScript = ''
     ${withUpgrade "UPGRADE_ARCHIVE = ${builtins.toJSON (toString upgradeTo.imageFile)}"}
-    ${withUpgrade "UPGRADE_DIGEST = ${builtins.toJSON (builtins.fromJSON (builtins.readFile ./documenso/image.json)).imageDigest}"}
+    ${withUpgrade "UPGRADE_DIGEST = ${builtins.toJSON (builtins.fromJSON (builtins.readFile ./documenso/image-previous.json)).imageDigest}"}
     ${import ./test-trust.nix {inherit pkgs;}}
     import shlex, tempfile
     from pathlib import Path

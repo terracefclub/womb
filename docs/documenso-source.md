@@ -16,6 +16,17 @@ It supplies Node 26.15.1, the matching slim runtime, and OpenSSL 3.5.10.
 Both the application and the Prisma engines remain at the original versions.
 Re-evaluate this isolated pin when the normal platform channel carries the fixes.
 
+Checked on 2026-12-22: nixos-unstable was `23bf3288` (2026-12-16), older than
+this pin, with glibc 2.44-79 and Node 26.15.0, so moving to it would be a
+downgrade. `master`, `staging` and `staging-next` carried the same SQLite
+3.54.1 and no newer glibc patch series.
+
+SQLite is the one package ahead of nixpkgs. Its
+[command-line shell flaw, CVE-2026-119586](https://www.vulncheck.com/advisories/sqlite-cli-through-3.54.1-command-injection-via-recover-output),
+covers releases through 3.54.1. The overlay builds 3.55.0 for the three runtime
+consumers (Node, OpenSlide and the Prisma engines). Drop it when the pin
+reaches 3.55.0.
+
 The [graphics overlay](../platform/documenso/source/graphics.nix) pins
 [15.2.0](https://github.com/harfbuzz/harfbuzz/releases/tag/15.2.0) for the
 Documenso graph only. Rebuilding its consumers preserves each library's
@@ -197,8 +208,10 @@ direnv exec . python3 -B tests/platform/test_documenso_source_restore.py -v
 
 The official-image check and production services still use the pinned
 upstream image and digest. `terrace.documenso.runtime = "source"` selects
-this candidate. The default is `upstream`. The source runtime needs impure
-evaluation for its temporary libc substitution.
+this candidate. The default is `upstream`. The recipe evaluates under pure
+flake evaluation, including its temporary libc substitution (import from
+derivation must stay enabled). The `documenso-*-check.nix` files still need
+`--impure` because they load the platform flake by path.
 
 ## Upgrade and rollback check
 
@@ -211,14 +224,16 @@ Run from the repository root on the amd64 Linux builder.
   --argstr tfcSource /absolute/path/to/tfc)
 ```
 
-The VM starts on the published image and runs the functional scenario,
-including signing. It takes an encrypted backup to a separate SFTP guest,
-switches to the source runtime, runs the explicit migration and bootstrap
-units, and signs in again and verifies the signed document. It then restores
-the pre-upgrade copy from the SFTP guest with `terrace-backup-restore`,
-loads that dump into a fresh database, switches back to the published image
-and repeats the sign-in and signature checks. Both images are version 2.21.1,
-so this does not exercise a schema change. All data is synthetic.
+The VM starts on the previous published release,
+[2.21.0](../platform/documenso/image-previous.json), and runs the functional
+scenario, including signing and offboarding. It takes an encrypted backup to a
+separate SFTP guest, switches to the 2.21.1 source runtime, and runs the
+explicit migration and bootstrap units. The migration adds the `EmbedSignature`
+table. It then signs in again, verifies the signed document and repeats the
+offboarded account's OIDC denial. To roll back it restores the pre-upgrade copy
+from the SFTP guest with `terrace-backup-restore`, loads that dump into a fresh
+database, switches back to 2.21.0, and repeats the sign-in, signature and
+denial checks against the old schema. All data is synthetic.
 
 ## Security review before promotion
 
@@ -281,11 +296,7 @@ No scanner exclusions or advisory overrides were applied.
   affects the AArch64 code generator. This image targets x86_64 Linux.
 - The [pinned libssh2 recipe](https://github.com/NixOS/nixpkgs/blob/85ad338343c310af7152290c75b502628792a125/pkgs/by-name/li/libssh2/package.nix)
   backports all ten matches on 1.11.1 in the earlier closure, including
-  CVE-2026-7598. The
-  [SQLite recovery change](https://github.com/sqlite/sqlite/commit/ccfe1dfde637fcb4da93ad07dbd213f83606bde0)
-  concerns the shell. This closure includes only the SQLite library.
-  Recheck the [output split](https://github.com/NixOS/nixpkgs/blob/85ad338343c310af7152290c75b502628792a125/pkgs/development/libraries/sqlite/default.nix)
-  on every update.
+  CVE-2026-7598.
 
 ### glibc provenance
 
@@ -344,12 +355,13 @@ Checks made on 2026-12-22 against the Grype database built that day:
 | glibc backports | The applied patch contains the named fixes: bug 34510, bug 17142, `OUTPUT_CHARSET` for CVE-2026-136270, bug 35137 and bug 35092 |
 | CVE-2026-0861 | GLIBC-SA-2026-0001 gives 2.43 as the fixed release |
 | CVE-2019-1010022 and 1010023 | Both NVD entries record that upstream does not treat them as security bugs |
-| SQLite | The only SQLite path in the runtime closure holds libraries and no `bin` directory |
 | telemetry | `libs/telemetry` exists in the pinned engine source, its lock entry has no source, and the vendor directory has no such crate |
 | postgres-protocol and Zod | `postgresCheck` and the runtime `contract` run the backport tests |
 
-PapaParse is updated to 5.7.1. Four lower findings stay without an entry
-because the gate covers Critical and High only: cron-parser 4.9.0 under
-BullMQ, which the local job provider does not use; the PostgreSQL row and
+PapaParse is updated to 5.7.1, which clears its finding. Four lower findings
+stay without an entry because the gate covers Critical and High only:
+cron-parser 4.9.0 under BullMQ, which the local job provider does not use (the
+fix is 5.10.1; every BullMQ 5 release, up to 5.81.6, pins 4.9.0, and
+cron-parser 5 changes the API, so only BullMQ 6 can take it); the PostgreSQL row and
 hstore advisories, which are backported as above; GCC on AArch64; and the
 Ada.cx entry matched against the unrelated `ada` parser.

@@ -186,7 +186,7 @@ def pdf_fixture():
 
 
 def mode_options(arguments):
-    if len(arguments) == 1 and arguments[0] in ["create", "sign", "verify", "disabled"]:
+    if len(arguments) == 1 and arguments[0] in ["create", "sign", "verify", "disabled", "denied"]:
         return arguments[0], False
     if len(arguments) == 2 and arguments[0] in ["create", "verify"] and arguments[1] == "--signing":
         return arguments[0], True
@@ -389,6 +389,12 @@ def main():
                 denied, _ = login("local-alumni", "ACCOUNT_DISABLED")
                 denied.close()
                 (ROOT / "alumni-session.json").unlink()
+            elif mode == "denied":
+                # Repeatable: the offboarded account must still be refused after
+                # an upgrade or a rollback replaced the image and database.
+                stage = "offboarded user fresh OIDC denial"
+                denied, _ = login("local-alumni", "ACCOUNT_DISABLED")
+                denied.close()
             else:
                 stage = "closed signup and unapproved account denial"
                 for username in ["local-unapproved", "local-editorial-editor"]:
