@@ -126,5 +126,8 @@ class LaunchPlanTest(unittest.TestCase):
             self.invoke(reader_cidr="0.0.0.0/0")
 
 
+# Runs the storage-only session and launcher checks in the same CI step.
+from test_rehearsal_storage_session import LaunchTests as StorageLaunchTests, SessionTests as StorageSessionTests  # noqa: E402,F401
+
 if __name__ == "__main__":
     unittest.main()

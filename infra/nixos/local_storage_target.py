@@ -57,15 +57,18 @@ def rehearse(args, output, scratch, rehearsal, facts):
     install.require(facts["purged"] and facts["keysGone"], "storage purge not verified")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def arguments(argv):
+    parser = argparse.ArgumentParser(description=__doc__, epilog="The rehearsal command follows a separate --.")
     fixture.add_guest_arguments(parser)
-    parser.add_argument("rehearsal", nargs=argparse.REMAINDER, help="-- and the rehearsal command")
-    args = parser.parse_args()
+    split = argv.index("--") if "--" in argv else len(argv)
+    return parser.parse_args(argv[:split]), argv[split + 1:]
+
+
+def main():
+    args, command = arguments(sys.argv[1:])
     facts = {"stage": "inputs"}
     try:
         output = install.private_directory(args.output)
-        command = args.rehearsal[1:] if args.rehearsal[:1] == ["--"] else []
         install.require(sys.platform == "linux" and os.getuid() != 0 and 1024 <= args.port <= 65535
                         and "," not in str(output) and command and "--offsiteStore" not in command,
                         "local storage target needs the Linux builder and a rehearsal command")
