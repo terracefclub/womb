@@ -129,7 +129,8 @@ direnv exec . python3 tools/closure-release-gate.py \
   --audit "$private/new-closure-audit" --exceptions "$exceptions"
 ```
 
-Each service keeps its own reviewed file and sets `exceptions` to its path. Each entry names one advisory, package type, package, version, reviewed severity
+Each service keeps its own reviewed file and sets `exceptions` to its path. A closure that ships without an
+image adds `--closure-only`; without it the gate requires the archive scan. Each entry names one advisory, package type, package, version, reviewed severity
 and the scopes it covers, with a reason, evidence and an expiry at most 60 days ahead. It
 applies only to Critical and High findings. There are no wildcards. The gate
 fails on an uncovered finding, an expired entry or an entry that matches

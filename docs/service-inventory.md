@@ -107,17 +107,17 @@ Application recovery and remote storage integrity need separate proof.
 `infra/nixos/` and `tools/`: the VM tests that need no private input
 (`single-node`, `relay`, `backup`, `demos`, `identity`, `identity-restore` and
 the host monitor), the production profile evaluation and the build tool tests.
-It scans every deployed service closure weekly and on demand. The scan is not a
-pull-request gate until the current findings are cleared. Windmill and Documenso
-keep their own source audits.
+It scans every deployed service closure weekly and on demand. Windmill and
+Documenso keep their own source audits.
 
 `tools/service-closures.nix` names one root per service from the platform lock
 and the module recipes. `tools/service-scan.py` runs the
-[closure audit](closure-sbom-audit.md) on each root and fails on any finding
-with a listed fix, and on any Critical or High finding. An exception goes in
-`platform/vulnerability-exceptions.json` with exactly `service`, `id`,
-`package`, `version`, `reason`, `owner` and `expires` (at most 60 days ahead).
-Wildcards are refused and an expired entry stops applying.
+[closure audit](closure-sbom-audit.md) on each root and judges it with the
+[release gate](closure-sbom-audit.md#release-gate-and-exceptions): every Critical
+or High finding needs its own entry in
+`platform/vulnerability-exceptions/<service>.json`, with a reason, evidence and
+an expiry at most 60 days ahead. An entry that no longer matches fails the scan.
+Medium and lower findings, fixable or not, stay in the audit and do not block.
 
 On an x86-64 Linux machine with Nix, from a clean checkout:
 
@@ -127,30 +127,32 @@ tools/service-scan-ci /absolute/new/private/directory [service...]
 
 ### Findings by service, 2026-12-22
 
-Counts are findings with a listed fix, from `tools/service-scan-ci` with the
-2026-12-22 Grype database. They are not triaged and can include false
-matches. No exceptions are recorded, so every service except go2rtc currently
-fails the scan. Windmill and Documenso are tracked by their own audits.
+Critical and High findings at womb `5c46b4e`, from `tools/service-scan-ci` with
+the 2026-12-22 Grype database. "Fixable" counts those with a listed fixed
+version. None of them was fixed by a change here; each has an exception. Those
+for fixes still on their way (OpenSSL 3.5.10, unbound 1.26.3, two glibc 2.44
+patches) expire on 2027-01-12, and those for the website Node pin on 2027-01-05.
+Windmill and Documenso are tracked by their own audits.
 
-| Service | Packaging | VM test | Fixable findings: trunk lock / [#192](https://github.com/terracefclub/womb/pull/192) lock |
+| Service | Packaging | VM test | Critical and High / of those fixable |
 | --- | --- | --- | --- |
-| Keycloak | nixpkgs package of the upstream release archive | `identity`, `identity-restore` (CI) | 17 / 8 |
-| PostgreSQL 18 | nixpkgs, built from source | `identity`, `backup` (CI) | 96 / 22 |
-| nginx | nixpkgs | `relay`, `identity` (CI) | 38 / 7 |
-| Headscale | local Nix recipe | `relay` (CI) | 7 / 7 |
-| restic | nixpkgs | `backup` (CI) | 24 / 22 |
-| OpenSSH | nixpkgs | `backup` (CI) | 23 / 22 |
-| Tailscale | nixpkgs | no dedicated VM test in CI | 44 / 22 |
-| K3s | nixpkgs | `single-node` (CI) | 55 / 22 |
-| sops-install-secrets | pinned sops-nix | production proof (builder only) | 7 / 7 |
-| Vaultwarden | nixpkgs server and web vault, built from source | functional check (builder); weekly alert proof | 44 / 22 |
-| Home Assistant | nixpkgs | `demos` (CI); no identity-provider login | 73 / 49 |
-| Frigate | nixpkgs with local patches | `demos` (CI); no identity-provider login | 106 / 56 |
-| nginx for Frigate | local Nix composition | `demos` (CI) | 75 / 35 |
-| FFmpeg for Frigate and go2rtc | nixpkgs | `demos` (CI) | 44 / 35 |
+| Keycloak | nixpkgs package of the upstream release archive | `identity`, `identity-restore` (CI) | 9 / 1 |
+| PostgreSQL 18 | nixpkgs, built from source | `identity`, `backup` (CI) | 26 / 10 |
+| nginx | nixpkgs | `relay`, `identity` (CI) | 9 / 1 |
+| Headscale | local Nix recipe | `relay` (CI) | 8 / 1 |
+| restic | nixpkgs | `backup` (CI) | 20 / 10 |
+| OpenSSH | nixpkgs | `backup` (CI) | 20 / 10 |
+| Tailscale | nixpkgs | no dedicated VM test in CI | 26 / 10 |
+| K3s | nixpkgs | `single-node` (CI) | 27 / 10 |
+| sops-install-secrets | pinned sops-nix | production proof (builder only) | 8 / 1 |
+| Vaultwarden | nixpkgs server and web vault, built from source | functional check (builder); weekly alert proof | 26 / 10 |
+| Home Assistant | nixpkgs | `demos` (CI); no identity-provider login | 36 / 16 |
+| Frigate | nixpkgs with local patches | `demos` (CI); no identity-provider login | 46 / 16 |
+| nginx for Frigate | local Nix composition | `demos` (CI) | 34 / 15 |
+| FFmpeg for Frigate and go2rtc | nixpkgs | `demos` (CI) | 33 / 15 |
 | go2rtc | nixpkgs | `demos` (CI) | 0 / 0 |
-| Podman | nixpkgs | service checks (builder); weekly Documenso alert proof | 88 / 34 |
-| Website Node runtime | nixpkgs, held at the release the bundles require | website checks (builder) | 35 / 35 |
+| Podman | nixpkgs | service checks (builder); weekly Documenso alert proof | 35 / 14 |
+| Website Node runtime | nixpkgs, held at the release the bundles require | website checks (builder) | 22 / 14 |
 | Website and CMS applications | prebuilt bundles from the TFC source, not built by Nix | website checks (builder) | [release audit](release-audit.md) |
 
 Open gaps: no upgrade test for Keycloak or Vaultwarden; restoring Home

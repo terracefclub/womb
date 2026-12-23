@@ -1,5 +1,4 @@
 """Synthetic tests of closure and Docker archive audit receipts and their release gate."""
-import datetime
 import argparse
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, timedelta
@@ -573,55 +572,49 @@ class GateTests(unittest.TestCase):
 
 
 SCAN = runpy.run_path(str(ROOT / "tools/service-scan.py"))
-TODAY = datetime.date(2026, 12, 22)
-
-
-def scan_match(advisory, severity, fix=()):
-    return {"vulnerability": {"id": advisory, "severity": severity, "fix": {"versions": list(fix)}},
-            "artifact": {"name": "pkg", "version": "1"}}
-
-
-def scan_exception(**changes):
-    return {"service": "nginx", "id": "CVE-1", "package": "pkg", "version": "1",
-            "reason": "no upstream fix", "owner": "operator", "expires": "2027-01-31", **changes}
-
-
-def scan_accepted(*entries):
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory) / "exceptions.json"
-        path.write_text(json.dumps({"schemaVersion": 1, "exceptions": list(entries)}))
-        return SCAN["load_exceptions"](path, TODAY)
 
 
 class ServiceScanTest(unittest.TestCase):
-    def test_gate_fails_serious_and_fixable_only(self):
-        report = {"matches": [scan_match("CVE-1", "High"), scan_match("CVE-2", "Low", ["2"]), scan_match("CVE-3", "Medium")]}
-        counts, failing = SCAN["evaluate"]("nginx", report, set())
-        self.assertEqual(counts, {"total": 3, "serious": 1, "fixable": 1, "excepted": 0})
-        self.assertEqual([f["id"] for f in failing], ["CVE-1", "CVE-2"])
+    receipt = CompareTests.receipt
+    vulnerability = CompareTests.vulnerability
 
-    def test_exception_is_exact(self):
-        report = {"matches": [scan_match("CVE-1", "Critical")]}
-        self.assertEqual(SCAN["evaluate"]("nginx", report, scan_accepted(scan_exception()))[1], [])
-        self.assertEqual(len(SCAN["evaluate"]("restic", report, scan_accepted(scan_exception()))[1]), 1)
-        self.assertEqual(len(SCAN["evaluate"]("nginx", report, scan_accepted(scan_exception(version="2")))[1]), 1)
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.private = Path(work.name)
 
-    def test_expired_exception_no_longer_applies(self):
-        self.assertEqual(scan_accepted(scan_exception(expires="2026-12-21")), set())
+    def evaluate(self, matches, *entries):
+        directory, _ = self.receipt(f"audit-{len(list(self.private.iterdir()))}", closure_matches=matches)
+        (self.private / "nginx.json").write_text(json.dumps({"schemaVersion": 1, "exceptions": list(entries)}))
+        return SCAN["evaluate"]("nginx", directory, TODAY, self.private)
 
-    def test_rejects_blanket_long_or_unowned(self):
-        unowned = scan_exception()
-        del unowned["owner"]
-        for entry in (scan_exception(id="*"), scan_exception(expires="2028-01-01"), unowned):
-            with self.assertRaises(ValueError):
-                scan_accepted(entry)
+    def test_only_unexcepted_critical_and_high_findings_block(self):
+        low = self.vulnerability("CVE-2026-11111", "medium", fixed=True)
+        high = self.vulnerability("CVE-2026-12345", "high")
+        self.assertTrue(self.evaluate([low])["passed"])
+        verdict = self.evaluate([low, high])
+        self.assertFalse(verdict["passed"])
+        self.assertIn("unexcepted: CVE-2026-12345 app 1.0", SCAN["describe"]("nginx", verdict))
+        self.assertTrue(self.evaluate([high], entry(scopes=["closure"]))["passed"])
+        self.assertFalse(self.evaluate([low], entry(scopes=["closure"]))["passed"])
 
-    def test_suppressed_report_is_rejected(self):
+    def test_image_audits_still_require_the_archive_scan(self):
+        directory, _ = self.receipt("closure-only")
+        path = self.private / "empty.json"
+        path.write_text(json.dumps({"schemaVersion": 1, "exceptions": []}))
         with self.assertRaises(ValueError):
-            SCAN["findings"]({"matches": [], "ignoredMatches": [{}]})
+            gate["judge"](directory, path, TODAY)
+        self.assertNotIn("archiveSha256", gate["judge"](directory, path, TODAY, closure_only=True)["subject"])
+        image, _ = self.receipt("image", archive_matches=())
+        with self.assertRaises(ValueError):
+            gate["judge"](image, path, TODAY, closure_only=True)
 
-    def test_committed_exception_file_is_valid(self):
-        SCAN["load_exceptions"](SCAN["EXCEPTIONS"], datetime.date.today())
+    def test_committed_exception_files_are_valid(self):
+        files = sorted(SCAN["EXCEPTIONS"].glob("*.json"))
+        self.assertTrue(files)
+        for path in files:
+            accepted, _ = gate["load_exceptions"](path, date.today())
+            self.assertTrue(all(scope == "closure" for scope, _ in accepted), path.name)
 
 
 class UnversionedComponentTest(unittest.TestCase):

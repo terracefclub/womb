@@ -4,6 +4,8 @@
 The audit receipts stay raw. This reads them, checks their integrity with the audit
 tool and reports whether every Critical or High finding has its own unexpired
 exception. An entry that matches nothing, is expired or lasts too long fails the gate.
+Image audits need both the closure and the archive scan; --closure-only judges a
+closure that ships without an image, such as a NixOS service.
 """
 import argparse
 from datetime import date, datetime, timedelta, timezone
@@ -54,10 +56,10 @@ def load_exceptions(path, today):
     return accepted, digest
 
 
-def judge(directory, exceptions, today):
+def judge(directory, exceptions, today, closure_only=False):
     accepted, digest = load_exceptions(exceptions, today)
     _, indexed, _ = audit["audited_findings"](directory)
-    require(set(indexed) == set(SCOPES))
+    require(set(indexed) == ({"closure"} if closure_only else set(SCOPES)))
     public = audit["public_keys"]
     result, used = {}, set()
     for scope, findings in indexed.items():
@@ -87,8 +89,9 @@ def judge(directory, exceptions, today):
     passed = not stale and not any(row["unexceptedCount"] for row in result.values())
     summary, _ = audit["read_json"](directory / "summary.json")
     subject = {"closureRootId": summary["closure"]["rootId"],
-               "archiveSha256": summary["archive"]["archiveSha256"],
                "databaseArchiveSha256": summary["databaseArchiveSha256"]}
+    if not closure_only:
+        subject["archiveSha256"] = summary["archive"]["archiveSha256"]
     return {"passed": passed, "subject": subject, "evaluated": today.isoformat(), "exceptionsSha256": digest,
             "stale": stale, "scopes": result}
 
@@ -97,9 +100,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--audit", type=Path, required=True)
     parser.add_argument("--exceptions", type=Path, required=True)
+    parser.add_argument("--closure-only", action="store_true", help="the audit has no image archive")
     args = parser.parse_args(argv)
     try:
-        verdict = judge(args.audit, args.exceptions, datetime.now(timezone.utc).date())
+        verdict = judge(args.audit, args.exceptions, datetime.now(timezone.utc).date(), args.closure_only)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         print("Release gate incomplete; check the audit receipts and the exception file.", file=sys.stderr)
         return 2
