@@ -115,7 +115,8 @@ class LaunchTests(unittest.TestCase):
         shut = {"storageDeleted": True, "initialBaselineVerified": True, "teardownFailures": [], "filePurgeVerified": True,
                 "status": "failed", "pair": {}}
         cases = ((shut, inventory(), True), ({**shut, "storageDeleted": False}, inventory(), False),
-                 ({**shut, "teardownFailures": ["x"]}, inventory(), False), (None, inventory(), False))
+                 ({**shut, "teardownFailures": ["x"]}, inventory(), False), (None, inventory(), False),
+                 (shut, {**inventory(), "servers": []}, False))
         for change, after, dropped in cases:
             with self.subTest(change=change), tempfile.TemporaryDirectory() as parent:
                 workspace = Path(parent).resolve()
@@ -133,7 +134,7 @@ class LaunchTests(unittest.TestCase):
                     return {**change, "storageRun": "c" * 32, "run": "d" * 32}
 
                 with (patch.object(launch, "ssh", side_effect=lambda _, command, **kw: commands.append(command)),
-                      patch.object(launch, "ReadOnly", return_value=SimpleNamespace(inventory=lambda: after)),
+                      patch.object(launch, "ReadOnly", return_value=SimpleNamespace(inventory=lambda: after if documents else inventory())),
                       patch.object(launch, "converse", side_effect=converse), patch.object(launch.time, "time", return_value=START),
                       redirect_stderr(io.StringIO()) as errors, self.assertRaises(pair.Refused)):
                     launch.launch(args, workspace, "/srv/work/c", prepared, "4" * 64)

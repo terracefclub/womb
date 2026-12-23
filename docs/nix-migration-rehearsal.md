@@ -186,7 +186,16 @@ is a separate lease and needs its own plan.
 
 ## Result
 
-RESULT
+Synthetic data on one builder. Commits are from before the squash.
+
+| Run | Recovery store | Commit | Outcome |
+| --- | --- | --- | --- |
+| `eb6034b5`, 2026-12-23 | Second test guest | `ddf9f1f`, on the 2026-12-16 nixpkgs revision | 46 steps passed in 2,235 s |
+| `965995af`, 2026-12-22 | Separate stock Debian host on the builder | `8b022f2`, on the previous nixpkgs revision and without the planted code on the replacement guest | 46 steps passed in 2,346 s, 2 snapshots read back |
+
+Both runs purged every guest disk. The second also purged its accounts, keys and
+repository. The launcher has prepared a builder without a lease. Its leased part
+has only unit tests.
 
 ## Limits
 
