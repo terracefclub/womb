@@ -59,9 +59,10 @@ in {
         relay.succeed("test $(headscale nodes list -o json | jq length) -eq 2")
 
     with subtest("with the direct path blocked, traffic crosses the relay"):
-        direct = relay.succeed("getent hosts bob | awk '{print $1}'").split()[0]
-        for chain, flag in [("INPUT", "-s"), ("OUTPUT", "-d")]:
-            alice.succeed(f"iptables -I {chain} {flag} {direct} -j DROP")
+        # Every direct path is UDP, over either address family; the relay is HTTPS.
+        for tool in ["iptables", "ip6tables"]:
+            for chain in ["INPUT", "OUTPUT"]:
+                alice.succeed(f"{tool} -I {chain} -p udp -j DROP")
         alice.wait_until_succeeds(f"tailscale ping --timeout 5s --c 1 --until-direct=false {address} | grep -F 'via DERP(terrace)'", timeout=120)
         alice.wait_until_succeeds(f"ping -c 1 -W 5 {address}", timeout=90)
   '';
