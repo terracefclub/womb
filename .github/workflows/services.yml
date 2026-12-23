@@ -55,13 +55,19 @@ jobs:
   build-tools:
     name: build-tools
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
           persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: Run the build runner and build farm tests
         run: python3 -B platform/test-run-check.py -v
+      - name: Run the secrets tool tests
+        run: >-
+          nix shell --inputs-from ./platform nixpkgs#sops nixpkgs#age nixpkgs#ssh-to-age nixpkgs#restic
+          nixpkgs#openssl nixpkgs#openssh nixpkgs#python3
+          -c python3 -B platform/production/test_terrace_secrets.py -v
   scan:
     name: vulnerability-scan
     # Weekly and on demand until the current findings are cleared; then this
