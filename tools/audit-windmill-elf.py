@@ -58,7 +58,7 @@ def embedded_inventory(elf, extractor, require):
     return json.loads(result.stdout), binary_hash, sha(result.stdout)
 
 
-def compiled_packages(metadata, locked, version, helpers):
+def compiled_packages(metadata, locked, version, helpers, vendors=frozenset()):
     require = helpers["require"]
     crates_io = helpers["CRATES_IO"]
     require(type(metadata.get("format")) is int and metadata["format"] in (1, 8),
@@ -82,8 +82,8 @@ def compiled_packages(metadata, locked, version, helpers):
             require(pair == ("windmill", version) and kind == "runtime" and category == "local",
                     "unexpected compiled root")
         # These are patched third-party sources with a separate identity scan.
-        # Never treat them as first-party if the Deno runtime is enabled later.
-        require(source or pair[0] not in VENDOR_CRATES,
+        # Never treat them as first-party.
+        require(source or pair[0] not in VENDOR_CRATES or pair in vendors,
                 "compiled vendor requires a bound vendor scan")
         if source == crates_io:
             require(category == "crates.io" and re.fullmatch(r"[0-9a-f]{64}", record.get("checksum", "")),
@@ -98,10 +98,11 @@ def compiled_packages(metadata, locked, version, helpers):
                 "invalid embedded dependency edge")
         # Cargo aliases can encode the same package edge more than once.
         edges[position] = set(dependencies)
-        compiled[pair] = {"name": pair[0], "version": pair[1], "kind": kind, "source": category}
+        compiled[pair] = {"name": pair[0], "version": pair[1], "kind": kind,
+                          "source": "vendored" if not source and pair in vendors else category}
 
     require(len(roots) == 1, "missing unique Windmill root")
-    require(any(pkg["kind"] == "runtime" and pkg["source"] != "local" for pkg in compiled.values()),
+    require(any(pkg["kind"] == "runtime" and pkg["source"] not in ("local", "vendored") for pkg in compiled.values()),
             "missing third-party runtime dependencies")
     for position, dependencies in edges.items():
         parent = entries[position]
@@ -158,6 +159,33 @@ def source_report(directory, lock_hash, locked, helpers, now):
     return binding, summary, rows
 
 
+def vendor_report(directory, binding, summary, helpers):
+    """The scan of the upstream identities behind the patched vendored crates."""
+    read, require = helpers["bounded_file"], helpers["require"]
+    require(not directory.is_symlink(), "linked source audit directory")
+    combined = checked_json(directory / "summary.json", read, limit=1024 * 1024)
+    require(combined["scanner"] == summary["scanner"] and combined["database"] == summary["database"]
+            and combined["manifestSha256"] == binding["manifestSha256"]
+            and combined["results"]["windmill-source"] == summary["results"]["windmill-source"],
+            "vendor scan belongs to a different source audit")
+    manifest = checked_json(directory / "windmill-candidate.json", read, binding["manifestSha256"])
+    projection = read(directory / "windmill-vendored-cargo.Cargo.lock", helpers["WINDMILL_FILE_LIMIT"])
+    evidence = combined["results"]["windmill-vendored-cargo"]
+    require(sha(projection) == evidence["lockSha256"] == manifest[binding["version"]]["vendoredProjectionSha256"],
+            "vendor scan used a different projection")
+    require(not evidence.get("coverageGap") and not evidence["coverage"]["omitted"],
+            "vendor scan has unresolved coverage gaps")
+    vendors = frozenset(helpers["cargo_lock_packages"](projection))
+    require(vendors == {(name, version) for name, (version, _) in VENDOR_CRATES.items()},
+            "unexpected vendored crate identities")
+    report = checked_json(directory / "windmill-vendored-cargo.json", read, evidence["reportSha256"])
+    helpers["check_report_version"](report)
+    rows = [row for row in report["Results"] if row["Type"] == "cargo"]
+    require(len(rows) == 1 and vendors <= {(item["Name"], item["Version"]) for item in rows[0]["Packages"]},
+            "missing or ambiguous vendored Cargo scan")
+    return vendors, rows[0], evidence["reportSha256"]
+
+
 def correlate(compiled, rows, helpers):
     require = helpers["require"]
     levels = helpers["LEVELS"]
@@ -209,7 +237,9 @@ def main():
         elf = (Path(pin["app"]) / "bin/.windmill-wrapped").resolve(strict=True)
         helpers["require"](elf.is_relative_to("/nix/store"), "use the deployed Nix-built ELF")
         metadata, elf_hash, metadata_hash = embedded_inventory(elf, extractor, helpers["require"])
-        compiled = compiled_packages(metadata, locked, binding["version"].removeprefix("v"), helpers)
+        vendors, vendor_row, vendor_hash = vendor_report(args.source_audit.parent, binding, summary, helpers)
+        rows.append(vendor_row)
+        compiled = compiled_packages(metadata, locked, binding["version"].removeprefix("v"), helpers, vendors)
         findings = correlate(compiled, rows, helpers)
         blocked = any(row["severity"] in ("HIGH", "CRITICAL") for row in findings)
         evidence = summary["results"]["windmill-source"]
@@ -219,7 +249,7 @@ def main():
             "elfRustMetadataFormat": metadata["format"],
             "extractorSha256": helpers["digest"](extractor.resolve(strict=True)),
             "revision": binding["revision"], "version": binding["version"], "lockSha256": lock_hash,
-            "sourceReportSha256": evidence["reportSha256"], "scanner": summary["scanner"],
+            "sourceReportSha256": evidence["reportSha256"], "vendorReportSha256": vendor_hash, "scanner": summary["scanner"],
             "database": summary["database"],
             "packages": [compiled[pair] for pair in sorted(compiled)],
             "findings": findings, "blocked": blocked,

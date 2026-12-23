@@ -153,12 +153,25 @@ class UpgradeGuards(unittest.TestCase):
                                     (b"synthetic-windmill-upgrade-v1", "0", "43")):
             with self.subTest(marker=marker, active=active, oid=oid), \
                     patch.object(upgrade, "MARKER") as location, \
+                    patch.object(upgrade, "QUIET_TIMEOUT", 0), \
                     patch.object(upgrade.os, "geteuid", return_value=0), \
                     patch.object(upgrade, "sql", side_effect=[active, oid]) as sql:
                 location.read_bytes.return_value = marker
                 with self.assertRaises((RuntimeError, AssertionError)):
                     upgrade.destructive_sql("synthetic DDL", "42")
                 self.assertTrue(all(call.args[0].startswith("SELECT ") for call in sql.call_args_list))
+
+    def test_quiet_check_waits_for_closing_sessions_but_not_for_a_writer(self):
+        with patch.object(upgrade.time, "sleep") as sleep, \
+                patch.object(upgrade.time, "monotonic", side_effect=[0, 1, 2]), \
+                patch.object(upgrade, "sql", side_effect=["1", "1", "0"]) as sql:
+            upgrade.require_quiet()
+            self.assertEqual((sql.call_count, sleep.call_count), (3, 2))
+        with patch.object(upgrade.time, "sleep"), \
+                patch.object(upgrade.time, "monotonic", side_effect=[0, 1, upgrade.QUIET_TIMEOUT]), \
+                patch.object(upgrade, "sql", return_value="1") as sql, self.assertRaises(AssertionError):
+            upgrade.require_quiet()
+        self.assertEqual(sql.call_count, 2)
 
     def test_only_matching_quiescent_database_reaches_ddl(self):
         with patch.object(upgrade, "MARKER") as location, \

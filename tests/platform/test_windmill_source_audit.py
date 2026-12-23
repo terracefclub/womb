@@ -84,7 +84,7 @@ class WindmillSourceAuditTests(unittest.TestCase):
     def test_vendored_projection_uses_all_registry_identities(self):
         projection, provenance = audit.vendor_projection(self.vendor_files())
         pkgs = tomllib.loads(projection.decode())["package"]
-        self.assertEqual(len(pkgs), 7)
+        self.assertEqual(len(pkgs), 8)
         for pkg in pkgs:
             name = pkg["name"]
             self.assertEqual((pkg["version"], pkg["checksum"]), audit.VENDOR_CRATES[name])
