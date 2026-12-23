@@ -81,9 +81,18 @@ in {
       users.users.restic.isNormalUser = true;
       environment.systemPackages = [pkgs.restic pkgs.jq];
     };
+    # The owner's own machine in the restore-without-us drill: no Terrace module, only public tools and the secrets CLI.
+    workstation = {...}: {
+      users.users.owner.isNormalUser = true;
+      environment.pathsToLink = ["/share/postgresql"];
+      virtualisation.memorySize = 1536;
+      environment.etc."terrace-recovery-tool/terrace-secrets".source = ./production/terrace-secrets;
+      environment.etc."terrace-recovery-tool/inventory.json".source = ./production/inventory.json;
+      environment.systemPackages = [pkgs.age pkgs.openssh pkgs.openssl pkgs.postgresql_18 pkgs.python3 pkgs.restic pkgs.sops pkgs.sqlite pkgs.ssh-to-age];
+    };
   };
   testScript = ''
-    import json, re, time
+    import json, re, shlex, time
 
     S = "${secrets}"
     PG = "runuser -u postgres -- psql -X -A -t -d"
@@ -97,11 +106,13 @@ in {
     MARKER_DB = "TERRACE-SYNTHETIC-DB-MARKER"
     MARKER_FILE = "TERRACE-SYNTHETIC-MEDIA-MARKER"
 
-    def sql_sig(machine, db, restore_sock=None):
+    def sql_sig(machine, db, restore_sock=None, psql=None):
         parts = []
         for table in DB_TABLES[db]:
             q = f"select '{table}:' || count(*) || ':' || coalesce(md5(string_agg(x::text, ',' order by x::text)), 'none') from {table} x"
-            if restore_sock:
+            if psql:
+                cmd = f"{psql} -d {db}"
+            elif restore_sock:
                 cmd = RESTORED_PG.format(sock=restore_sock, db=db)
             else:
                 cmd = f"{PG} {db}"
@@ -211,6 +222,8 @@ in {
         assert prom("primary", "terrace_backup_last_run_ok") == 0
         assert prom("primary", "terrace_backup_last_success_timestamp_seconds") == 0
         source.fail("test -e /var/lib/terrace-backup/dumps")
+        # A check that runs before init fails, but must not keep a new host red after its first backup.
+        source.fail("systemctl start terrace-backup-check.service")
         source.succeed("terrace-backup init primary >/dev/null 2>&1")
         source.succeed("terrace-backup init secondary >/dev/null 2>&1")
 
@@ -484,5 +497,61 @@ in {
         source.fail(f"test -e {dest3}/pgdata/postmaster.pid")
         source.fail("pgrep -u terrace-restore postgres")
         print(f"total test time {time.time() - t0:.1f}s")
+
+    # docs/owner-recovery.md, "Get the data back without us", step by step with a synthetic owner.
+    H = "/home/owner"
+    TOOL = "python3 /etc/terrace-recovery-tool/terrace-secrets"
+
+    def owner(command, key=f"{H}/escrow.age", succeed=True):
+        script = (
+            f"export TERRACE_SECRETS_STORE={H}/store TERRACE_SECRETS_INVENTORY=/etc/terrace-recovery-tool/inventory.json"
+            f" SOPS_AGE_KEY_FILE={key}; if test -f {H}/store/escrow.recipient; then"
+            f" export TERRACE_ESCROW_RECIPIENT=$(cat {H}/store/escrow.recipient); fi; {command}"
+        )
+        run = workstation.succeed if succeed else workstation.fail
+        return run(f"runuser -u owner -- bash -euc {shlex.quote(script)} 2>&1")
+
+    with subtest("the owner's store holds credentials for the repository"):
+        owner(f"{TOOL} escrow create {H}/escrow.age")
+        owner(f"{TOOL} host create app --role app --stage /dev/shm/stage && {TOOL} generate app && rm -rf /dev/shm/stage")
+        owner(f"{TOOL} recovery-export app /dev/shm/enrol")
+        password = workstation.succeed("cat /dev/shm/enrol/primary-password").strip()
+        public = workstation.succeed("ssh-keygen -y -f /dev/shm/enrol/primary-sftp-key").strip()
+        workstation.succeed("rm -rf /dev/shm/enrol")
+        # Stands for the deployment: the store's password and SFTP key open the repository the host backs up to.
+        source.succeed(f"umask 077; printf '%s\\n' {shlex.quote(password)} > /root/store-password")
+        source.succeed("terrace-backup restic primary key add --new-password-file /root/store-password && rm /root/store-password")
+        target.succeed(f"echo {shlex.quote(public)} >> /home/restic/.ssh/authorized_keys")
+        # The recovery sheet's pinned host key line.
+        sheet = source.succeed(f"cat {S}/known_hosts").strip()
+
+    with subtest("restore without the maintainers: store, escrow key and recovery sheet only"):
+        source.shutdown()
+        R = "/dev/shm/terrace-recovery"
+        out_dir = f"{H}/restored"
+        owner(f"age-keygen -o {H}/stranger.age")
+        owner(f"{TOOL} recovery-export app /dev/shm/intruder", key=f"{H}/stranger.age", succeed=False)
+        workstation.fail("test -e /dev/shm/intruder")
+        owner(f"chmod 700 {H}/store && {TOOL} recovery-export app {R}")
+        owner(f"printf '%s\\n' {shlex.quote(sheet)} > {H}/known_hosts")
+        ssh_args = f"-i {R}/primary-sftp-key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={H}/known_hosts"
+        restic = f"restic -r sftp:restic@target:restic-primary --password-file {R}/primary-password -o sftp.args={shlex.quote(ssh_args)}"
+        owner(f"{restic} snapshots")
+        owner(f"{restic} restore latest --tag terrace --target {out_dir}")
+
+        D = f"{out_dir}/var/lib/terrace-backup/dumps"
+        W = f"{H}/pgwork"
+        psql = f"psql -h {W} -U postgres"
+        owner(f"mkdir -m 700 {W} && initdb -D {W}/pg -U postgres --auth=trust --no-locale -E UTF8 >/dev/null")
+        owner(f"pg_ctl -D {W}/pg -o \"-k {W} -c listen_addresses=\" -l {W}/pg.log start >/dev/null")
+        owner(f"{psql} -d postgres -f {D}/postgresql/globals.sql")
+        owner(f"for f in {D}/postgresql/*.dump; do pg_restore --create --exit-on-error -h {W} -U postgres -d postgres $f; done")
+        owner(f'cd {D} && for m in manifests/*.sha256; do test -s $m || continue; (cd {out_dir}"$(cat ''${{m%.sha256}}.root)" && sha256sum --quiet -c {D}/$m); done')
+
+        restored_psql = f"runuser -u owner -- {psql} -X -A -t"
+        assert {db: sql_sig(workstation, db, psql=restored_psql) for db in DB_TABLES} == sig_d["db"]
+        assert {n: media_sig(workstation, f"{out_dir}{path}") for n, path in MEDIA.items()} == sig_d["media"]
+        assert hs_users(workstation, f"{D}/sqlite/headscale.sqlite") == sig_d["hs_users"]
+        owner(f"pg_ctl -D {W}/pg stop >/dev/null && rm -rf {R}")
   '';
 }

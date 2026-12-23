@@ -23,6 +23,28 @@ def alive(pid):
         return False
 
 
+HOLDER = """
+import fcntl, sys, time
+lock = open(sys.argv[1], "a")
+fcntl.flock(lock, fcntl.LOCK_EX)
+print("held", flush=True)
+time.sleep(float(sys.argv[2]))
+"""
+
+
+def queued(case, lock, pid):
+    """Wait until the kernel lists this process as blocked on the lock."""
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        inode = str(lock.stat().st_ino)
+        for line in Path("/proc/locks").read_text().splitlines():
+            fields = line.split()
+            if fields[1] == "->" and fields[5] == str(pid) and fields[6].rsplit(":", 1)[1] == inode:
+                return
+        time.sleep(0.02)
+    case.fail("process never queued on the lock")
+
+
 @unittest.skipUnless(sys.platform == "linux", "Linux process/lock semantics")
 class RunnerTests(unittest.TestCase):
     def setUp(self):
@@ -150,12 +172,50 @@ class RunnerTests(unittest.TestCase):
                 self.assertNotIn(value, err)
                 self.assertFalse(self.record.exists())
 
+    def holder(self, seconds=60):
+        """A process outside the runner's ancestry that queues for the lock and then holds it."""
+        child = subprocess.Popen([sys.executable, "-c", HOLDER, str(self.lock), str(seconds)],
+                                 stdout=subprocess.PIPE, text=True)
+        self.children.append(child)
+        self.addCleanup(child.stdout.close)
+        return child
+
     def test_lock_timeout_never_launches_a_build(self):
+        self.fake("open(os.environ['RECORD'],'w').write('started')\n")
+        self.assertEqual(self.holder().stdout.readline(), "held\n")
+        code, _, err = self.result(self.start(BUILD_LOCK_TIMEOUT="1"))
+        self.assertEqual(code, 75)
+        self.assertIn("lock wait expired", err)
+        self.assertFalse(self.record.exists())
+
+    def test_cancelling_a_waiting_runner_starts_nothing(self):
+        self.fake("open(os.environ['RECORD'],'w').write('started')\n")
+        self.assertEqual(self.holder().stdout.readline(), "held\n")
+        child = self.start(BUILD_LOCK_TIMEOUT="30")
+        queued(self, self.lock, child.pid)
+        child.send_signal(signal.SIGTERM)
+        self.assertEqual(self.result(child)[0], 143)
+        self.assertFalse(self.record.exists())
+
+    def test_arriving_blocking_waiters_cannot_starve_the_runner(self):
+        self.fake("open(os.environ['RECORD'],'w').write('started')\n")
+        self.assertEqual(self.holder(0.5).stdout.readline(), "held\n")
+        child = self.start(BUILD_LOCK_TIMEOUT="8")
+        queued(self, self.lock, child.pid)
+        # Later arrivals keep the lock continuously contended for longer than the runner may wait.
+        deadline = time.monotonic() + 10
+        while child.poll() is None and time.monotonic() < deadline:
+            self.holder(0.3)
+            time.sleep(0.2)
+        self.assertEqual(self.result(child)[0], 0)
+
+    def test_refuses_a_lock_its_own_parent_holds(self):
         self.fake("open(os.environ['RECORD'],'w').write('started')\n")
         with self.lock.open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            code, _, _ = self.result(self.start(BUILD_LOCK_TIMEOUT="1"))
+            code, _, err = self.result(self.start(BUILD_LOCK_TIMEOUT="30"))
         self.assertEqual(code, 75)
+        self.assertIn("parent process", err)
         self.assertFalse(self.record.exists())
 
     def test_timeout_rejects_graceful_exit_zero(self):
@@ -252,6 +312,25 @@ class BuildFarmTest(unittest.TestCase):
         (self.source / "new").unlink()
         self.assertEqual(self.farm("--min-free-gb", "99999999", "builder", "--", "./check").returncode, 75)
         self.assertEqual(self.checkouts(), [])
+
+    @unittest.skipUnless(sys.platform == "linux", "reads /proc/locks")
+    def test_status_shows_the_lock_holder_and_queue(self):
+        lock = self.source.parent / "shared.lock"
+        jobs = []
+        for _ in range(2):
+            jobs.append(subprocess.Popen([sys.executable, "-c", HOLDER, str(lock), "60"],
+                                         stdout=subprocess.PIPE, text=True))
+            self.addCleanup(jobs[-1].wait)
+            self.addCleanup(jobs[-1].kill)
+            self.addCleanup(jobs[-1].stdout.close)
+            if len(jobs) == 1:
+                self.assertEqual(jobs[0].stdout.readline(), "held\n")
+        queued(self, lock, jobs[1].pid)
+        result = self.farm("--lock", str(lock), "--status", "builder")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"holder pid={jobs[0].pid} ", result.stdout)
+        self.assertIn(f"waiting pid={jobs[1].pid} ", result.stdout)
+        self.assertNotIn("fcntl", result.stdout)
 
     def test_rejects_option_like_host(self):
         self.assertEqual(self.farm("-oProxyCommand=x", "--", "./check").returncode, 2)

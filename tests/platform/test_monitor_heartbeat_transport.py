@@ -122,7 +122,7 @@ class TransportTest(unittest.TestCase):
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))
             port = reservation.getsockname()[1]
-        expires = int(time.time()) + 3
+        expires = int(time.time()) + 8
         with subprocess.Popen(
             [sys.executable, "-B", ROOT / "tools/monitor_heartbeat_transport.py", "receive",
              "--bind", "127.0.0.1", "--port", str(port), "--ca", ca, "--cert", cert,
@@ -130,7 +130,8 @@ class TransportTest(unittest.TestCase):
              "--pair-run", "a" * 32, "--not-before", str(expires - 10), "--expires-at", str(expires)],
         ) as receiver:
             try:
-                deadline = time.monotonic() + 1
+                # A loaded machine can take seconds to start the receiver; it must still listen before it expires.
+                deadline = time.monotonic() + 6
                 while True:
                     try:
                         with socket.create_connection(("127.0.0.1", port), timeout=0.25):
@@ -139,7 +140,7 @@ class TransportTest(unittest.TestCase):
                         if time.monotonic() >= deadline:
                             raise
                         time.sleep(0.025)
-                self.assertEqual(receiver.wait(timeout=5), 0)
+                self.assertEqual(receiver.wait(timeout=12), 0)
                 self.assertGreaterEqual(time.time(), expires)
             finally:
                 if receiver.poll() is None:

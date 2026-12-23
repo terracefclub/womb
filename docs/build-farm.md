@@ -36,13 +36,16 @@ tools/build-farm "$C" -- platform/check backup relay &
 tools/build-farm "$A" -- flock -w 14400 /path/to/shared.lock platform/check identity
 ```
 
-
-
-- One check runs at a time per builder: `run-check` holds `BUILD_LOCK`, by
-  default `~/.terrace-build.lock`. Where a builder already has a shared queue
-  lock used with `flock`, wrap the command in `flock -w SECONDS LOCK` as above.
-  `--lock` makes `run-check` poll the lock instead, which can starve behind
-  blocking `flock` waiters.
+- One check runs at a time per builder: `run-check` waits for `BUILD_LOCK`, by
+  default `~/.terrace-build.lock`, in the kernel's lock queue, for at most
+  `BUILD_LOCK_TIMEOUT` seconds. It takes its turn alongside `flock` users of the
+  same file. `--status` lists the holder and the queue (`--lock PATH` for
+  another lock).
+- **Never wrap a check in `flock` on its own `BUILD_LOCK`.** On builders that use
+  the default lock, such as `octopus` and `sirver`, run the check directly, with
+  no `flock` wrapper; `run-check` refuses a lock its parent already holds.
+  Where a builder has a separate shared queue file (not `BUILD_LOCK`), wrap with
+  `flock -w SECONDS LOCK` as above.
 - The run is refused (exit 75) with less than 100 GB free on the builder's home
   or Nix store. Change it with `--min-free-gb`.
 - Pick an idle builder with `--status`. Do not use machines that run
