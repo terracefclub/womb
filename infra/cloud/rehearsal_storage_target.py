@@ -50,6 +50,14 @@ class RehearsalTarget:
         self.user = f"tr-app-w-{endpoint.run[:8]}"
 
     def prepare(self, call):
+        try:
+            return self._prepare(call)
+        except BaseException:
+            # Without a witness there is no purge, so the keys go now. The host is destroyed with its lease.
+            self.discard_keys()
+            raise
+
+    def _prepare(self, call):
         witness = self.sftp.prepare(call)
         host, kind, key = pin_bytes(self.endpoint).decode("ascii").split()
         pair.require(host == self.endpoint.host, "storage pin names another host")

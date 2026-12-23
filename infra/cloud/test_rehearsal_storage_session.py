@@ -1,7 +1,7 @@
 """The storage-only rehearsal session on the signed synthetic lease. No provider or SSH."""
 
 import base64
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 from pathlib import Path
 import tempfile
@@ -106,6 +106,40 @@ class LaunchTests(unittest.TestCase):
         # 20:00 UTC reaches into the maintenance block.
         with patch.object(launch.time, "time", return_value=START - START % 86400 + 20 * 3600), self.assertRaises(pair.Refused):
             launch.main([*approved, "--builder-cidr", "8.8.8.8/32", "--credential-file", "/t"])
+
+    def test_builder_token_is_dropped_only_with_a_closed_lease(self):
+        key = "ssh-ed25519 " + base64.b64encode(bytes.fromhex("0000000b7373682d6564323535313900000020") + b"\1" * 32).decode()
+        prepared = {"run": "c" * 32, "creatorSha256": "1" * 64, "sourceSha256": "2" * 64, "storageKey": key, "nonceSha256": "3" * 64,
+                    "source": "/srv/work/c/source", "credentialFile": "/srv/work/c/provider-token", "sudo": "/run/wrappers/bin/sudo",
+                    "toolRoot": "/nix/store/tools", "tools": {"python": "/nix/store/python", "ssh_keygen": "/nix/store/ssh-keygen"}}
+        shut = {"storageDeleted": True, "initialBaselineVerified": True, "teardownFailures": [], "filePurgeVerified": True,
+                "status": "failed", "pair": {}}
+        cases = ((shut, inventory(), True), ({**shut, "storageDeleted": False}, inventory(), False),
+                 ({**shut, "teardownFailures": ["x"]}, inventory(), False), (None, inventory(), False))
+        for change, after, dropped in cases:
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as parent:
+                workspace = Path(parent).resolve()
+                token = workspace / "token"
+                token.write_text("synthetic-token\n")
+                token.chmod(0o600)
+                args = SimpleNamespace(credential_file=token, builder_cidr="8.8.8.8/32", builder="b", identity="/k", known_hosts="/h")
+                commands, documents = [], []
+
+                def converse(argv, request, observer, *_, **__):
+                    self.assertNotIn("synthetic-token", " ".join(argv) + repr(request))
+                    documents.append(request["storage"])
+                    if change is None:
+                        raise pair.Refused("lost connection")
+                    return {**change, "storageRun": "c" * 32, "run": "d" * 32}
+
+                with (patch.object(launch, "ssh", side_effect=lambda _, command, **kw: commands.append(command)),
+                      patch.object(launch, "ReadOnly", return_value=SimpleNamespace(inventory=lambda: after)),
+                      patch.object(launch, "converse", side_effect=converse), patch.object(launch.time, "time", return_value=START),
+                      redirect_stderr(io.StringIO()) as errors, self.assertRaises(pair.Refused)):
+                    launch.launch(args, workspace, "/srv/work/c", prepared, "4" * 64)
+                self.assertEqual(any(command.startswith("rm ") for command in commands), dropped)
+                self.assertEqual("still holds the provider token" in errors.getvalue(), not dropped)
+                self.assertEqual(len(documents), 1)
 
     def test_plan_fits_the_storage_contract_and_reviews_come_first(self):
         key = "ssh-ed25519 " + base64.b64encode(bytes.fromhex("0000000b7373682d6564323535313900000020") + b"\1" * 32).decode()

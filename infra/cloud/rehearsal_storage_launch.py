@@ -99,11 +99,15 @@ def reviewer(plan, baseline, inventory, key):
     return dispatch
 
 
+def closed(final):
+    """The builder deleted the host and read the initial inventory back."""
+    return final["storageDeleted"] is True and final["initialBaselineVerified"] is True and not final["teardownFailures"]
+
+
 def accept(final, plan, reviews):
     pair.require(final["storageRun"] == plan.run and final["run"] == plan.pair_run, "result belongs to another run")
-    pair.require(final["status"] == "passed" and reviews == len(EVENTS) and not final["teardownFailures"]
-                 and all(final[name] is True for name in ("filePurgeVerified", "storageDeleted", "initialBaselineVerified"))
-                 and final["pair"]["steps"] > 0 and final["pair"]["snapshotsReadBack"] >= 2,
+    pair.require(final["status"] == "passed" and reviews == len(EVENTS) and closed(final)
+                 and final["filePurgeVerified"] is True and final["pair"]["steps"] > 0 and final["pair"]["snapshotsReadBack"] >= 2,
                  "off-site rehearsal did not pass; inspect the private result before any retry")
     return final["pair"]["steps"]
 
@@ -120,18 +124,26 @@ def launch(args, workspace, root, prepared, digest):
               "credential_file": prepared["credentialFile"], "sudo": prepared["sudo"]}
     document = storage_document(inputs, prepared, plan, hashlib.sha256(token).hexdigest(),
                                 approval_key(key.with_suffix(".pub").read_text().strip()))
-    ssh(args, "set -eu; umask 077; set -C; cat >" + shlex.quote(prepared["credentialFile"]), data=token + b"\n")
     observer = channel.Observer(plan.run, key, reviewer(plan, baseline, api.inventory, key))
     command = shlex.join(["env", "PATH=" + prepared["toolRoot"] + "/bin:/run/current-system/sw/bin:/run/wrappers/bin",
                           prepared["tools"]["python"], "-B", "-u", prepared["source"] + "/infra/cloud/rehearsal_storage_session.py",
                           "execute", root, digest])
-    final = converse([*ssh_argv(args), command], {"storage": document, "prepared": digest}, observer, plan.expires_at,
-                     workspace / "builder-errors.log", note=lambda event: print("Reviewed and signed " + event, flush=True))
-    lease.write_private(workspace / "result.json", final)
+    dropped = False
+    try:
+        ssh(args, "set -eu; umask 077; set -C; cat >" + shlex.quote(prepared["credentialFile"]), data=token + b"\n")
+        final = converse([*ssh_argv(args), command], {"storage": document, "prepared": digest}, observer, plan.expires_at,
+                         workspace / "builder-errors.log", note=lambda event: print("Reviewed and signed " + event, flush=True))
+        lease.write_private(workspace / "result.json", final)
+        # Only a closed lease with a verified baseline may drop its credential, whatever the rehearsal did.
+        if closed(final) and lease.baseline_from(api.inventory()) == baseline:
+            ssh(args, shlex.join(["rm", "-f", prepared["credentialFile"]]))
+            dropped = True
+    finally:
+        if not dropped:
+            print("The builder still holds the provider token, because its expiry cleanup may need it: "
+                  + prepared["credentialFile"] + ". Remove it once the provider inventory equals its baseline.", file=sys.stderr)
     steps = accept(final, plan, observer.index)
-    # Only a closed lease with a verified baseline may drop its credential.
-    ssh(args, shlex.join(["rm", "-f", prepared["credentialFile"]]))
-    pair.require(lease.baseline_from(api.inventory()) == baseline, "provider inventory differs from its baseline")
+    pair.require(dropped, "provider inventory differs from its baseline")
     print(f"Off-site rehearsal passed: {steps} steps, {final['pair']['snapshotsReadBack']} snapshots read back. "
           "The storage host is deleted and the provider inventory equals its baseline.")
 

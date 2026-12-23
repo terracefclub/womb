@@ -87,8 +87,9 @@ the backup account.
 5. Take a safety snapshot. Restore the held snapshot, return Windmill to it,
    end every restored Windmill session, activate the published artifacts and
    repeat the checks. Each round also requires that no sign-in code reached the
-   gateway journal. Before the first sign-in, the real gateway logs one planted
-   code, and the check must find it. Remove one approval
+   gateway journal. Before the first sign-in on each
+   application guest, the real gateway logs one planted code, and every check
+   must find it. Remove one approval
    and require that its old session and a new sign-in both fail.
 6. Back up again and require that the held snapshot survived retention.
 
@@ -171,7 +172,14 @@ and contacts no provider. With it, the command:
 
 The lease contract names an application pair. Here that window only bounds the
 rehearsal. A lease must end before 22:25 UTC, so start between 03:45 and 16:10
-UTC. After a failure, read `result.json` in the workspace before retrying.
+UTC. Keep the Mac awake and online for the whole run, for example with
+`caffeinate -i`. The builder ends the run and deletes the host after 60 seconds
+without contact, which wastes the lease.
+
+After a failure, read `result.json` in the workspace before retrying. The
+command removes the provider token from the builder once the lease is closed.
+Otherwise it prints the path of the token that remains, because the expiry
+timer may still need it.
 
 This proves off-site recovery only. Running the applications on cloud hosts
 is a separate lease and needs its own plan.

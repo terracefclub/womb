@@ -73,6 +73,12 @@ class TargetTests(unittest.TestCase):
             store.purge(call, witness, synthetic_only=True)
         self.assertFalse(any(path.exists() for path in store.keys.values()))
 
+    def test_failed_setup_leaves_no_key(self):
+        store, call = self.build()
+        with patch.object(store.sftp, "prepare", side_effect=pair.Refused("synthetic")), self.assertRaises(pair.Refused):
+            store.prepare(call)
+        self.assertFalse(any(path.exists() for path in (store.path, *store.keys.values())))
+
     def test_remote_host_cannot_use_a_test_port_and_a_directory_is_used_once(self):
         with self.assertRaises(pair.Refused):
             self.build(port=2222)

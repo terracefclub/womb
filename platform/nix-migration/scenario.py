@@ -35,7 +35,6 @@ WRITERS = ['postgresql', 'keycloak', 'nginx', 'terrace-documenso', 'terrace-docu
            'terrace-windmill-migrate', 'terrace-windmill-bootstrap', 'podman-terrace-windmill-server', 'podman-terrace-windmill-worker']
 
 generation = 'official'
-replaced = False  # The original guest and its journal are gone.
 PLANTED = 'terrace-planted-' + RUN_ID
 cutoff = ''  # Set once, when the official writers have stopped.
 results: dict[str, Any] = {'schema': 1, 'scope': 'terrace-disposable-synthetic', 'kind': 'nix-migration', 'target': 'external' if OFFSITE else 'guest', 'steps': [], 'checks': {}, 'guests': []}
@@ -251,8 +250,8 @@ def no_sign_in_codes():
     # A request or referrer with an OAuth code must never reach a log. Counts only.
     real, planted = gateway_code_lines()
     assert real == 0, 'gateway log lines with a sign-in code: ' + str(real)
-    # The replacement guest starts with its own empty journal.
-    assert planted == (0 if replaced else 1)
+    # Each guest logged one planted code, so an empty or unreadable journal cannot pass.
+    assert planted == 1
     headers = client.succeed(CURL + "-o /dev/null -D - 'https://windmill.terrace.invalid/user/login_callback/keycloak'", timeout=15).lower()
     assert 'referrer-policy: no-referrer' in headers
 
@@ -354,7 +353,6 @@ def power_off(machine, role):
 
 def replace_guest():
     """Destroy the original application guest and its disk, then boot an empty one."""
-    global replaced
     power_off(apps, 'original')
     disk = run / 'state' / 'apps.qcow2'
     assert disk.is_file() and not disk.is_symlink()
@@ -364,7 +362,6 @@ def replace_guest():
     apps.state_dir.mkdir(mode=0o700)
     apps.start()
     apps.wait_for_unit('multi-user.target')
-    replaced = True
 
 
 def guest_target():
@@ -536,6 +533,8 @@ def rehearse():
         assert activity() == candidate_counts and sign_in_audit() == audit
     with step('platform', 'recovery: services start from restored state without a new migration of Windmill'):
         start_identity()
+        # The replacement has its own journal, so it needs its own control.
+        plant_sign_in_code()
         start_documenso()
         assert '0 new, 0 with a changed subject, 0 removed' in apps.succeed('terrace-windmill-bindings propose', timeout=30)
         start_windmill()

@@ -399,6 +399,15 @@ must report no new, changed or removed bindings. If Keycloak was rebuilt
 instead of restored, every subject changes. Review and approve a new proposal
 with the server stopped.
 
+#### End every session after a database restore
+
+A restored database also restores its sessions and tokens, including ones that
+were revoked after the backup. After restoring an older database, keep the
+server and worker stopped and run `terrace-windmill-end-sessions` before the
+first start. Everyone signs in again, and API tokens must be issued again. The
+[migration rehearsal](nix-migration-rehearsal.md#rollback-differs-by-service)
+runs it during rollback and requires the old session to be denied.
+
 #### Sign-in audit
 
 Each granted sign-in, and each refusal of a person whom Keycloak has verified,
