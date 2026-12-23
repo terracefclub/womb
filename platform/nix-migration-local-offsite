@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Run the migration rehearsal with its off-site store on a separate stock Debian guest.
+# Usage: nix-migration-local-offsite DEBIAN_IMAGE PRIVATE_OUTPUT PORT --output DIR --tfcSource DIR
+set -euo pipefail
+[[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'Run this on the x86-64 Linux builder.' >&2; exit 1; }
+(( $# > 3 )) || { sed -n 3p "$0" >&2; exit 2; }
+image=$1 output=$2 port=$3
+shift 3
+here=$(cd "$(dirname "$0")" && pwd)
+export PYTHONDONTWRITEBYTECODE=1
+tools=$(nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths --impure --expr "
+  let
+    platform = builtins.getFlake \"path:$here\";
+    pkgs = import platform.inputs.nixpkgs {system = \"x86_64-linux\";};
+  in pkgs.runCommand \"terrace-local-offsite-tools\" {} ''
+    mkdir -p \$out/bin
+    for tool in \${pkgs.qemu_kvm}/bin/qemu-{img,system-x86_64} \${pkgs.dosfstools}/bin/mkfs.vfat \${pkgs.mtools}/bin/mcopy \\
+      \${pkgs.openssh}/bin/{ssh,sftp,ssh-keygen,ssh-keyscan} \${pkgs.bun}/bin/bun \${pkgs.python3}/bin/python3; do ln -s \$tool \$out/bin/; done
+    ln -s \${pkgs.OVMF.fd}/FV \$out/firmware
+  ''")
+export PATH="$tools/bin:$PATH"
+exec python3 -B "$here/../infra/nixos/local_storage_target.py" "$output" --base "$image" --port "$port" \
+  --qemu "$tools/bin/qemu-system-x86_64" --qemu-img "$tools/bin/qemu-img" --mkfs-vfat "$tools/bin/mkfs.vfat" \
+  --mcopy "$tools/bin/mcopy" --ovmf-code "$tools/firmware/OVMF_CODE.fd" --ovmf-vars "$tools/firmware/OVMF_VARS.fd" \
+  --ssh "$tools/bin/ssh" -- "$here/nix-migration-rehearsal" "$@"

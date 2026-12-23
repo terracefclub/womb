@@ -8,6 +8,8 @@ import unittest
 
 import rehearsal_pair_sftp_host as host
 import rehearsal_production_pair as pair
+# Runs the rehearsal target checks in the same CI step.
+from test_rehearsal_storage_target import RehearsalTests, TargetTests  # noqa: F401
 
 
 @dataclass(frozen=True)
