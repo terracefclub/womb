@@ -111,6 +111,8 @@
   # change there fails evaluation here.
   accountUnit = "acme-account-${builtins.substring 0 20 (builtins.hashString "sha256" "${tls.acme.directory} ${certificate.accountKeyType} ${tls.acme.contact}")}";
   register = pkgs.writeShellScript "terrace-acme-register-account" config.systemd.services.${accountUnit}.script;
+  # Kept for state left by `lego run`, which registered before this (`accounts
+  # register` leaves no account file when it fails):
   # lego 5 (5.5.1, cmd/internal/storage/storage_accounts.go) writes the account
   # file with `"registration": null` and the key before it registers. If that
   # first registration cannot reach the CA, every later run tries to "recover" the
