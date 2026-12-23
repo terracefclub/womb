@@ -96,6 +96,58 @@ jobs:
             system-features = nixos-test benchmark big-parallel kvm
       - name: Prove the alerts against the running services
         run: cd platform && nix build --no-link --impure -L -f monitor-services-check.nix ${{ matrix.check }}
+  source-vm:
+    # Source-built Documenso and Windmill candidates: too large for pull requests.
+    name: ${{ matrix.check }}
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [documenso-source-functional-check, documenso-upgrade-check, windmill-source-keycloak-check]
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      # The public website repository supplies the identity contract sources.
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          repository: terracefclub/tfc-website
+          ref: dev
+          path: tfc-source
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          enable_kvm: true
+          extra_nix_config: |
+            system-features = nixos-test benchmark big-parallel kvm
+      - name: Free runner disk space
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+      - name: Run the NixOS VM test
+        run: cd platform && nix build --no-link --impure -L -f ${{ matrix.check }}.nix --argstr tfcSource "$GITHUB_WORKSPACE/tfc-source"
+  source-scan:
+    name: source-scan-${{ matrix.image }}
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [documenso, windmill]
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          enable_kvm: true
+          extra_nix_config: |
+            system-features = nixos-test benchmark big-parallel kvm
+      - name: Free runner disk space
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+      - name: Build, audit and gate the source image
+        run: tools/source-image-scan-ci ${{ matrix.image }} "$RUNNER_TEMP/source-scan"
   build-tools:
     name: build-tools
     runs-on: ubuntu-24.04

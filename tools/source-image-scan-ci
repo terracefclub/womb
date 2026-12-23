@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Build a source image, audit its closure and archive with a current Grype
+# database and apply the release gate.
+# Usage: tools/source-image-scan-ci documenso|windmill NEW_DIRECTORY
+set -euo pipefail
+[[ $# -eq 2 ]] || { echo 'usage: tools/source-image-scan-ci documenso|windmill NEW_DIRECTORY' >&2; exit 2; }
+case $1 in
+  documenso) exceptions=platform/documenso/source/exceptions.json ;;
+  windmill) exceptions=platform/windmill/source/vulnerability-exceptions.json ;;
+  *) echo 'Unknown source image.' >&2; exit 2 ;;
+esac
+root=$(cd "$(dirname "$0")/.." && pwd)
+recipe=$root/platform/$1/source
+work=$2
+umask 077
+mkdir "$work"
+base=https://grype.anchore.io/databases/v6
+curl --fail --silent --show-error --proto '=https' --max-time 60 -o "$work/latest.json" "$base/latest.json"
+path=$(sed -n 's/.*"path": *"\([A-Za-z0-9_.:+-]*\)".*/\1/p' "$work/latest.json")
+checksum=$(sed -n 's/.*"checksum": *"sha256:\([0-9a-f]\{64\}\)".*/\1/p' "$work/latest.json")
+[[ -n $path && -n $checksum ]] || { echo 'Unrecognised Grype database listing.' >&2; exit 2; }
+curl --fail --silent --show-error --proto '=https' --max-time 900 -o "$work/db.tar.zst" "$base/$path"
+nix build --impure -f "$root/tools/closure-scanner.nix" --out-link "$work/scanner"
+build() { nix build --impure -j 1 --cores 4 -f "$recipe" "$1" --out-link "$work/$1" --print-out-paths; }
+before=$(build beforeRewriteRoot)
+runtime=$(build runtimeRoot)
+image=$(build image)
+status=0
+python3 -B "$root/tools/closure-sbom-audit.py" --tools "$(readlink -f "$work/scanner")" \
+  --closure "$runtime" --before-rewrite-root "$before" \
+  --archive "$image" --archive-sha256 "$(sha256sum "$image" | cut -d' ' -f1)" \
+  --db-archive "$work/db.tar.zst" --db-sha256 "$checksum" --output "$work/audit" || status=$?
+# 1 means the audit found something, which the gate below judges.
+[[ $status -le 1 ]] || exit "$status"
+exec python3 -B "$root/tools/closure-release-gate.py" --audit "$work/audit" --exceptions "$root/$exceptions"
