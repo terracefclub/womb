@@ -35,8 +35,9 @@ and the published runtime pin.
 
 ### Release gate on 2026-12-22
 
-A rebuilt archive `a08df19beb68` was scanned with the December 22 database.
-The archive had one High finding. The closure had one Critical and eight High.
+Archive `4cf3a61af7d9`, which adds the account handlers, was scanned with the
+December 22 database. The install, Keycloak and upgrade guests passed on the
+same archive. The archive had one High finding. The closure had one Critical and eight High.
 Source review of the nine distinct advisories found six already fixed in the
 shipped glibc. The SQLite advisory affects its command-line shell, which is not
 shipped. The other two are old glibc reports that its maintainers do not treat
