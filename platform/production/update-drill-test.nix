@@ -85,6 +85,8 @@
       webPackage = lib.mkForce release.web;
       cmsPackage = lib.mkForce release.cms;
       revision = lib.mkForce release.revision;
+      nodePackage = lib.mkForce pkgs.nodejs_24;
+      nodeVersion = lib.mkForce release.node;
     };
     terrace.production.app.releaseMigrations = lib.mkForce release.migrations;
     terrace.production.wombRevision = lib.mkForce womb;
@@ -150,7 +152,8 @@ in {
       terrace.website = {
         webPackage = previous.web;
         cmsPackage = previous.cms;
-        inherit (previous) revision;
+        inherit (previous) revision nodePackage;
+        nodeVersion = previous.node;
       };
       system.build = {
         # Same release as the installed system: switches that touch no CMS state.

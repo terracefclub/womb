@@ -87,8 +87,8 @@
       },
       "bindings": {
         "platform/website.nix": [
-          "default = import ./website-node.nix",
-          "lib.getVersion cfg.nodePackage == pin.node"
+          "default = pkgs.nodejs_24;",
+          "lib.getVersion cfg.nodePackage == cfg.nodeVersion"
         ]
       },
       "provenance": "fromSource",
@@ -110,7 +110,7 @@
           "builtins.hashFile \"sha256\" archive"
         ],
         "platform/website.nix": [
-          "lib.getVersion cfg.nodePackage == pin.node"
+          "lib.getVersion cfg.nodePackage == cfg.nodeVersion"
         ]
       },
       "exception": {

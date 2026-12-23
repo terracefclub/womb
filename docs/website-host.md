@@ -1,5 +1,7 @@
 # Optional native website host
 
+> **Note, 2026-12-22.** Re-pinned to website `dev` `364eab9`, built with Node 24.22.3 (the platform nixpkgs `nodejs_24`) and Bun 1.4.4. No migration changed. At this revision the components' `devenv.lock` resolves Bun 1.4.5 while `tools/release/runtime.json` requires 1.4.4, so the build checkout overrode `languages.javascript.bun.package` in an untracked `devenv.local.nix`. The previous-release proofs still run `680ad56` on Node 24.21.0 (`platform/production/deploy-previous-node.nix`).
+
 > **Note, 2026-12-15.** Website `dev` `772f72f` includes the dependency updates and CMS archive changes from PR #27. The packaged migrator writes one redacted journal line on failure, as described in the [migration procedure](host-updates.md#part-d-identity-then-the-migration-app-role).
 
 > **Note, 2026-11-24.** Re-pinned to website `dev` `dd1aef7` (website PRs #23 and #24: the CMS bundle now ships the operator tools `bin/roster-invite` and `bin/wp-import`). No migration and no realm producer changed. The module adds `terrace-cms-tool`, the root-only way to run them as the CMS account, an operator directory outside every backup set, and the `lifecycleLockTimeoutMs` option (see [Operator tools](#operator-tools-terrace-cms-tool)).
@@ -22,14 +24,15 @@ remain disabled in actual host profiles; CDN activation remains separate.
 ## Accepted inputs
 
 `platform/website-release.json` pins the exact secret-free Linux x86-64 glibc
-archives from TFC source `d3a7ba3a98a07517ad8efd3c7800e4f52777a878` (website `dev`, [SvelteKit upgrade](https://github.com/terracefclub/tfc-website/pull/28) and
-[first-party CMS JSON fields](https://github.com/terracefclub/tfc-website/pull/29)).
+archives from TFC source `364eab9e75e0e39a0b2247adaf841b2106154ce0` (website `dev`: the
+[semver and esbuild advisory fixes](https://github.com/terracefclub/tfc-website/pull/31),
+[Node 24.22.3](https://github.com/terracefclub/tfc-website/pull/33) and the synthetic import path).
 `website-release.nix` checks the raw archive SHA256, source/runtime manifest and
 every packaged file hash before producing immutable Nix packages. The archive hash
 must match before that archive is copied into the Nix store. It uses local retained
 archives, not expiring CI links. The website archives are not byte-reproducible
 (two builds of one commit differ in build-ID files and chunk names), so the pin is
-one kept build: keep those exact files; a rebuild of the same commit will not match. Node24.21.0 is required; Bun,
+one kept build: keep those exact files; a rebuild of the same commit will not match. Node24.22.3 (the platform nixpkgs `nodejs_24`) is required; Bun,
 package installation, source and builds are absent from runtime services.
 
 Retain the web/CMS pair, manifests and checksum index independently of expiring
@@ -58,8 +61,8 @@ Preserve the archive hashes alongside the test evidence.
 
 Import `platform/website.nix` or `nixosModules.website`. A reviewed host can
 construct `release = import ./platform/website-release.nix { inherit pkgs;
-webArchive = "/protected/releases/terrace-web-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz";
-cmsArchive = "/protected/releases/terrace-cms-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz"; };`
+webArchive = "/protected/releases/terrace-web-364eab9e75e0e39a0b2247adaf841b2106154ce0-linux-x64-gnu.tar.gz";
+cmsArchive = "/protected/releases/terrace-cms-364eab9e75e0e39a0b2247adaf841b2106154ce0-linux-x64-gnu.tar.gz"; };`
 and set `terrace.website.webPackage = release.web`, `cmsPackage = release.cms`,
 `revision = release.revision` and `enable = true`. This is an integration
 example, not an enabled host configuration.
@@ -446,8 +449,8 @@ On the x86-64 Linux builder, under the shared queue:
 
 ```sh
 BUILD_LOCK=/path/to/shared-heavy.lock platform/website-check \
-  /protected/releases/terrace-web-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz \
-  /protected/releases/terrace-cms-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz
+  /protected/releases/terrace-web-364eab9e75e0e39a0b2247adaf841b2106154ce0-linux-x64-gnu.tar.gz \
+  /protected/releases/terrace-cms-364eab9e75e0e39a0b2247adaf841b2106154ce0-linux-x64-gnu.tar.gz
 ```
 
 This separate check accepts local hash-pinned artifacts so ordinary flake

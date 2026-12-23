@@ -53,8 +53,8 @@
             exit 1
           fi
         done
-      if ! ${pkgs.jq}/bin/jq -e '.component == "cms" and .revision == "${cfg.revision}" and .runtime.node == "${pin.node}"' ${cfg.cmsPackage}/release.json >/dev/null 2>&1 ||
-         ! ${pkgs.jq}/bin/jq -e '.component == "web" and .revision == "${cfg.revision}" and .runtime.node == "${pin.node}"' ${cfg.webPackage}/release.json >/dev/null 2>&1; then
+      if ! ${pkgs.jq}/bin/jq -e '.component == "cms" and .revision == "${cfg.revision}" and .runtime.node == "${cfg.nodeVersion}"' ${cfg.cmsPackage}/release.json >/dev/null 2>&1 ||
+         ! ${pkgs.jq}/bin/jq -e '.component == "web" and .revision == "${cfg.revision}" and .runtime.node == "${cfg.nodeVersion}"' ${cfg.webPackage}/release.json >/dev/null 2>&1; then
         echo 'Terrace website release manifest rejected; require one reviewed component pair.' >&2
         exit 1
       fi
@@ -241,9 +241,14 @@ in {
     };
     nodePackage = lib.mkOption {
       type = lib.types.package;
-      default = import ./website-node.nix {inherit (pkgs.stdenv.hostPlatform) system;};
-      defaultText = lib.literalExpression "import ./website-node.nix {}";
+      default = pkgs.nodejs_24;
+      defaultText = lib.literalExpression "pkgs.nodejs_24";
       description = "Exact Node runtime required by the accepted bundles.";
+    };
+    nodeVersion = lib.mkOption {
+      type = lib.types.str;
+      default = pin.node;
+      description = "Node version the configured bundles were built with. Only a proof that installs an older release overrides it.";
     };
     inputsDirectory = lib.mkOption {
       type = lib.types.str;
@@ -348,7 +353,7 @@ in {
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = pkgs.stdenv.hostPlatform.system == "x86_64-linux" && lib.getVersion cfg.nodePackage == pin.node;
+        assertion = pkgs.stdenv.hostPlatform.system == "x86_64-linux" && lib.getVersion cfg.nodePackage == cfg.nodeVersion;
         message = "Terrace bundles require their pinned x86_64 Linux Node runtime.";
       }
       {

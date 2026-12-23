@@ -133,7 +133,8 @@ Critical and High findings at womb `5c46b4e`, from `tools/service-scan-ci` with
 the 2026-12-22 Grype database. "Fixable" counts those with a listed fixed
 version. None of them was fixed by a change here; each has an exception. Those
 for fixes still on their way (OpenSSL 3.5.10, unbound 1.26.3, two glibc 2.44
-patches) expire on 2027-01-12, and those for the website Node pin on 2027-01-05.
+patches) expire on 2027-01-12. The website Node runtime row was rescanned on
+2026-12-23, after it moved from its own pin to the platform nixpkgs.
 Windmill and Documenso are tracked by their own audits.
 
 | Service | Packaging | VM test | Critical and High / of those fixable |
@@ -154,7 +155,7 @@ Windmill and Documenso are tracked by their own audits.
 | FFmpeg for Frigate and go2rtc | nixpkgs | `demos` (CI) | 33 / 15 |
 | go2rtc | nixpkgs | `demos` (CI) | 0 / 0 |
 | Podman | nixpkgs | service checks (builder); weekly Documenso alert proof | 35 / 14 |
-| Website Node runtime | nixpkgs, held at the release the bundles require | website checks (builder) | 22 / 14 |
+| Website Node runtime | nixpkgs, the release the bundles require | website checks (builder) | 18 / 10 |
 | Website and CMS applications | prebuilt bundles from the TFC source, not built by Nix | website checks (builder) | [release audit](release-audit.md) |
 
 Open gaps: no upgrade test for Keycloak or Vaultwarden; restoring Home

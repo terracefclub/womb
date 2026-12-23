@@ -33,7 +33,8 @@
       ''}
     '';
 in {
-  inherit (pin) revision migrations;
+  inherit (pin) revision migrations node;
+  nodePackage = import ./deploy-previous-node.nix {inherit (pkgs.stdenv.hostPlatform) system;};
   web = bundle "web" webArchive;
   cms = bundle "cms" cmsArchive;
 }

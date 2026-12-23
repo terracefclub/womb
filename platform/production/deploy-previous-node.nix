@@ -1,6 +1,5 @@
-# The website and CMS bundles require the exact Node release they were built
-# with (platform/website-release.json). Keep it from the nixpkgs revision that
-# ships it until the website repo's runtime pin and bundles move forward.
+# The Node release the previous website bundles (deploy-previous-release.json) were built with, from the nixpkgs
+# revision that ships it. Proof input only: the pinned release uses the platform nixpkgs Node.
 {system}:
 (import (builtins.fetchTree {
     type = "github";
