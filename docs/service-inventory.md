@@ -135,7 +135,7 @@ fails the scan. Windmill and Documenso are tracked by their own audits.
 | --- | --- | --- | --- |
 | Keycloak | nixpkgs package of the upstream release archive | `identity`, `identity-restore` (CI) | 17 / 8 |
 | PostgreSQL 18 | nixpkgs, built from source | `identity`, `backup` (CI) | 96 / 22 |
-| nginx | nixpkgs | `single-node`, `relay`, `identity` (CI) | 38 / 7 |
+| nginx | nixpkgs | `relay`, `identity` (CI) | 38 / 7 |
 | Headscale | local Nix recipe | `relay` (CI) | 7 / 7 |
 | restic | nixpkgs | `backup` (CI) | 24 / 22 |
 | OpenSSH | nixpkgs | `backup` (CI) | 23 / 22 |
@@ -148,7 +148,7 @@ fails the scan. Windmill and Documenso are tracked by their own audits.
 | nginx for Frigate | local Nix composition | `demos` (CI) | 75 / 35 |
 | FFmpeg for Frigate and go2rtc | nixpkgs | `demos` (CI) | 44 / 35 |
 | go2rtc | nixpkgs | `demos` (CI) | 0 / 0 |
-| Podman | nixpkgs | service checks (builder) | 88 / 34 |
+| Podman | nixpkgs | service checks (builder); weekly Documenso alert proof | 88 / 34 |
 | Website Node runtime | nixpkgs, held at the release the bundles require | website checks (builder) | 35 / 35 |
 | Website and CMS applications | prebuilt bundles from the TFC source, not built by Nix | website checks (builder) | [release audit](release-audit.md) |
 
