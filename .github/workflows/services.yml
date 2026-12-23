@@ -5,8 +5,8 @@ on:
   push:
     branches: [trunk]
     paths: ['platform/**', 'infra/nixos/**', 'tools/**', '.github/workflows/services.yml']
+  # No paths filter here: a required check that a filter skips never reports.
   pull_request:
-    paths: ['platform/**', 'infra/nixos/**', 'tools/**', '.github/workflows/services.yml']
   schedule:
     - cron: '17 6 * * 1'
   workflow_dispatch:
