@@ -202,7 +202,7 @@ in {
   config = lib.mkIf cfg.enable (lib.mkMerge [
     {
       environment.systemPackages = [demoCtl];
-      terrace.securityFixes.enable = true;
+      system.terraceSecurityFixes.enable = true;
       assertions = [
         {
           assertion = cfg.homeAssistant.enable || cfg.frigate.enable;

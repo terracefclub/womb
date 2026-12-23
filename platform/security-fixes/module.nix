@@ -5,9 +5,10 @@
   pkgs,
   ...
 }: {
-  options.terrace.securityFixes.enable = lib.mkEnableOption "the patched libraries of platform/security-fixes";
+  # Outside `terrace.`, which lists services for the coverage check.
+  options.system.terraceSecurityFixes.enable = lib.mkEnableOption "the patched libraries of platform/security-fixes";
 
-  config = lib.mkIf config.terrace.securityFixes.enable {
+  config = lib.mkIf config.system.terraceSecurityFixes.enable {
     system.replaceDependencies.replacements = (import ./. {inherit pkgs;}).replacements;
   };
 }

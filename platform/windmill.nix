@@ -250,7 +250,7 @@ in {
     };
   };
   config = lib.mkIf cfg.enable {
-    terrace.securityFixes.enable = true;
+    system.terraceSecurityFixes.enable = true;
     assertions = [
       {
         assertion = pkgs.stdenv.hostPlatform.system == "x86_64-linux" && cfg.port >= 1024 && cfg.port <= 65533 && cfg.uid >= 10000 && cfg.uid <= 60000;

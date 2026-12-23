@@ -137,7 +137,7 @@ in {
     };
   };
   config = lib.mkIf cfg.enable {
-    terrace.securityFixes.enable = true;
+    system.terraceSecurityFixes.enable = true;
     assertions = [
       {
         assertion = pkgs.stdenv.hostPlatform.system == "x86_64-linux";
