@@ -1,0 +1,211 @@
+{
+  "schemaVersion": 1,
+  "exceptions": [
+    {
+      "advisory": "CVE-2019-1010022",
+      "packageType": "nix",
+      "package": "glibc",
+      "version": "2.44-94",
+      "severity": "CRITICAL",
+      "scopes": [
+        "closure"
+      ],
+      "reason": "Disputed. Upstream treats this stack-guard bypass technique as a hardening request and not a security bug; no fix exists.",
+      "evidence": [
+        "https://sourceware.org/bugzilla/show_bug.cgi?id=22850",
+        "docs/documenso-source.md#release-gate-exceptions"
+      ],
+      "expires": "2027-02-05"
+    },
+    {
+      "advisory": "CVE-2019-1010023",
+      "packageType": "nix",
+      "package": "glibc",
+      "version": "2.44-94",
+      "severity": "HIGH",
+      "scopes": [
+        "closure"
+      ],
+      "reason": "Disputed, not a security bug upstream. It needs ldd run on an attacker's files; the image runs Node only and never ldd.",
+      "evidence": [
+        "https://sourceware.org/bugzilla/show_bug.cgi?id=22851",
+        "docs/documenso-source.md#release-gate-exceptions"
+      ],
+      "expires": "2027-02-05"
+    },
+    {
+      "advisory": "CVE-2026-0861",
+      "packageType": "nix",
+      "package": "glibc",
+      "version": "2.44-94",
+      "severity": "HIGH",
+      "scopes": [
+        "closure"
+      ],
+      "reason": "Version range mismatch: the advisory records the fix in glibc 2.43 and this package is 2.44.",
+      "evidence": [
+        "https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=advisories/GLIBC-SA-2026-0001",
+        "docs/documenso-source.md#release-gate-exceptions"
+      ],
+      "expires": "2027-02-05"
+    },
+    {
+      "advisory": "CVE-2026-19499",
+      "packageType": "nix",
+      "package": "glibc",
+      "version": "2.44-94",
+      "severity": "HIGH",
+      "scopes": [
+        "closure"
+      ],
+      "reason": "Fixed by the stable patch series applied to this glibc; strfmon fix for bug 34510. The scanner matches the unchanged store name.",
+      "evidence": [
+        "platform/glibc-244.nix",
+        "https://github.com/NixOS/nixpkgs/blob/d80fb7ed7a1846797248a23168a35dc472b31089/pkgs/development/libraries/glibc/2.44-master.patch",
+        "https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=advisories/GLIBC-SA-2026-0017",
+        "docs/documenso-source.md#release-gate-exceptions"
+      ],
+      "expires": "2027-02-05"
+    },
+    {
+      "advisory": "CVE-2026-84243",
+      "packageType": "nix",
+      "package": "glibc",
+      "version": "2.44-94",
+      "severity": "HIGH",
+      "scopes": [
+        "closure"
+      ],
+      "reason": "Fixed by the stable patch series applied to this glibc; LANGUAGE path traversal fix for bug 17142. The scanner matches the unchanged store name.",
+      "evidence": [
+        "platform/glibc-244.nix",
+        "https://github.com/NixOS/nixpkgs/blob/d80fb7ed7a1846797248a23168a35dc472b31089/pkgs/development/libraries/glibc/2.44-master.patch",
+        "https://sourceware.org/bugzilla/show_bug.cgi?id=17142",
+        "docs/documenso-source.md#release-gate-exceptions"
+      ],
+      "expires": "2027-02-05"
+    },
+    {
+      "advisory": "CVE-2026-136270",
+      "packageType": "nix",
+      "package": "glibc",
+      "version": "2.44-94",
+      "severity": "HIGH",
+      "scopes": [
+        "closure"
+      ],
+      "reason": "Fixed by the stable patch series applied to this glibc; OUTPUT_CHARSET ignored in AT_SECURE programs. The scanner matches the unchanged store name.",
+      "evidence": [
+        "platform/glibc-244.nix",
+        "https://github.com/NixOS/nixpkgs/blob/d80fb7ed7a1846797248a23168a35dc472b31089/pkgs/development/libraries/glibc/2.44-master.patch",
+        "https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=advisories/GLIBC-SA-2026-0033",
+        "docs/documenso-source.md#release-gate-exceptions"
+      ],
+      "expires": "2027-02-05"
+    },
+    {
+      "advisory": "CVE-2026-146837",
+      "packageType": "nix",
+      "package": "glibc",
+      "version": "2.44-94",
+      "severity": "HIGH",
+      "scopes": [
+        "closure"
+      ],
+      "reason": "Fixed by the stable patch series applied to this glibc; catopen path traversal fix for bug 35137. The scanner matches the unchanged store name.",
+      "evidence": [
+        "platform/glibc-244.nix",
+        "https://github.com/NixOS/nixpkgs/blob/d80fb7ed7a1846797248a23168a35dc472b31089/pkgs/development/libraries/glibc/2.44-master.patch",
+        "https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=advisories/GLIBC-SA-2026-0035",
+        "docs/documenso-source.md#release-gate-exceptions"
+      ],
+      "expires": "2027-02-05"
+    },
+    {
+      "advisory": "CVE-2026-146838",
+      "packageType": "nix",
+      "package": "glibc",
+      "version": "2.44-94",
+      "severity": "HIGH",
+      "scopes": [
+        "closure"
+      ],
+      "reason": "Fixed by the stable patch series applied to this glibc; CP1255 and CP1258 mb_cur_max fix for bug 35092. The scanner matches the unchanged store name.",
+      "evidence": [
+        "platform/glibc-244.nix",
+        "https://github.com/NixOS/nixpkgs/blob/d80fb7ed7a1846797248a23168a35dc472b31089/pkgs/development/libraries/glibc/2.44-master.patch",
+        "https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=advisories/GLIBC-SA-2026-0036",
+        "docs/documenso-source.md#release-gate-exceptions"
+      ],
+      "expires": "2027-02-05"
+    },
+    {
+      "advisory": "CVE-2026-119586",
+      "packageType": "nix",
+      "package": "sqlite",
+      "version": "3.54.1",
+      "severity": "HIGH",
+      "scopes": [
+        "closure",
+        "archive"
+      ],
+      "reason": "The flaw is in the sqlite3 shell's .recover command. The runtime contains only the library, no sqlite3 program. No fixed release.",
+      "evidence": [
+        "platform/documenso/source/default.nix",
+        "https://www.vulncheck.com/advisories/sqlite-cli-through-3.54.1-command-injection-via-recover-output",
+        "docs/documenso-source.md#release-gate-exceptions"
+      ],
+      "expires": "2027-02-05"
+    },
+    {
+      "advisory": "GHSA-hpcx-3pw8-g3j2",
+      "packageType": "rust-crate",
+      "package": "telemetry",
+      "version": "0.1.0",
+      "severity": "CRITICAL",
+      "scopes": [
+        "archive"
+      ],
+      "reason": "Name collision. This is Prisma's in-tree libs/telemetry package with no registry source or checksum, not the crates.io crate.",
+      "evidence": [
+        "https://github.com/prisma/prisma-engines/blob/6.19.3/libs/telemetry/Cargo.toml",
+        "docs/documenso-source.md#release-gate-exceptions"
+      ],
+      "expires": "2027-02-05"
+    },
+    {
+      "advisory": "GHSA-5x78-73v4-xg6w",
+      "packageType": "rust-crate",
+      "package": "postgres-protocol",
+      "version": "0.6.8",
+      "severity": "HIGH",
+      "scopes": [
+        "archive"
+      ],
+      "reason": "The upstream SCRAM iteration limit is backported into the vendored crate; its regression tests run in postgresCheck.",
+      "evidence": [
+        "platform/documenso/source/prisma-postgres-scram.patch",
+        "platform/documenso/source/postgres-check.nix",
+        "docs/documenso-source.md#release-gate-exceptions"
+      ],
+      "expires": "2027-02-05"
+    },
+    {
+      "advisory": "GHSA-mrhx-c7xc-m3w5",
+      "packageType": "npm",
+      "package": "zod",
+      "version": "3.25.76",
+      "severity": "HIGH",
+      "scopes": [
+        "archive"
+      ],
+      "reason": "Upstream v3 bounds fix is backported to the packaged source and builds, checked in the runtime contract. 4.x is incompatible.",
+      "evidence": [
+        "platform/documenso/source/npm-zod-v3-bounds.patch",
+        "tests/platform/test_documenso_zod_bounds.cjs",
+        "docs/documenso-source.md#release-gate-exceptions"
+      ],
+      "expires": "2027-02-05"
+    }
+  ]
+}

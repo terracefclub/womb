@@ -6,20 +6,21 @@
 }: let
   cfg = config.terrace.documenso;
   pin = builtins.fromJSON (builtins.readFile ./documenso/image.json);
-  # Only the isolated source-image VM test supplies this internal module argument.
-  testImage = config._module.args.terraceDocumensoTestImage or null;
+  # Evaluated only when the source runtime is selected.
+  candidate = import ./documenso/source;
+  fromSource = cfg.runtime == "source";
   imageFile =
-    if testImage == null
-    then import ./documenso/image.nix {inherit pkgs;}
-    else testImage.imageFile;
+    if fromSource
+    then candidate.image
+    else import ./documenso/image.nix {inherit pkgs;};
   image =
-    if testImage == null
-    then "${pin.imageName}:${pin.version}"
-    else testImage.image;
+    if fromSource
+    then "terrace/documenso-source:${candidate.version}"
+    else "${pin.imageName}:${pin.version}";
   imageIdentity =
-    if testImage == null
-    then pin.imageDigest
-    else "nix:${imageFile}";
+    if fromSource
+    then "nix:${imageFile}"
+    else pin.imageDigest;
   runtime = "/run/terrace-documenso-inputs";
   role = "terrace_documenso";
   hostnameOK = name: builtins.stringLength name <= 253 && lib.all (label: builtins.match "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?" label != null) (lib.splitString "." name);
@@ -73,6 +74,16 @@ in {
   imports = [./backup.nix];
   options.terrace.documenso = {
     enable = lib.mkEnableOption "optional pinned Documenso runtime and approved-account bootstrap";
+    runtime = lib.mkOption {
+      type = lib.types.enum ["upstream" "source"];
+      default = "upstream";
+      description = ''
+        `upstream` runs the published image pinned by digest. `source` runs the
+        image Nix builds from public source (docs/documenso-source.md), which has
+        not been approved for production. Changing it requires the explicit
+        migration and bootstrap units to run again.
+      '';
+    };
     hostname = lib.mkOption {
       type = lib.types.str;
       description = "Exact non-default HTTPS document hostname.";

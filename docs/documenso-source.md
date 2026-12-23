@@ -196,9 +196,29 @@ direnv exec . python3 -B tests/platform/test_documenso_source_restore.py -v
 ```
 
 The official-image check and production services still use the pinned
-upstream image and digest. A rehearsal that starts with data from the
-published image, then tests rollback and independent off-site recovery,
-remains a separate release gate.
+upstream image and digest. `terrace.documenso.runtime = "source"` selects
+this candidate. The default is `upstream`. The source runtime needs impure
+evaluation for its temporary libc substitution.
+
+## Upgrade and rollback check
+
+Run from the repository root on the amd64 Linux builder.
+
+```sh
+(cd platform && BUILD_LOCK=/absolute/shared/build.lock \
+  CHECK_TIMEOUT=14400 CHECK_BUILD_TIMEOUT=10800 ./run-check \
+  --impure --file documenso-upgrade-check.nix \
+  --argstr tfcSource /absolute/path/to/tfc)
+```
+
+The VM starts on the published image and runs the functional scenario,
+including signing. It takes an encrypted backup to a separate SFTP guest,
+switches to the source runtime, runs the explicit migration and bootstrap
+units, and signs in again and verifies the signed document. It then restores
+the pre-upgrade copy from the SFTP guest with `terrace-backup-restore`,
+loads that dump into a fresh database, switches back to the published image
+and repeats the sign-in and signature checks. Both images are version 2.21.1,
+so this does not exercise a schema change. All data is synthetic.
 
 ## Security review before promotion
 
@@ -304,3 +324,32 @@ and Plain SDK dependents. The Low entries are KaTeX and its Mermaid dependent
 in the docs workspace. Tracing the Remix graph from that lock with npm's
 resolver selected Zod 3.25.76 and omitted Mermaid and KaTeX. The build must
 still verify the installed graph and scan the resulting archive and closure.
+
+## Release gate exceptions
+
+[exceptions.json](../platform/documenso/source/exceptions.json) is read by the
+[release gate](closure-sbom-audit.md#release-gate-and-exceptions). Entries
+expire on 2027-02-05. Renew one only after repeating its check on a fresh build.
+
+```sh
+direnv exec . python3 tools/closure-release-gate.py \
+  --audit "$private/documenso-audit" \
+  --exceptions platform/documenso/source/exceptions.json
+```
+
+Checks made on 2026-12-22 against the Grype database built that day:
+
+| Finding | Check |
+| --- | --- |
+| glibc backports | The applied patch contains the named fixes: bug 34510, bug 17142, `OUTPUT_CHARSET` for CVE-2026-136270, bug 35137 and bug 35092 |
+| CVE-2026-0861 | GLIBC-SA-2026-0001 gives 2.43 as the fixed release |
+| CVE-2019-1010022 and 1010023 | Both NVD entries record that upstream does not treat them as security bugs |
+| SQLite | The only SQLite path in the runtime closure holds libraries and no `bin` directory |
+| telemetry | `libs/telemetry` exists in the pinned engine source, its lock entry has no source, and the vendor directory has no such crate |
+| postgres-protocol and Zod | `postgresCheck` and the runtime `contract` run the backport tests |
+
+PapaParse is updated to 5.7.1. Four lower findings stay without an entry
+because the gate covers Critical and High only: cron-parser 4.9.0 under
+BullMQ, which the local job provider does not use; the PostgreSQL row and
+hstore advisories, which are backported as above; GCC on AArch64; and the
+Ada.cx entry matched against the unrelated `ada` parser.
