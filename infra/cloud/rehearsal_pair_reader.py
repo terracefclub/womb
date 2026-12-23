@@ -167,7 +167,8 @@ def readback(repository, password_file, expected, output, *, timeout=MAX_OPERATI
     scratch = Path(tempfile.mkdtemp(prefix=".pair-readback-", dir=parent))
     try:
         common = [RESTIC, "--no-cache", "--no-lock", "--repo", str(repository), "--password-file", str(password_file)]
-        result = _run([*common, "snapshots", "--json", "--host", expected["host"], "--tag", expected["tag"], expected["snapshotId"]],
+        # restic refuses filters with an explicit ID; host and tag are checked below.
+        result = _run([*common, "snapshots", "--json", expected["snapshotId"]],
                       cwd=scratch, deadline=deadline, interrupted=interrupted)
         try:
             snapshots = parse_json(result)
