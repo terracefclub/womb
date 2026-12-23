@@ -58,7 +58,7 @@ in {
 
     def note(name):
         # Opaque to the server; only its own schema and storage are under test.
-        api("ciphers", {"type": 2, "name": name, "secureNote": {"type": 0}})
+        api("ciphers", {"type": 2, "name": name, "secureNote": {"type": 0}, "encryptedFor": account})
 
     def notes():
         return sorted(cipher["name"] for cipher in api("sync")["ciphers"])
