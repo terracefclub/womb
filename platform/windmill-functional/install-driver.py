@@ -36,7 +36,9 @@ def stop(machine, *units):
     for unit in units:
         machine.succeed("systemctl stop " + unit, timeout=90)
         values = machine.succeed("systemctl show " + unit + " -p ActiveState,MainPID,ControlPID", timeout=10).split()
-        assert sorted(values) == ["ActiveState=inactive", "ControlPID=0", "MainPID=0"], unit
+        # Timers and targets have no process properties.
+        expected = {"ActiveState=inactive"} | ({"ControlPID=0", "MainPID=0"} if unit.endswith(".service") else set())
+        assert set(values) == expected, unit
 
 
 def logins(machine, outcome, reason, person):
@@ -237,7 +239,7 @@ try:
         replacement.start()
         replacement.wait_for_unit("multi-user.target")
         replacement.fail("test -e " + INPUTS)
-        replacement.fail("terrace-windmill-bindings install 2>/dev/null", timeout=30)
+        assert "Windmill bindings rejected: " in replacement.fail("terrace-windmill-bindings install 2>&1", timeout=30)
         replacement.fail("test -e /run/terrace-windmill-subjects/subjects.json")
 
     with subtest("replacement restores the database, approvals and bindings"):
