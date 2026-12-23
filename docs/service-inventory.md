@@ -123,3 +123,35 @@ On an x86-64 Linux machine with Nix, from a clean checkout:
 ```sh
 tools/service-scan-ci /absolute/new/private/directory [service...]
 ```
+
+### Findings by service, 2026-12-22
+
+Counts are findings with a listed fix, from `tools/service-scan-ci` with the
+2026-12-22 Grype database. They are not triaged and can include false
+matches. No exceptions are recorded, so every service except go2rtc currently
+fails the scan. Windmill and Documenso are tracked by their own audits.
+
+| Service | Packaging | VM test | Fixable findings: trunk lock / [#192](https://github.com/terracefclub/womb/pull/192) lock |
+| --- | --- | --- | --- |
+| Keycloak | nixpkgs package of the upstream release archive | `identity`, `identity-restore` (CI) | 17 / 8 |
+| PostgreSQL 18 | nixpkgs, built from source | `identity`, `backup` (CI) | 96 / 22 |
+| nginx | nixpkgs | `relay`, `identity` (CI) | 38 / 7 |
+| Headscale | local Nix recipe | `relay` (CI) | 7 / 7 |
+| restic | nixpkgs | `backup` (CI) | 24 / 22 |
+| OpenSSH | nixpkgs | `backup` (CI) | 23 / 22 |
+| Tailscale | nixpkgs | no dedicated VM test in CI | 44 / 22 |
+| K3s | nixpkgs | `single-node` (CI) | 55 / 22 |
+| sops-install-secrets | pinned sops-nix | production proof (builder only) | 7 / 7 |
+| Vaultwarden | nixpkgs server and web vault, built from source | functional check (builder); weekly alert proof | 44 / 22 |
+| Home Assistant | nixpkgs | `demos` (CI); no identity-provider login | 73 / 49 |
+| Frigate | nixpkgs with local patches | `demos` (CI); no identity-provider login | 106 / 56 |
+| nginx for Frigate | local Nix composition | `demos` (CI) | 75 / 35 |
+| FFmpeg for Frigate and go2rtc | nixpkgs | `demos` (CI) | 44 / 35 |
+| go2rtc | nixpkgs | `demos` (CI) | 0 / 0 |
+| Podman | nixpkgs | service checks (builder); weekly Documenso alert proof | 88 / 34 |
+| Website Node runtime | nixpkgs, held at the release the bundles require | website checks (builder) | 35 / 35 |
+| Website and CMS applications | prebuilt bundles from the TFC source, not built by Nix | website checks (builder) | [release audit](release-audit.md) |
+
+Open gaps: no upgrade test for Keycloak or Vaultwarden; restoring Home
+Assistant and Frigate is covered only by the [full rehearsal](full-rehearsal.md);
+the static web vault has no runtime closure, so its JavaScript is not scanned.
