@@ -5,7 +5,7 @@
   ...
 }: let
   cfg = config.terrace.vaultwarden;
-  release = import ./vaultwarden/release.nix {inherit pkgs;};
+  inherit (cfg) release;
   role = "terrace_vaultwarden";
   origin = "https://${cfg.hostname}";
   issuer = "https://${cfg.identityHostname}/realms/terrace";
@@ -23,7 +23,7 @@
     for directory in ${release.server.src}/migrations/postgresql/*/; do
       basename "$directory" | cut -d_ -f1 | tr -d '-'
     done | LC_ALL=C sort >$out
-    test "$(wc -l <$out)" -eq 48
+    test "$(wc -l <$out)" -eq ${toString release.migrations}
   '';
   runtimeTool = command: "${pkgs.bun}/bin/bun --no-env-file ${helpers}/runtime.ts ${command} ${lib.escapeShellArgs [source origin issuer]}";
   ledgerCheck = pkgs.writeShellScript "terrace-vaultwarden-ledger-check" ''
@@ -83,6 +83,12 @@ in {
     enable = lib.mkEnableOption "optional native Vaultwarden with explicit migrations and approved-account bootstrap";
     hostname = lib.mkOption {type = lib.types.str;};
     identityHostname = lib.mkOption {type = lib.types.str;};
+    release = lib.mkOption {
+      type = lib.types.raw;
+      internal = true;
+      default = import ./vaultwarden/release.nix {inherit pkgs;} // {migrations = 48;};
+      description = "Server, web vault and native migration count; replaced only by the upgrade proof.";
+    };
     inputsDirectory = lib.mkOption {
       type = lib.types.str;
       default = "/var/lib/terrace-vaultwarden-inputs";
