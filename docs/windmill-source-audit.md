@@ -89,7 +89,7 @@ After the final check, remove only the symlinks created in `$roots`
 and its empty directory. Leave the private audit reports outside it.
 
 The recipe pins the public source archive, Cargo dependencies, seven patched
-Deno crates, npm dependencies and a separate build-time OpenAPI generator.
+Deno crates, a patched `openidconnect`, npm dependencies and a separate build-time OpenAPI generator.
 The SvelteKit 3 build keeps both path validators and runs the client-only
 bundle checks against Vite's client environment. The Rust build selects
 the Terrace workflow features, scopes them to the Windmill package, uses
@@ -224,7 +224,10 @@ The candidate patches `deno_fetch 0.283.0`, `deno_net 0.251.0` and
 (`deno_crypto 0.273.0`, `deno_fs 0.169.0`, `deno_io 0.169.0` and
 `deno_subprocess_windows 0.54.0`) pin Rand 0.8.6 so the worker's
 dependencies can resolve the fixed patch release. These Deno libraries
-are outside the qualified feature set. The wrapper requires each
+are outside the qualified feature set. `openidconnect 4.1.0` is also patched,
+to check sign-in signatures with `rsa 0.10.0` in place of `rsa 0.9.10`. It
+accepts moduli from 1024 to 4096 bits. Drop that patch when upstream publishes the same update. The full lock still names
+`rsa 0.9.10` for the uncompiled `deno_crypto`. The wrapper requires each
 exact version to appear once as a local package in the backend lock,
 checks the corresponding Cargo patch path and package manifest, and
 scans a separate crates.io identity projection with the upstream archive

@@ -14,7 +14,7 @@ let
   pin = builtins.fromJSON (builtins.readFile ./release.json);
   inherit (pin) version cargoHash;
   rev = "e7fdc4a6f7c4afaa993f59f17353252bf4b647e3";
-  denoCrate = name: version: hash: changes:
+  vendoredCrate = name: version: hash: changes:
     pkgs.applyPatches {
       src = pkgs.fetchurl {
         name = "${name}-${version}.tar.gz";
@@ -23,13 +23,14 @@ let
       };
       patches = map (change: ./patches + "/${name}-${version}-${change}.patch") changes;
     };
-  deno_crypto = denoCrate "deno_crypto" "0.273.0" "sha256-2ZMdIjKJYbmpyNO2ZqJzEsHz3cx+p42GEN37yTSsYaA=" ["rand"];
-  deno_fs = denoCrate "deno_fs" "0.169.0" "sha256-oLCuPFX0r50zETukk1gooumnv8v00wWFM0A7nvMyqWY=" ["rand"];
-  deno_io = denoCrate "deno_io" "0.169.0" "sha256-uklbbBQdNOSfstvnynRtesBosZYkcHdus0HFkFm3WPY=" ["rand"];
-  deno_subprocess_windows = denoCrate "deno_subprocess_windows" "0.54.0" "sha256-BNT0UbL5TShH3kiV05ylqiZLkK805y/XndwdDaBaXqA=" ["rand"];
-  fetch = denoCrate "deno_fetch" "0.283.0" "sha256-IOeS921F4gz28a1GFXu+GgqJWm8J7E2ZsJEREr6OBeM=" ["hickory" "rustls"];
-  net = denoCrate "deno_net" "0.251.0" "sha256-GboCFS2XjzDi61+NB0s0M2P1PLE2S1wwSzF22pFqBsA=" ["hickory"];
-  tls = denoCrate "deno_tls" "0.246.0" "sha256-Yin3oARBsqy/f65Y3RS97Q6DXyEmU0Agg0MIJuZA+Z0=" ["rustls"];
+  deno_crypto = vendoredCrate "deno_crypto" "0.273.0" "sha256-2ZMdIjKJYbmpyNO2ZqJzEsHz3cx+p42GEN37yTSsYaA=" ["rand"];
+  deno_fs = vendoredCrate "deno_fs" "0.169.0" "sha256-oLCuPFX0r50zETukk1gooumnv8v00wWFM0A7nvMyqWY=" ["rand"];
+  deno_io = vendoredCrate "deno_io" "0.169.0" "sha256-uklbbBQdNOSfstvnynRtesBosZYkcHdus0HFkFm3WPY=" ["rand"];
+  deno_subprocess_windows = vendoredCrate "deno_subprocess_windows" "0.54.0" "sha256-BNT0UbL5TShH3kiV05ylqiZLkK805y/XndwdDaBaXqA=" ["rand"];
+  fetch = vendoredCrate "deno_fetch" "0.283.0" "sha256-IOeS921F4gz28a1GFXu+GgqJWm8J7E2ZsJEREr6OBeM=" ["hickory" "rustls"];
+  net = vendoredCrate "deno_net" "0.251.0" "sha256-GboCFS2XjzDi61+NB0s0M2P1PLE2S1wwSzF22pFqBsA=" ["hickory"];
+  tls = vendoredCrate "deno_tls" "0.246.0" "sha256-Yin3oARBsqy/f65Y3RS97Q6DXyEmU0Agg0MIJuZA+Z0=" ["rustls"];
+  openidconnect = vendoredCrate "openidconnect" "4.1.0" "sha256-3w0Jilk1NnliTUBoJZQBOeKy1VSlK2TJ+xsbxCoR/lw=" ["rsa"];
   src = pkgs.applyPatches {
     name = "source";
     src = pkgs.fetchurl {
@@ -58,6 +59,7 @@ let
       ./patches/upgrade-ui-deps.patch
       ./patches/source-keycloak-routes.patch
       ./patches/source-accounts.patch
+      ./patches/windmill-rsa.patch
     ];
     postPatch = ''
       mkdir -p backend/vendor frontend/codegen
@@ -68,6 +70,7 @@ let
       cp -R ${fetch} backend/vendor/deno_fetch-0.283.0
       cp -R ${tls} backend/vendor/deno_tls-0.246.0
       cp -R ${net} backend/vendor/deno_net-0.251.0
+      cp -R ${openidconnect} backend/vendor/openidconnect-4.1.0
       cp ${./codegen.json} frontend/codegen/package.json
       cp ${./codegen-lock.json} frontend/codegen/package-lock.json
       mkdir -p backend/windmill-api/src/oauth2_oss
@@ -181,6 +184,10 @@ let
     postPatch =
       builtins.replaceStrings [old.version] [version] old.postPatch
       + ''
+        # Cargo records SQLx's MySQL driver in the audit data even though no
+        # feature compiles it. The lock drops its old rsa dependency, so drop
+        # it here as well. Enabling the driver would then fail to build.
+        sed -i '/^rsa = "0.9"$/d' "$cargoDepsCopy"/source-git-*/sqlx-mysql-0.8.6/Cargo.toml
         # Do not return the SPA shell for missing raw-app builder documents.
         substituteInPlace windmill-api/src/static_assets.rs \
           --replace-fail 'if path.starts_with("api/") {' \

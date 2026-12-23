@@ -32,6 +32,7 @@ VENDOR_CRATES = {
     "deno_fetch": ("0.283.0", "20e792f76d45e20cf6f1ad46157bbe1a0a895a6f09ec4d99b0911112be8e05e3"),
     "deno_net": ("0.251.0", "19ba02152d978f30e2eb5f8d074b343363f53cb1364b5c304b3176da916a06c0"),
     "deno_tls": ("0.246.0", "6229f7a00441b2acbf7fae58dd14bded0e835f212653402083430826e640f99d"),
+    "openidconnect": ("4.1.0", "df0d098a59353679624d406825940139e2b2d554a52b64c9fb1b1bc42a11fe5c"),
 }
 VENDOR_MANIFESTS = {
     name: f"backend/vendor/{name}-{version}/Cargo.toml"

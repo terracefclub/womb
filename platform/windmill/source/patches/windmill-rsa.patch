@@ -1,0 +1,205 @@
+--- a/backend/Cargo.lock
++++ b/backend/Cargo.lock
+@@ -1914,6 +1914,7 @@
+ checksum = "43e7eabd7bc4da18c621ff9b7b3c6709f373bc4894616cdc37a72d4cf98b5e88"
+ dependencies = [
+  "hybrid-array",
++ "zeroize",
+ ]
+
+ [[package]]
+@@ -3005,6 +3006,7 @@
+  "hybrid-array",
+  "num-traits",
+  "rand_core 0.10.1",
++ "serdect 0.4.3",
+  "subtle",
+  "zeroize",
+ ]
+@@ -3032,6 +3034,16 @@
+ ]
+
+ [[package]]
++name = "crypto-primes"
++version = "0.7.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3633a51a39c69ebbaa4feaa694bd83d241e4093901c84a0963b19d9bb3f0cf8f"
++dependencies = [
++ "crypto-bigint 0.7.12",
++ "rand_core 0.10.1",
++]
++
++[[package]]
+ name = "cssparser"
+ version = "0.36.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -4098,7 +4110,7 @@
+  "p384 0.13.1",
+  "p521",
+  "rand 0.8.6",
+- "rsa",
++ "rsa 0.9.10",
+  "serde",
+  "serde_bytes",
+  "sha1",
+@@ -4779,6 +4791,7 @@
+  "const-oid 0.10.3",
+  "crypto-common 0.2.2",
+  "ctutils",
++ "zeroize",
+ ]
+
+ [[package]]
+@@ -9137,8 +9150,6 @@
+ [[package]]
+ name = "openidconnect"
+ version = "4.1.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "df0d098a59353679624d406825940139e2b2d554a52b64c9fb1b1bc42a11fe5c"
+ dependencies = [
+  "base64 0.22.1",
+  "chrono",
+@@ -9153,7 +9164,7 @@
+  "p256 0.14.0",
+  "p384 0.14.0",
+  "rand 0.8.6",
+- "rsa",
++ "rsa 0.10.0",
+  "serde",
+  "serde-value",
+  "serde_json",
+@@ -10060,6 +10071,16 @@
+ ]
+
+ [[package]]
++name = "pkcs1"
++version = "0.8.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6250dd7321adbe93d12b750aee0ced159fd13e77f625edcdf1cb6f83cd99f650"
++dependencies = [
++ "der 0.8.3",
++ "spki 0.8.1",
++]
++
++[[package]]
+ name = "pkcs12"
+ version = "0.1.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -11467,7 +11488,7 @@
+  "num-bigint-dig",
+  "num-integer",
+  "num-traits",
+- "pkcs1",
++ "pkcs1 0.7.5",
+  "pkcs8 0.10.2",
+  "rand_core 0.6.4",
+  "signature 2.2.0",
+@@ -11477,6 +11498,27 @@
+ ]
+
+ [[package]]
++name = "rsa"
++version = "0.10.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "23e77fd77e0dea28b3011fd62d15445b7de7959333b0276d930e03be0f755699"
++dependencies = [
++ "const-oid 0.10.3",
++ "crypto-bigint 0.7.12",
++ "crypto-common 0.2.2",
++ "crypto-primes",
++ "digest 0.11.3",
++ "hmac 0.13.0",
++ "pkcs1 0.8.0",
++ "pkcs8 0.11.0",
++ "rand_core 0.10.1",
++ "sha2 0.11.3",
++ "signature 3.0.0",
++ "spki 0.8.1",
++ "zeroize",
++]
++
++[[package]]
+ name = "ruff_python_ast"
+ version = "0.0.17"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+@@ -12929,7 +12971,6 @@
+  "once_cell",
+  "percent-encoding",
+  "rand 0.8.6",
+- "rsa",
+  "serde",
+  "sha1",
+  "sha2 0.10.9",
+@@ -15881,7 +15922,7 @@
+  "rcgen",
+  "regex",
+  "reqwest 0.13.5",
+- "rsa",
++ "rsa 0.10.0",
+  "rust-embed",
+  "rustls",
+  "samael",
+@@ -16381,7 +16422,7 @@
+  "hickory-resolver",
+  "lazy_static",
+  "regex",
+- "rsa",
++ "rsa 0.10.0",
+  "serde",
+  "serde_json",
+  "serde_yaml_ng",
+@@ -16593,7 +16634,7 @@
+  "pep440_rs",
+  "phf 0.11.3",
+  "pin-project-lite",
+- "pkcs1",
++ "pkcs1 0.7.5",
+  "postgres-native-tls",
+  "postgres-protocol",
+  "prometheus",
+@@ -16605,7 +16646,7 @@
+  "reqwest 0.13.5",
+  "reqwest-middleware",
+  "reqwest-retry",
+- "rsa",
++ "rsa 0.10.0",
+  "rustls",
+  "rustls-native-certs 0.8.5",
+  "ryu-js",
+@@ -17765,7 +17806,7 @@
+  "regex",
+  "reqwest 0.13.5",
+  "reqwest-middleware",
+- "rsa",
++ "rsa 0.10.0",
+  "rust_decimal",
+  "rustls",
+  "rustls-native-certs 0.8.5",
+--- a/backend/Cargo.toml
++++ b/backend/Cargo.toml
+@@ -233,6 +233,7 @@
+
+ [patch.crates-io]
+ deno_crypto = { path = "vendor/deno_crypto-0.273.0" }
++openidconnect = { path = "vendor/openidconnect-4.1.0" }
+ deno_fs = { path = "vendor/deno_fs-0.169.0" }
+ deno_io = { path = "vendor/deno_io-0.169.0" }
+ deno_subprocess_windows = { path = "vendor/deno_subprocess_windows-0.54.0" }
+@@ -630,7 +631,7 @@
+ const_format = { version = "0.2.35", features = ["rust_1_64", "rust_1_51"] }
+ const-str = "0.5"
+ constant_time_eq = "0.3.1"
+-rsa = "0.9"
++rsa = "0.10"
+ p256 = "0.13"
+ spki = { version = "0.7", features = ["pem"] }
+ pkcs1 = "0.7"
+@@ -707,7 +708,7 @@
+ # the current index and Snappy for compatible Parquet producers.
+ parquet = { version = "=59.3.3", default-features = false, features = ["snap", "zstd"] }
+ object_store = { git = "https://github.com/apache/arrow-rs-object-store", rev = "36752c975d4f29e20b57c91f81a10872dcd48ae7", features = ["aws", "azure", "gcp"] }
+-openidconnect = { version = "4.0.0-rc.1" }
++openidconnect = { version = "=4.1.0" }
+ aws-config = "^1"
+ aws-sdk-bedrock = { version = "1.129.0", default-features = false, features = ["default-https-client", "rt-tokio"] }
+ aws-sdk-bedrockruntime = { version = "=1.123.0", default-features = false, features = ["default-https-client", "rt-tokio"] }
