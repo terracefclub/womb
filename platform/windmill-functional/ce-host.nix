@@ -47,7 +47,6 @@
       Restart = lib.mkForce "no";
     };
   bootstrap = config.systemd.services.terrace-windmill-bootstrap.serviceConfig;
-  gateway = config.services.nginx.virtualHosts.${config.terrace.windmill.hostname}.locations."/";
   loginAudit = import ../windmill/login-audit.nix {
     inherit pkgs;
     postgresql = config.services.postgresql.package;
@@ -77,16 +76,6 @@ in {
   boot.kernelModules = ["qemu_fw_cfg"];
   environment.systemPackages = [pkgs.python3 config.services.postgresql.package];
   environment.etc."windmill-ce".source = programs;
-
-  services.nginx.virtualHosts.${config.terrace.windmill.hostname}.locations."= /user/login_callback/keycloak" = lib.mkIf sourceKeycloak {
-    inherit (gateway) proxyPass recommendedProxySettings;
-    extraConfig =
-      gateway.extraConfig
-      + ''
-        error_log /dev/null crit;
-        add_header Referrer-Policy "no-referrer" always;
-      '';
-  };
 
   virtualisation.oci-containers.containers = {
     terrace-ce-windmill-server =

@@ -17,6 +17,8 @@ from unittest.mock import patch
 
 import full
 from host import create_run, write_json
+# Runs the migration rehearsal's offline checks in the same CI step.
+from test_nix_migration import Acceptance, ExternalTarget, Purge, Rollback  # noqa: F401
 
 
 class CgroupInspection(unittest.TestCase):
@@ -627,6 +629,17 @@ class FailedRunPurge(unittest.TestCase):
             full.purge(self.run, True, failed=True)
         self.assert_preserved()
         self.assertTrue(self.runtime.exists())
+
+    def test_only_the_owning_controller_may_purge_its_own_failed_run(self):
+        with patch.object(full, 'fingerprint', return_value='live'):
+            self.controller(self.run_id, os.getpid() + 1, 'live')
+            with self.assertRaises(full.Refused):
+                full.purge(self.run, True, failed=True, owner=True)
+            self.controller(self.run_id, os.getpid(), 'live')
+            with self.assertRaises(full.Refused):
+                full.purge(self.run, True, failed=True)
+            full.purge(self.run, True, failed=True, owner=True)
+        self.assertEqual(list((self.run / 'state').iterdir()), [])
 
     def test_every_controller_record_must_be_gone(self):
         # Both records exist; either one naming a live process refuses (not only the first one read).

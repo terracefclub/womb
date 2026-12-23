@@ -452,8 +452,9 @@ in {
           then "(login|login_link)"
           else "login"
         }(/|$)".return = "403";
-        # The callback page carries a one-time code in its query string.
-        locations."= /user/login_callback/keycloak" = lib.mkIf source {
+        # The callback page carries a one-time code in its query string. Without
+        # this policy its asset requests repeat the code as their referrer.
+        locations."= /user/login_callback/keycloak" = {
           inherit (gateway) proxyPass recommendedProxySettings;
           extraConfig =
             gateway.extraConfig
