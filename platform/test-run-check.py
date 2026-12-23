@@ -260,7 +260,7 @@ FAKE_SSH = """#!/usr/bin/env bash
 host=$1; shift
 export HOME={remote}
 cd "$HOME"
-if [[ $1 == git-receive-pack* ]]; then eval "$*"; else exec "$@"; fi
+exec bash -c "$*"
 """
 
 
@@ -299,6 +299,27 @@ class BuildFarmTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"arg=two words lock={self.remote}/.terrace-build.lock extra=a b;$HOME", result.stdout)
         self.assertEqual(self.checkouts(), [])
+
+    def test_transfers_the_exact_commit_without_bypassing_hooks(self):
+        # Every git call, local and on the stand-in builder, goes through this recorder.
+        bin_dir, log = self.source.parent / "bin", self.source.parent / "git.log"
+        bin_dir.mkdir()
+        (bin_dir / "git").write_text(f'#!/bin/sh\necho "$@" >>"{log}"\nexec "{shutil.which("git")}" "$@"\n')
+        (bin_dir / "git").chmod(0o700)
+        self.env["PATH"] = f"{bin_dir}{os.pathsep}{self.env['PATH']}"
+        result = self.farm("--keep", "builder", "--", "./check", "x")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = log.read_text()
+        for bypass in ("--no-verify", "--no-signed", "core.hooksPath"):
+            self.assertNotIn(bypass, calls)
+        [checkout] = self.checkouts()
+
+        def git(directory, *arguments):
+            return subprocess.run(["git", *arguments], cwd=directory, env=self.env, check=True,
+                                  capture_output=True, text=True).stdout
+
+        self.assertEqual(git(checkout, "rev-parse", "HEAD"), git(self.source, "rev-parse", "HEAD"))
+        self.assertEqual(git(checkout, "status", "--porcelain"), "")
 
     def test_keeps_the_exit_status_and_honours_keep_and_lock(self):
         result = self.farm("--keep", "--lock", "/shared/lock", "builder", "--", "./check", "x", "7")

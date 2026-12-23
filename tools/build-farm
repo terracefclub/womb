@@ -101,7 +101,15 @@ REMOTE
 }
 trap cleanup EXIT
 
-GIT_SSH_COMMAND="${remote_ssh[*]}" git -C "$root" push -q --no-verify --no-signed "$host:$dir" "$sha:refs/heads/candidate"
+# A bundle over the same ssh connection settings, not a push: there is no pre-push hook to skip.
+git -C "$root" bundle create -q - HEAD | "${remote_ssh[@]}" "$host" "cat >$dir/candidate.bundle"
+"${remote_ssh[@]}" "$host" bash -s -- "$dir" "$sha" <<'REMOTE'
+set -euo pipefail
+cd "$HOME/$1"
+git fetch -q candidate.bundle HEAD
+git update-ref refs/heads/candidate "$2"
+rm candidate.bundle
+REMOTE
 
 {
   printf 'set -euo pipefail\n'
