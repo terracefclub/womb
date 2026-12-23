@@ -438,6 +438,62 @@ class RewriteTests(unittest.TestCase):
                                       {self.old_root, self.old_app, path}, {self.new_root, self.new_app},
                                       self.identity)
 
+    def test_a_renamed_dependency_keeps_only_its_own_version(self):
+        old_lib, new_lib = ("/nix/store/" + c * 32 + f"-lib-1.{n}" for c, n in (("a", 0), ("b", 1)))
+
+        def component(path, version):
+            return {"name": "lib", "version": version, "purl": f"pkg:nix/lib@{version}",
+                    "properties": [{"name": "nix:output_path", "value": path}]}
+
+        self.old["components"].append(component(old_lib, "1.0"))
+        self.new["components"].append(component(new_lib, "1.1"))
+
+        def enrich(**options):
+            return audit["rewrite_sbom"](self.old, self.new, self.old_root, self.new_root,
+                                         {self.old_root, self.old_app, old_lib},
+                                         {self.new_root, self.new_app, new_lib}, self.identity, **options)
+
+        with self.assertRaises(ValueError):
+            enrich()
+        renamed = [["lib-1.0", "lib-1.1"]]
+        self.assertEqual(enrich(renamed=renamed)["components"][1]["version"], "1.1")
+        self.new["components"][1]["version"] = ""
+        with self.assertRaises(ValueError):
+            enrich(renamed=renamed)
+
+    def test_outputs_sharing_a_name_must_share_an_identity(self):
+        old_lib, old_twin, new_lib, new_twin = ("/nix/store/" + c * 32 + "-lib-1.0" for c in "acbd")
+
+        def component(path, version):
+            return {"name": "lib", "version": version, "purl": f"pkg:nix/lib@{version}",
+                    "cpe": f"cpe:2.3:a:lib:lib:{version}:*:*:*:*:*:*:*",
+                    "properties": [{"name": "nix:output_path", "value": path}]}
+
+        def unversioned(path):
+            return {"name": "lib-1.0", "version": "", "purl": "pkg:nix/lib-1.0",
+                    "properties": [{"name": "nix:output_path", "value": path}]}
+
+        self.old["components"] += [component(old_lib, "1.0"), component(old_twin, "1.0")]
+        self.new["components"] += [unversioned(new_lib), unversioned(new_twin)]
+
+        def enrich():
+            return audit["rewrite_sbom"](self.old, self.new, self.old_root, self.new_root,
+                                         {self.old_root, self.old_app, old_lib, old_twin},
+                                         {self.new_root, self.new_app, new_lib, new_twin}, self.identity)
+
+        self.assertEqual([c["version"] for c in enrich()["components"]], ["1.0"] * 3)
+        self.old["components"][2] = component(old_twin, "0.9")
+        with self.assertRaises(ValueError):
+            enrich()
+
+    def test_a_package_root_takes_its_original_version(self):
+        identity = {"name": "windmill-runtime", "version": "1.0", "purl": "pkg:nix/windmill-runtime@1.0",
+                    "cpe": "cpe:2.3:a:w:w:1.0:*:*:*:*:*:*:*"}
+        self.old["metadata"]["component"].update(identity)
+        self.new["metadata"]["component"].update(name="windmill-runtime-1.917.0", version="",
+                                                 purl="pkg:nix/windmill-runtime-1.917.0")
+        self.assertEqual(self.enrich()["metadata"]["component"]["version"], "1.0")
+
     def test_replay_rejects_tamper_or_unexplained_version(self):
         def write(name, value, indent=None):
             path = self.work / name
