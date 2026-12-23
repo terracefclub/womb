@@ -107,8 +107,10 @@ Application recovery and remote storage integrity need separate proof.
 `infra/nixos/` and `tools/`: the VM tests that need no private input
 (`single-node`, `relay`, `backup`, `demos`, `identity`, `identity-restore` and
 the host monitor), the production profile evaluation and the build tool tests.
-It scans every deployed service closure weekly and on demand. Windmill and
-Documenso keep their own source audits.
+It scans every deployed service closure on those pull requests and pushes,
+weekly and on demand. A newly published Critical or High advisory therefore
+fails the next run until it is fixed or triaged. Windmill and Documenso keep
+their own source audits.
 
 `tools/service-closures.nix` names one root per service from the platform lock
 and the module recipes. `tools/service-scan.py` runs the

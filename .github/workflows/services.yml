@@ -114,9 +114,6 @@ jobs:
           -c python3 -B platform/production/test_terrace_secrets.py -v
   scan:
     name: vulnerability-scan
-    # Weekly and on demand until the current findings are cleared; then this
-    # becomes a pull-request gate by removing the condition.
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
