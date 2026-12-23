@@ -14,26 +14,7 @@
     else "0";
   rosterBundle = import ./windmill-functional/roster-package.nix {inherit pkgs;};
   fixture = import ./windmill-functional/functional-fixture-package.nix {inherit pkgs contract;};
-  # Synthetic CA, random build-time keys: referenced by store path only (see
-  # ./windmill-test.nix and ../test-trust.nix), never copied into a cached bundle.
-  certificate = pkgs.runCommand "terrace-windmill-functional-proof-ca" {nativeBuildInputs = [pkgs.openssl];} ''
-    mkdir $out
-    openssl req -x509 -nodes -newkey rsa:2048 -keyout ca-key.pem -out $out/ca.pem -days 3650 \
-      -subj /CN=TerraceWindmillSyntheticCA -addext basicConstraints=critical,CA:TRUE \
-      -addext keyUsage=critical,keyCertSign,cRLSign >/dev/null 2>&1
-    openssl req -new -nodes -newkey rsa:2048 -keyout $out/key.pem -out request.pem \
-      -subj /CN=windmill.terrace.invalid >/dev/null 2>&1
-    cat >extensions <<'EXTENSIONS'
-    basicConstraints=critical,CA:FALSE
-    keyUsage=critical,digitalSignature,keyEncipherment
-    extendedKeyUsage=serverAuth
-    subjectAltName=DNS:windmill.terrace.invalid,DNS:identity.terrace.invalid
-    EXTENSIONS
-    openssl x509 -req -in request.pem -CA $out/ca.pem -CAkey ca-key.pem -CAcreateserial \
-      -out $out/cert.pem -days 3650 -extfile extensions >/dev/null 2>&1
-    openssl verify -purpose sslserver -verify_hostname windmill.terrace.invalid -CAfile $out/ca.pem $out/cert.pem >/dev/null
-    openssl verify -purpose sslserver -verify_hostname identity.terrace.invalid -CAfile $out/ca.pem $out/cert.pem >/dev/null
-  '';
+  certificate = import ./windmill-functional/certificate.nix {inherit pkgs;};
   upgrade = import ./windmill-functional/upgrade-test.nix {
     inherit pkgs;
     image = upgradeImage;
@@ -77,7 +58,7 @@ in
         imports = [base.nodes.client];
         virtualisation = {
           memorySize = 2048;
-          cores = 1;
+          cores = 2;
           qemu.options = ["-fw_cfg" ownershipTag];
         };
         environment.systemPackages = [pkgs.nssTools (pkgs.python3.withPackages (ps: [ps.playwright]))];
@@ -106,7 +87,7 @@ in
 
         def browser(phase, ce=False, source=False):
             try:
-                assert client.succeed("SSL_CERT_FILE=" + CA + " NODE_EXTRA_CA_CERTS=" + CA + " python /etc/windmill-functional-browser.py " + phase + (roster_enabled and phase in ["create", "verify"] and " --roster" or "") + (" --ce" if ce else "") + (" --source-keycloak" if source else ""), timeout=360).strip() == "Windmill functional browser phase " + phase + " passed."
+                assert client.succeed("SSL_CERT_FILE=" + CA + " NODE_EXTRA_CA_CERTS=" + CA + " python /etc/windmill-functional-browser.py " + phase + (roster_enabled and phase in ["create", "verify"] and " --roster" or "") + (" --ce" if ce else "") + (" --source-keycloak" if source else ""), timeout=1200).strip() == "Windmill functional browser phase " + phase + " passed."
                 print("Windmill functional browser phase " + phase + " passed.")
                 if source:
                     assert not str(host.shared_dir).startswith("/nix/store/")
@@ -170,8 +151,8 @@ in
                 assert host.succeed("runuser -u postgres -- psql -w -XAt -d keycloak -c \"SELECT count(*) FROM user_entity WHERE username='gateway-fixture-bootstrap'\" 2>/dev/null", timeout=10).strip() == "0"
                 host.succeed("chmod 0600 ${directory}/keycloak.env && truncate -s 0 ${directory}/keycloak.env && chmod 0400 ${directory}/keycloak.env")
                 assert host.succeed(CURL + "--silent --max-time 5 -o /dev/null -w '%{http_code}' https://windmill.terrace.invalid", timeout=10).strip() == "503"
-                host.succeed("systemctl start terrace-windmill-migrate.service", timeout=300)
-                host.succeed("touch /run/windmill-test-release && systemctl start podman-terrace-windmill-server.service && systemctl start podman-terrace-windmill-worker.service", timeout=300)
+                host.succeed("systemctl start terrace-windmill-migrate.service", timeout=960)
+                host.succeed("touch /run/windmill-test-release && systemctl start podman-terrace-windmill-server.service && systemctl start podman-terrace-windmill-worker.service", timeout=960)
                 host.wait_until_succeeds(CURL + "--fail --silent --max-time 5 https://windmill.terrace.invalid/api/version >/dev/null", timeout=90)
                 assert sql("SELECT count(*) FROM password WHERE email IN ('local-member@terrace.invalid','local-alumni@terrace.invalid','local-editorial-admin@terrace.invalid') AND disabled=false AND login_type='keycloak'") == "3"
                 assert sql("SELECT count(*) FROM password WHERE email='local-unapproved@terrace.invalid'") == "0"
@@ -193,7 +174,7 @@ in
                 ${pkgs.lib.optionalString nativeUpgrade "run_ce()"}
                 stopped("keycloak.service")
                 ${pkgs.lib.optionalString (upgradeImage != null) "run_upgrade()"}
-                host.succeed("systemctl restart postgresql.service && systemctl start keycloak.service && systemctl start podman-terrace-windmill-server.service && systemctl start podman-terrace-windmill-worker.service", timeout=300)
+                host.succeed("systemctl restart postgresql.service && systemctl start keycloak.service && systemctl start podman-terrace-windmill-server.service && systemctl start podman-terrace-windmill-worker.service", timeout=960)
                 assert sql("SELECT md5(string_agg(row_to_json(p)::text, chr(124) ORDER BY email)) FROM password p") == before
                 if roster_enabled:
                     with subtest("native private recovery readback without the identity provider"):

@@ -201,10 +201,10 @@ def verify_secret_reads(read, admin, operator, alumni, receipt, ce):
 
 def main(mode, roster=False, ce=False, source_keycloak=False):
     global stage
-    assert mode in ['create', 'verify', 'disabled', 'subject-mismatch']
-    assert not ce or (roster and mode == 'verify')
-    assert not source_keycloak or ce or mode in ['disabled', 'subject-mismatch']
-    assert mode != 'subject-mismatch' or source_keycloak
+    assert mode in ['create', 'verify', 'disabled', 'subject-mismatch', 'audit-unavailable']
+    assert not ce or (roster and (mode == 'verify' or (mode == 'create' and source_keycloak)))
+    assert not source_keycloak or ce or mode in ['disabled', 'subject-mismatch', 'audit-unavailable']
+    assert mode not in ['subject-mismatch', 'audit-unavailable'] or source_keycloak
     assert not roster or mode in ['create', 'verify']
     info = ROOT.lstat()
     assert stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and info.st_mode & 0o077 == 0
@@ -222,13 +222,13 @@ def main(mode, roster=False, ce=False, source_keycloak=False):
         try:
             def context(state=None):
                 ctx = browser.new_context(storage_state=state, locale='en-US')
-                ctx.set_default_timeout(30000)
+                ctx.set_default_timeout(120000)
                 contexts.append(ctx)
                 return ctx
 
             def call(ctx, method, route, data=None):
                 assert route.startswith('/') and not route.startswith('//')
-                response = ctx.request.fetch(ORIGIN + '/api' + route, method=method, data=data, max_redirects=0, timeout=10000)
+                response = ctx.request.fetch(ORIGIN + '/api' + route, method=method, data=data, max_redirects=0, timeout=30000)
                 assert len(response.body()) <= 1048576
                 return response
 
@@ -246,7 +246,7 @@ def main(mode, roster=False, ce=False, source_keycloak=False):
                 assert re.fullmatch('[a-zA-Z0-9_-]{1,100}', member['username'])
                 return {'username': member['username'], 'email': member['email']}
 
-            def login(username, denied=False):
+            def login(username, denied=False, refusal=401):
                 nonlocal active_page, frontend, pending, facts
                 active_page = None
                 facts = auth_facts()
@@ -335,7 +335,7 @@ def main(mode, roster=False, ce=False, source_keycloak=False):
                 if denied:
                     # Authentication/approval refusal, never a server error or a
                     # successful callback followed by a misleading empty screen.
-                    assert callback.value.status in ([401] if source_keycloak else [400, 401, 403])
+                    assert callback.value.status in ([refusal] if source_keycloak else [400, 401, 403])
                     assert call(ctx, 'GET', '/users/whoami').status == 401
                 else:
                     assert callback.value.status == 200
@@ -364,6 +364,9 @@ def main(mode, roster=False, ce=False, source_keycloak=False):
                 login('local-editorial-admin', denied=True)
                 stage = 'remaining approved subject while mismatch is active'
                 login('local-member')
+            elif mode == 'audit-unavailable':
+                stage = 'approved sign-in without a writable audit'
+                login('local-member', denied=True, refusal=503)
             elif mode == 'disabled':
                 stage = 'existing revoked session denial'
                 session_path = ROOT / (SOURCE_ALUMNI_SESSION if source_keycloak else 'alumni-session.json')

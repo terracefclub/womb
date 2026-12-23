@@ -185,6 +185,24 @@
       }
     },
     {
+      "id": "windmill-source",
+      "kind": "source-recipe",
+      "owner": "platform",
+      "pin": {
+        "file": "platform/windmill/source/release.json"
+      },
+      "bindings": {
+        "platform/windmill/source/default.nix": [
+          "builtins.readFile ./release.json",
+          "hash = pin.sourceHash;",
+          "inherit (pin) version cargoHash;"
+        ],
+        "platform/windmill.nix": [
+          "builtins.readFile ./windmill/source/release.json"
+        ]
+      }
+    },
+    {
       "id": "documenso",
       "kind": "upstream-image",
       "owner": "platform",

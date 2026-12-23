@@ -48,6 +48,10 @@
     };
   bootstrap = config.systemd.services.terrace-windmill-bootstrap.serviceConfig;
   gateway = config.services.nginx.virtualHosts.${config.terrace.windmill.hostname}.locations."/";
+  loginAudit = import ../windmill/login-audit.nix {
+    inherit pkgs;
+    postgresql = config.services.postgresql.package;
+  };
   subjectsMount = "/run/terrace-keycloak-subjects";
   ready = "/run/terrace-windmill-ready";
   programs = pkgs.runCommand "terrace-windmill-ce-proof-programs" {} ''
@@ -126,7 +130,7 @@ in {
       conflicts = originalWriters ++ [migration];
       bindsTo = originalUnit.bindsTo;
       serviceConfig = limits;
-      preStart = "rm -f ${ready}";
+      preStart = "rm -f ${ready}" + lib.optionalString sourceKeycloak "\n${loginAudit.setup}\n";
       postStop = "rm -f ${ready}";
     };
     podman-terrace-ce-windmill-worker = {

@@ -5,9 +5,38 @@
   ...
 }: let
   cfg = config.terrace.windmill;
-  pin = builtins.fromJSON (builtins.readFile ./windmill/release.json);
+  source = cfg.sourceBuild.enable;
+  release = builtins.fromJSON (builtins.readFile ./windmill/release.json);
+  pin =
+    if source
+    then
+      builtins.fromJSON (builtins.readFile ./windmill/source/release.json)
+      // {
+        # Every rebuilt image needs an explicit migration, as with a changed digest.
+        imageDigest = builtins.unsafeDiscardStringContext (baseNameOf (toString imageFile));
+      }
+    else release;
   image = "${pin.imageName}:${pin.version}";
-  imageFile = import ./windmill/image.nix {inherit pkgs;};
+  imageFile =
+    if source
+    then cfg.sourceBuild.image
+    else import ./windmill/image.nix {inherit pkgs;};
+  subjectsRuntime = "/run/terrace-windmill-subjects";
+  subjectsMount = "/run/terrace-keycloak-subjects";
+  loginAudit = import ./windmill/login-audit.nix {
+    inherit pkgs;
+    postgresql = config.services.postgresql.package;
+  };
+  bindingPrograms = pkgs.runCommand "terrace-windmill-binding-programs" {} ''
+    mkdir -p $out
+    cp ${./windmill/bindings.py} $out/bindings.py
+    cp ${./windmill/recovery.py} $out/recovery.py
+  '';
+  bindingsPackage = pkgs.writeShellScriptBin "terrace-windmill-bindings" ''
+    export PATH=${lib.makeBinPath [pkgs.util-linux pkgs.systemd config.services.postgresql.package]}
+    exec ${pkgs.coreutils}/bin/timeout --kill-after=5 60 ${pkgs.python3}/bin/python3 -B ${bindingPrograms}/bindings.py \
+      ${lib.escapeShellArgs [cfg.inputsDirectory subjectsRuntime (toString cfg.uid)]} "$@"
+  '';
   membershipPython = import ./windmill-functional/membership-python.nix {inherit pkgs;};
   membershipWheels = (builtins.fromJSON (builtins.readFile ./windmill-functional/membership-wheels.json)).wheels;
   user = "terrace_windmill";
@@ -37,7 +66,7 @@
     cp ${./windmill/policy.ts} $out/policy.ts
     cp ${./windmill/provider.ts} $out/provider.ts
   '';
-  bootstrapInvocation = "${pkgs.bun}/bin/bun --no-env-file ${helpers}/bootstrap.ts ${lib.escapeShellArg (cfg.inputsDirectory + "/bootstrap.json")} ${toString cfg.port} ${lib.escapeShellArg origin}";
+  bootstrapInvocation = "${lib.optionalString source "${pkgs.coreutils}/bin/env TERRACE_WINDMILL_VERIFY_AUTO_INVITE_ONLY=1 "}${pkgs.bun}/bin/bun --no-env-file ${helpers}/bootstrap.ts ${lib.escapeShellArg (cfg.inputsDirectory + "/bootstrap.json")} ${toString cfg.port} ${lib.escapeShellArg origin}";
   lockedBootstrap = pkgs.writeShellScript "terrace-windmill-bootstrap-owned" ''
     rm -f ${ready}
     echo 'Windmill launcher stage: ownership acquired' >&2
@@ -70,7 +99,7 @@
   commonOptions = ["--network=host" "--userns=host" "--read-only" "--cap-drop=ALL" "--security-opt=no-new-privileges" "--pids-limit=256" "--cpus=1" "--memory=1536m"];
   workerMounts = import ./windmill/worker-mounts.nix {inherit image;};
   temporaryOptions = mode:
-    if mode == "worker"
+    if mode == "worker" && !source
     then workerMounts
     else ["--tmpfs=/tmp:rw,nodev,nosuid,mode=1777,size=512m,notmpcopyup"];
   container = mode: {
@@ -79,7 +108,9 @@
     autoStart = false;
     user = "${toString cfg.uid}:${toString cfg.uid}";
     privileged = false;
-    volumes = ["/run/postgresql:/run/postgresql:ro" "${cfg.identityCaFile}:/run/terrace-ca.crt:ro"];
+    volumes =
+      ["/run/postgresql:/run/postgresql:ro" "${cfg.identityCaFile}:/run/terrace-ca.crt:ro"]
+      ++ lib.optional (source && mode == "server") "${subjectsRuntime}:${subjectsMount}:ro";
     extraOptions =
       commonOptions
       ++ temporaryOptions mode
@@ -101,6 +132,11 @@
           then "5"
           else "4";
       }
+      // lib.optionalAttrs (source && mode == "server") {
+        TERRACE_WINDMILL_KEYCLOAK_ISSUER = cfg.sourceBuild.issuer;
+        TERRACE_WINDMILL_KEYCLOAK_SUBJECTS_FILE = "${subjectsMount}/subjects.json";
+        DISABLE_RESPONSE_LOGS = "true";
+      }
       // lib.optionalAttrs (mode == "worker" && cfg.membershipRuntime) {
         # Supported native worker settings: skip only these exact preprovided
         # lock rows and use this immutable SDK closure, without runtime PyPI.
@@ -114,7 +150,7 @@
     MemoryMax = "2G";
     CPUQuota = "100%";
     TasksMax = 384;
-    TimeoutStartSec = lib.mkForce 300;
+    TimeoutStartSec = lib.mkForce 900;
     TimeoutStopSec = lib.mkForce 45;
     RestartSec = 10;
   };
@@ -123,6 +159,7 @@
       --retry 60 --retry-connrefused --retry-delay 1 --retry-max-time 120 \
       http://127.0.0.1:${toString port}/api/version 2>/dev/null
   '';
+  gateway = config.services.nginx.virtualHosts.${cfg.hostname}.locations."/";
   migration = pkgs.writeShellScript "terrace-windmill-migrate" ''
     set -euo pipefail
     rm -f ${marker} ${ready}
@@ -145,7 +182,7 @@
     # Windmill starts three resumable background migrations after its SQLx ledger.
     # Do not mark this release migrated merely because its HTTP port opened.
     for attempt in $(seq 1 120); do
-      complete=$(${pkgs.util-linux}/bin/runuser -u postgres -- ${config.services.postgresql.package}/bin/psql -XAt -d ${user} \
+      complete=$(${pkgs.util-linux}/bin/runuser -u ${user} -- ${config.services.postgresql.package}/bin/psql -wXAt -h /run/postgresql -d ${user} \
         -c "SELECT (SELECT bool_and(success) AND max(version)=${toString pin.latestMigration} FROM _sqlx_migrations) AND (SELECT count(*)=${toString (builtins.length pin.backgroundMigrations)} FROM windmill_migrations WHERE name IN (${backgroundSQL}))" 2>/dev/null || true)
       if test "$complete" = t; then
         printf '%s\n' ${lib.escapeShellArg pin.imageDigest} >${marker}
@@ -160,6 +197,26 @@ in {
   imports = [./backup.nix ./monitor.nix];
   options.terrace.windmill = {
     enable = lib.mkEnableOption "optional unchanged Windmill CE server/worker prototype";
+    sourceBuild = {
+      enable = lib.mkEnableOption "the Nix-built public source candidate with Terrace's Keycloak sign-in";
+      image = lib.mkOption {
+        type = lib.types.package;
+        default = (import ./windmill/source/default.nix).image;
+        defaultText = lib.literalExpression "(import ./windmill/source/default.nix).image";
+        description = "Docker archive built by the source recipe.";
+      };
+      issuer = lib.mkOption {
+        type = lib.types.str;
+        default = "https://${config.terrace.identity.hostname}/realms/terrace";
+        defaultText = lib.literalExpression ''"https://''${config.terrace.identity.hostname}/realms/terrace"'';
+        description = "Exact Keycloak issuer. It must match bootstrap.json and the approved bindings.";
+      };
+      loginAuditRetentionDays = lib.mkOption {
+        type = lib.types.ints.between 30 3650;
+        default = 400;
+        description = "Days to keep individual sign-in records.";
+      };
+    };
     membershipRuntime = lib.mkEnableOption "pinned offline Python SDKs for the reviewed synthetic membership workload";
     hostname = lib.mkOption {type = lib.types.str;};
     port = lib.mkOption {
@@ -203,7 +260,7 @@ in {
         message = "Windmill inputs must use normalized external absolute runtime paths.";
       }
     ];
-    environment.systemPackages = [bootstrapPackage recoveryPackage];
+    environment.systemPackages = [bootstrapPackage recoveryPackage] ++ lib.optionals source [bindingsPackage loginAudit.report];
     users.groups.${user}.gid = cfg.uid;
     users.users.${user} = {
       isSystemUser = true;
@@ -242,7 +299,8 @@ in {
       };
       script = ''
         set -euo pipefail
-        ${config.services.postgresql.package}/bin/psql -X -v ON_ERROR_STOP=1 -d ${user} <<'SQL'
+        # The application role owns this database and could change its search path.
+        PGOPTIONS='-c search_path=pg_catalog' ${config.services.postgresql.package}/bin/psql -X -v ON_ERROR_STOP=1 -d ${user} <<'SQL'
         DO $$ BEGIN
           IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='windmill_user') THEN CREATE ROLE windmill_user NOLOGIN; END IF;
           IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='windmill_admin') THEN CREATE ROLE windmill_admin NOLOGIN BYPASSRLS; END IF;
@@ -279,8 +337,26 @@ in {
           StateDirectory = "terrace-windmill";
           StateDirectoryMode = "0700";
           RuntimeDirectory = "terrace-windmill-migrate";
-          TimeoutStartSec = 300;
+          TimeoutStartSec = 900;
         };
+    };
+    systemd.services.terrace-windmill-login-audit-prune = lib.mkIf source {
+      after = ["postgresql.target"];
+      unitConfig.Requisite = ["postgresql.target"];
+      serviceConfig = {
+        Type = "oneshot";
+        User = "postgres";
+        ExecStart = "${loginAudit.prune} ${toString cfg.sourceBuild.loginAuditRetentionDays}";
+        TimeoutStartSec = 60;
+      };
+    };
+    systemd.timers.terrace-windmill-login-audit-prune = lib.mkIf source {
+      wantedBy = ["timers.target"];
+      timerConfig = {
+        OnCalendar = "daily";
+        RandomizedDelaySec = "1h";
+        Persistent = true;
+      };
     };
     systemd.services.podman-terrace-windmill-server = {
       requires = ["postgresql.target"] ++ lib.optional cfg.manageDatabase "terrace-windmill-db.service";
@@ -294,6 +370,10 @@ in {
       preStart = lib.mkBefore ''
         rm -f ${ready}
         test -f ${marker} && test "$(cat ${marker})" = ${lib.escapeShellArg pin.imageDigest} || { echo 'Explicit Windmill migration is required.' >&2; exit 1; }
+        ${lib.optionalString source ''
+          ${loginAudit.setup}
+          ${bindingsPackage}/bin/terrace-windmill-bindings install
+        ''}
       '';
       postStart = ''
         echo 'Windmill runtime stage: HTTP readiness' >&2
@@ -367,7 +447,21 @@ in {
           if ($host != ${cfg.hostname}) { return 421; }
           if (!-f ${ready}) { return 503; }
         '';
-        locations."~ ^/api/auth/login(/|$)".return = "403";
+        locations."~ ^/api/auth/${
+          if source
+          then "(login|login_link)"
+          else "login"
+        }(/|$)".return = "403";
+        # The callback page carries a one-time code in its query string.
+        locations."= /user/login_callback/keycloak" = lib.mkIf source {
+          inherit (gateway) proxyPass recommendedProxySettings;
+          extraConfig =
+            gateway.extraConfig
+            + ''
+              error_log /dev/null crit;
+              add_header Referrer-Policy "no-referrer" always;
+            '';
+        };
         locations."/" = {
           proxyPass = "http://127.0.0.1:${toString cfg.port}";
           recommendedProxySettings = false;

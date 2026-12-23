@@ -261,7 +261,8 @@ stored invitation policy as the original bootstrap and skips the unsupported
 write. The original image still sets the policy before migration. This test
 starts with existing accounts and a rotated recovery password. The public
 source also lacks the [account creation and password rotation handlers](https://github.com/windmill-labs/windmill/blob/e7fdc4a6f7c4afaa993f59f17353252bf4b647e3/backend/windmill-api/src/users_oss.rs)
-used on first install. Keep fresh installation on the original image.
+used on first install. Terrace adds both, described under
+[first install](#first-install-bindings-and-sign-in-audit-for-the-source-build).
 
 The handler binds each authorization-code exchange to the issuing realm, the
 confidential `terrace-windmill` client and a single browser's Secure, HttpOnly
@@ -308,8 +309,8 @@ checks after migration and a fresh PostgreSQL restore with the original subject
 bindings. The restored server starts without the binding file. The guest
 requires an empty provider list, a 404 on the login route and a 503 at the gateway, then
 reinstalls the protected copy before opening ingress. This tests recovery
-on the same guest. Restoring bindings on a replacement host remains a
-separate release check.
+on the same guest. The [first install check](#run-the-first-install-and-replacement-check)
+covers a replacement host.
 
 A valid Keycloak sign-in with an approved, verified email and a
 different bound subject receives 401 and creates no Windmill session. Another
@@ -334,12 +335,120 @@ All five journal checks passed. After approval removal, the first probe
 denied the restored candidate session in 27 ms and the original session
 after rollback in 627 ms. These are observations from one synthetic run.
 
-The public CE native audit API is a no-op. The Terrace handler does not
-provide a per-login audit trail. Promotion requires a passing integration run
-on the exact source-built image, reviewed provisioning and recovery of the
-subject binding file, an operational decision on how to audit sign-ins, and
-the independent release security checks. The upstream CE comparison has its
+The public CE native audit API is a no-op. The Terrace handler writes its own
+[sign-in audit](#sign-in-audit). Promotion requires passing upgrade and first
+install runs on the exact source-built image and the independent release
+security checks. The upstream CE comparison has its
 own separate result. Production continues to use the existing pin.
+
+### First install, bindings and sign-in audit for the source build
+
+`terrace.windmill.sourceBuild.enable` selects the Nix-built image in the
+ordinary module. It is off in every profile. The option adds the Keycloak
+handler settings, the callback page policy, the binding delivery and the
+sign-in audit. A rebuilt image requires the explicit migration unit again.
+
+The source build adds two handlers behind Windmill's existing superadmin
+routes. One creates a password account and the other rotates the password of an
+existing password account. Bootstrap then assigns the Keycloak login type.
+Password rotation refuses Keycloak accounts unless a superadmin first changes
+their login type. The gateway blocks password login either way. Passwords need 32
+to 4,096 bytes, and creation stops at 50 accounts. The unauthenticated reset
+route keeps the upstream refusal.
+
+#### Provision the bindings
+
+Enroll each approved person in Keycloak and write `bootstrap.json` first. Then
+run these commands as root on the host that runs both services.
+
+```sh
+systemctl start terrace-windmill-migrate.service
+terrace-windmill-bindings propose
+terrace-windmill-bindings approve <SHA-256 printed by propose>
+systemctl start podman-terrace-windmill-server.service podman-terrace-windmill-worker.service
+```
+
+`propose` pairs every address in `bootstrap.json` with its enabled, verified
+Keycloak account and writes `subjects.proposed.json` in the inputs directory.
+It prints counts and a digest. Read the file and check each person before
+approving that digest. `approve` accepts only those exact bytes for the current
+approval list and writes `subjects.json`, owned by root with mode 0400.
+
+Every server start installs `subjects.json` into
+`/run/terrace-windmill-subjects` for the container. The server does not start
+when the file is missing, belongs to another issuer or omits an approved user.
+Run `terrace-windmill-bindings install` to apply a removal to a running server.
+Removing someone from `bootstrap.json` withdraws their binding at the next
+install. Run the bootstrap unit too, which disables the account and ends its
+sessions.
+
+`approve` refuses to add or change a binding while the server runs. A changed
+subject means a different Keycloak account now holds that address. A new
+binding has no record of who used the address before. In both cases the command
+deletes that address's sessions, API tokens and MCP grants. Start the server to
+install the result. When an existing deployment gets its first bindings, every
+approved person must sign in again and recreate their API tokens.
+
+#### Recover the bindings on a replacement host
+
+The inputs directory is part of the backup, so the approved bindings return
+with the database and the Keycloak accounts they name. Follow
+[restore promotion](restore-promotion.md). Restore the inputs directory before
+starting the server. Confirm with `terrace-windmill-bindings propose`, which
+must report no new, changed or removed bindings. If Keycloak was rebuilt
+instead of restored, every subject changes. Review and approve a new proposal
+with the server stopped.
+
+#### Sign-in audit
+
+Each granted sign-in, and each refusal of a person whom Keycloak has verified,
+adds one row to `terrace_audit.windmill_login`. A row holds the time, the outcome, a reason, the
+email address and the Keycloak subject. The granted row commits in the same
+transaction as the Keycloak session. If the table is not writable, sign-in
+returns 503. The gateway also blocks password logins and superadmin login links,
+which create sessions without a row. Refusals use `not-bound`, `not-approved`
+or `email-not-verified`. Requests that fail before Keycloak verifies a person,
+such as a wrong state, and requests that end in a server error are not
+recorded. Windmill can renew a live session without a new sign-in or row.
+
+PostgreSQL's `postgres` role owns the schema and table. The role shared by the
+server and its worker jobs can only insert the four descriptive columns. It
+cannot read, change or delete rows or choose the time. A job has the
+application's own database access. It could still add a false row, insert a
+session token directly or drop the whole database. Only trusted authors may
+write jobs. Compare surprising entries with Keycloak's own login events. The
+private `admin@windmill.dev` recovery login is not in this table.
+
+The server stays stopped with `Windmill sign-in audit is not available` when
+the table cannot be created or `postgres` does not own the schema and table. If
+the database is healthy, a job may have claimed the names first. Treat that as a
+security incident. Keep a private copy of the schema and find the job that
+created it. Then drop `terrace_audit` as `terrace_windmill`, never as
+`postgres`, and start the server again.
+
+```sh
+terrace-windmill-logins 50
+```
+
+This root-only command prints the newest entries as JSON lines. They contain
+email addresses, so keep the output private. The rows are in the database backup.
+A daily timer deletes entries older than `sourceBuild.loginAuditRetentionDays`,
+400 by default. Backups keep them for their own retention period.
+
+#### Run the first install and replacement check
+
+```sh
+direnv exec . env BUILD_LOCK=/absolute/shared-heavy.lock \
+  BUILD_LOCK_TIMEOUT=1200 CHECK_TIMEOUT=3000 CHECK_BUILD_TIMEOUT=2700 \
+  CHECK_STOP_GRACE=45 ./platform/run-check --keep-failed --impure \
+  --file platform/windmill-source-install-check.nix --argstr tfcSource /absolute/accepted/tfc-source
+```
+
+Four guests run a first install with no official image present, individual
+browser sign-ins, Bash and roster jobs, and the audit checks. The test then
+backs up over SFTP, shuts the original down and restores onto a guest with an
+empty disk. The same people must sign in there with their earlier jobs, private
+values and audit rows. A missing binding file must keep the gateway at 503.
 
 ### Optional source-image migration and rollback proof
 

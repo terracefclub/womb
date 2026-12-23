@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from test_windmill_bindings import Bindings  # noqa: F401 - run with this CI-listed module
+
 
 SOURCE = Path(__file__).parents[2] / 'platform/windmill/recovery.py'
 spec = importlib.util.spec_from_file_location('windmill_recovery', SOURCE)

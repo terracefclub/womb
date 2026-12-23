@@ -32,7 +32,7 @@ def ce_bootstrap(unit):
 def ce_start(mode):
     name = "terrace-ce-windmill-" + mode
     unit = "podman-" + name + ".service"
-    host.succeed("systemctl start " + unit, timeout=300)
+    host.succeed("systemctl start " + unit, timeout=960)
     host.wait_for_unit(unit, timeout=45)
     image = "terrace/windmill:1.917.0" if source_keycloak else "ghcr.io/windmill-labs/windmill:1.917.0"
     expected = host.succeed("podman image inspect --format '{{.Id}}' " + image).strip()

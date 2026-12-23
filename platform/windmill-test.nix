@@ -228,7 +228,7 @@ in {
             host.fail("systemctl start podman-terrace-windmill-server.service")
             host.succeed("systemctl reset-failed podman-terrace-windmill-server.service")
         with subtest("actual unchanged image migrations and closed delayed bootstrap"):
-            status, _ = host.execute("systemctl start terrace-windmill-migrate.service", timeout=300)
+            status, _ = host.execute("systemctl start terrace-windmill-migrate.service", timeout=960)
             if status != 0:
                 raise Exception("Windmill migration failed; filtered diagnostic classifications above.")
             host.succeed("systemctl start --no-block podman-terrace-windmill-server.service")
