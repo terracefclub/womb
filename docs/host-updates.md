@@ -611,9 +611,9 @@ including failure and recovery with populated synthetic data.
 
 ```sh
 direnv exec . env BUILD_LOCK=$HOME/.falcon-heavy.lock ./platform/production-update-drill-check \
-  /protected/releases/terrace-web-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz \
-  /protected/releases/terrace-cms-d3a7ba3a98a07517ad8efd3c7800e4f52777a878-linux-x64-gnu.tar.gz \
-  /source/tfc-at-d3a7ba3a98a07517ad8efd3c7800e4f52777a878 \
+  /protected/releases/terrace-web-364eab9e75e0e39a0b2247adaf841b2106154ce0-linux-x64-gnu.tar.gz \
+  /protected/releases/terrace-cms-364eab9e75e0e39a0b2247adaf841b2106154ce0-linux-x64-gnu.tar.gz \
+  /source/tfc-at-364eab9e75e0e39a0b2247adaf841b2106154ce0 \
   /protected/releases/terrace-web-680ad567f553449280664cafad2d200011b6abac-linux-x64-gnu.tar.gz \
   /protected/releases/terrace-cms-680ad567f553449280664cafad2d200011b6abac-linux-x64-gnu.tar.gz
 ```

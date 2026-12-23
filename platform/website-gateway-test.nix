@@ -211,7 +211,7 @@ in {
         # Platform-level negative case: the packaged sweep refuses a public deployment without its outbox,
         # while the identical invocation with the module's outbox succeeds (the harness itself is sound).
         manual = ("systemd-run --quiet --wait --pipe --collect -p User=terrace_cms -p Group=terrace_cms -p EnvironmentFile=/var/lib/terrace-website-inputs/cms.env "
-                  "-p WorkingDirectory=/ -p Environment=PATH=${import ./website-node.nix {inherit (pkgs.stdenv.hostPlatform) system;}}/bin:${pkgs.bash}/bin:${pkgs.coreutils}/bin "
+                  "-p WorkingDirectory=/ -p Environment=PATH=${pkgs.nodejs_24}/bin:${pkgs.bash}/bin:${pkgs.coreutils}/bin "
                   "-p Environment=CMS_MEDIA_DIR=/var/lib/terrace-cms-media -p 'Environment=DATABASE_URI=postgresql://terrace_cms@/terrace_cms?host=/run/postgresql&port=5432' "
                   "-p Environment=NODE_EXTRA_CA_CERTS=${trustedCertificate} -p Environment=LIFECYCLE_PUBLIC_ORIGIN=https://web.terrace.invalid ")
         sweep = "$(systemctl show terrace-cms.service -p WorkingDirectory --value)/bin/sweep"

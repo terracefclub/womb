@@ -37,7 +37,7 @@
       ''}
     '';
 in {
-  inherit (pin) revision migrations;
+  inherit (pin) revision migrations node;
   web = bundle "web" webArchive;
   cms = bundle "cms" cmsArchive;
 }
