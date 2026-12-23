@@ -8,7 +8,7 @@ image=$1 output=$2 port=$3
 shift 3
 here=$(cd "$(dirname "$0")" && pwd)
 export PYTHONDONTWRITEBYTECODE=1
-tools=$(nix --extra-experimental-features 'nix-command flakes' build --no-link --print-out-paths --impure --expr "
+tools=$(nix --extra-experimental-features 'nix-command flakes' build --builders '' --no-link --print-out-paths --impure --expr "
   let
     platform = builtins.getFlake \"path:$here\";
     pkgs = import platform.inputs.nixpkgs {system = \"x86_64-linux\";};
