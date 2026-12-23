@@ -131,6 +131,9 @@ def evidence(machine):
         machine.execute("umask 077; journalctl -b --no-pager -n 3000 > " + target + "/journal.txt 2>&1;"
                         " journalctl -b --namespace=terrace-apps --no-pager -n 3000 > " + target + "/apps.txt 2>&1;"
                         " cp /var/lib/windmill-test-launcher.log /root/windmill-functional/failure-* " + target + "/ 2>/dev/null", timeout=40)
+        # Bootstrap names its failed stage in a fixed form that holds no account data.
+        print(machine.execute("grep -ohE 'Windmill bootstrap failed at [A-Za-z_ -]{1,60}; ingress remains closed' "
+                              "/var/lib/windmill-test-launcher.log | sort -u", timeout=10)[1].strip())
         print("Private evidence kept for " + machine.name + "; content suppressed.")
     except Exception:
         print("Private evidence unavailable for " + machine.name + ".")

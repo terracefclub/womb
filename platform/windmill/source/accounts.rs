@@ -8,6 +8,7 @@ use http::StatusCode;
 use windmill_common::{
     db::DB,
     error::{Error, Result},
+    usernames::generate_instance_wide_unique_username,
     users::{EMAIL_COLUMN_MAX_LEN, VALID_EMAIL, refuse_reserved_email},
 };
 
@@ -68,15 +69,27 @@ pub(super) async fn create(
     if accounts >= MAX_ACCOUNTS {
         return Err(Error::BadRequest("Account limit reached".to_string()));
     }
+    // Workspace membership needs an instance-wide username. An earlier
+    // invitation may already have reserved one.
+    let reserved: Option<String> =
+        sqlx::query_scalar("DELETE FROM pending_user WHERE email = $1 RETURNING username")
+            .bind(&email)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let username = match reserved {
+        Some(username) => username,
+        None => generate_instance_wide_unique_username(&mut tx, &email).await?,
+    };
     let created = sqlx::query(
-        "INSERT INTO password (email, password_hash, login_type, super_admin, verified, name, company)
-         VALUES ($1, $2, 'password', $3, true, $4, $5) ON CONFLICT (email) DO NOTHING",
+        "INSERT INTO password (email, password_hash, login_type, super_admin, verified, name, company, username)
+         VALUES ($1, $2, 'password', $3, true, $4, $5, $6) ON CONFLICT (email) DO NOTHING",
     )
     .bind(&email)
     .bind(password_hash)
     .bind(user.super_admin)
     .bind(user.name)
     .bind(user.company)
+    .bind(username)
     .execute(&mut *tx)
     .await?
     .rows_affected();
