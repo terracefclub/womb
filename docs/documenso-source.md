@@ -233,9 +233,9 @@ table. It then signs in again, verifies the signed document and repeats the
 offboarded account's OIDC denial. To roll back it restores the pre-upgrade copy
 from the SFTP guest with `terrace-backup-restore`, loads that dump into a fresh
 database, switches back to 2.21.0, and repeats the sign-in, signature and
-denial checks against the old schema. All data is synthetic. A switch from the
-published 2.21.1 image to the source image, with no schema change, is not
-exercised.
+denial checks against the old schema. All data is synthetic. The
+[migration rehearsal](nix-migration-rehearsal.md) covers the switch from the
+published 2.21.1 image to the source image, with no schema change, and back.
 
 ## Security review before promotion
 

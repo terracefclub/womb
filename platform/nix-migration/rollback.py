@@ -3,9 +3,12 @@
 Windmill's schema only moves forward, so the original release cannot open a
 database that the candidate migrated. Everything written after the migration is
 absent afterwards. The caller must hold a verified off-site copy of that state.
+The snapshot also holds sessions that were ended after it was taken, so the
+rollback ends every restored one before Windmill can start.
 """
 import os
 from pathlib import Path
+import re
 import sys
 
 import ce_recovery
@@ -34,6 +37,16 @@ def require_stopped():
     upgrade.require_quiet()
 
 
+def end_sessions():
+    # The restored snapshot must hold a session, or ending them would prove nothing.
+    restored = int(upgrade.sql("SELECT count(*) FROM token"))
+    assert restored > 0
+    report = upgrade.command("terrace-windmill-end-sessions", timeout=70, capture=True).stdout
+    ended = re.fullmatch(r"Ended ([0-9]+) Windmill sessions, tokens and grants\. Everyone signs in again\.\n", report)
+    assert ended and int(ended[1]) >= restored
+    assert upgrade.sql("SELECT count(*) FROM token") == "0"
+
+
 def rollback():
     upgrade.disposable_guest()
     require_stopped()
@@ -50,6 +63,7 @@ def rollback():
     ce_recovery.require_version(ce_recovery.ORIGINAL_VERSION)
     assert upgrade.database_oid(upgrade.DATABASE) not in ("", current)
     assert upgrade.sql(upgrade.DB_POLICY) == policy
+    end_sessions()
 
 
 if __name__ == "__main__":

@@ -37,6 +37,10 @@
     exec ${pkgs.coreutils}/bin/timeout --kill-after=5 60 ${pkgs.python3}/bin/python3 -B ${bindingPrograms}/bindings.py \
       ${lib.escapeShellArgs [cfg.inputsDirectory subjectsRuntime (toString cfg.uid)]} "$@"
   '';
+  sessionsPackage = pkgs.writeShellScriptBin "terrace-windmill-end-sessions" ''
+    export PATH=${lib.makeBinPath [pkgs.util-linux pkgs.systemd config.services.postgresql.package]}
+    exec ${pkgs.coreutils}/bin/timeout --kill-after=5 60 ${pkgs.python3}/bin/python3 -B ${./windmill/sessions.py} "$@"
+  '';
   membershipPython = import ./windmill-functional/membership-python.nix {inherit pkgs;};
   membershipWheels = (builtins.fromJSON (builtins.readFile ./windmill-functional/membership-wheels.json)).wheels;
   user = "terrace_windmill";
@@ -260,7 +264,7 @@ in {
         message = "Windmill inputs must use normalized external absolute runtime paths.";
       }
     ];
-    environment.systemPackages = [bootstrapPackage recoveryPackage] ++ lib.optionals source [bindingsPackage loginAudit.report];
+    environment.systemPackages = [bootstrapPackage recoveryPackage sessionsPackage] ++ lib.optionals source [bindingsPackage loginAudit.report];
     users.groups.${user}.gid = cfg.uid;
     users.users.${user} = {
       isSystemUser = true;

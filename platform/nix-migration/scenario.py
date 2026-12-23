@@ -35,6 +35,7 @@ WRITERS = ['postgresql', 'keycloak', 'nginx', 'terrace-documenso', 'terrace-docu
            'terrace-windmill-migrate', 'terrace-windmill-bootstrap', 'podman-terrace-windmill-server', 'podman-terrace-windmill-worker']
 
 generation = 'official'
+PLANTED = 'terrace-planted-' + RUN_ID
 cutoff = ''  # Set once, when the official writers have stopped.
 results: dict[str, Any] = {'schema': 1, 'scope': 'terrace-disposable-synthetic', 'kind': 'nix-migration', 'target': 'external' if OFFSITE else 'guest', 'steps': [], 'checks': {}, 'guests': []}
 
@@ -216,11 +217,41 @@ def sign_in_audit():
     return digest('SELECT * FROM terrace_audit.windmill_login', 'terrace_windmill')
 
 
+def gateway_code_lines():
+    """Count gateway log lines with a sign-in code: (real, planted). Never print one."""
+    counts = [0, 0]
+    for namespace in ['', '--namespace=terrace-apps ']:
+        # A failing journalctl fails the check. Only 'no match' from grep may pass.
+        output = apps.succeed('set -euo pipefail; umask 077; journalctl -b ' + namespace + '--output=cat --no-pager -u nginx.service >/run/gateway-journal; '
+                              '{ grep -E "[?&]code=" /run/gateway-journal || test $? = 1; } >/run/gateway-codes; '
+                              '{ grep -vcF ' + PLANTED + ' /run/gateway-codes || test $? = 1; }; { grep -cF ' + PLANTED + ' /run/gateway-codes || test $? = 1; }; '
+                              'rm /run/gateway-journal /run/gateway-codes', timeout=30)
+        for index, value in enumerate(output.split()):
+            counts[index] += int(value)
+    return tuple(counts)
+
+
+def plant_sign_in_code():
+    """Make the real gateway log a synthetic code, and require the check to find it."""
+    assert gateway_code_lines() == (0, 0)
+    # Documenso is still stopped, so nginx logs the refused upstream with request and referrer.
+    inactive(['terrace-documenso'])
+    url = 'https://windmill.terrace.invalid/user/login_callback/keycloak?code=' + PLANTED
+    assert client.succeed(CURL + "-o /dev/null -w '%{http_code}' -e '" + url + "' https://documents.terrace.invalid/planted-control", timeout=15).strip() == '502'
+    for _ in range(20):
+        real, planted = gateway_code_lines()
+        if planted:
+            break
+        time.sleep(0.5)
+    assert (real, planted) == (0, 1), 'the leak check missed a planted sign-in code'
+
+
 def no_sign_in_codes():
     # A request or referrer with an OAuth code must never reach a log. Counts only.
-    for namespace in ['', '--namespace=terrace-apps ']:
-        count = apps.succeed('journalctl -b ' + namespace + '--output=cat --no-pager -u nginx.service | grep -cE "[?&]code=" || true', timeout=30).strip()
-        assert count == '0', 'gateway log lines with a sign-in code: ' + count
+    real, planted = gateway_code_lines()
+    assert real == 0, 'gateway log lines with a sign-in code: ' + str(real)
+    # Each guest logged one planted code, so an empty or unreadable journal cannot pass.
+    assert planted == 1
     headers = client.succeed(CURL + "-o /dev/null -D - 'https://windmill.terrace.invalid/user/login_callback/keycloak'", timeout=15).lower()
     assert 'referrer-policy: no-referrer' in headers
 
@@ -262,7 +293,9 @@ def verify_services(label):
             # Every member's sign-in left an audit row that names them.
             assert all(count > before.get(person, 0) for person, count in sign_ins().items()) and len(sign_ins()) == 3
         else:
-            browser('windmill', 'verify', '--roster')
+            # The rollback restored the first official session, which the migration had ended.
+            browser('windmill', 'verify', '--roster', '--sessions-ended')
+            client.succeed('cd ' + DEVICE['windmill'] + ' && mv source-alumni-session.json alumni-session.json')
     with step('vaultwarden', label + ': sign-in and decryption of original items and attachments'):
         browser('vaultwarden', 'restore')
         assert apps.succeed('python3 /etc/vaultwarden-attachments.py verify', timeout=20).strip() == 'Vaultwarden encrypted attachment inventory verify passed.'
@@ -403,6 +436,7 @@ def rehearse():
         apps.succeed('SSL_CERT_FILE=' + CA + ' python3 /etc/gateway-protocol.py seed', timeout=120)
         assert sql("SELECT count(*) FROM user_entity WHERE username='gateway-fixture-bootstrap'", 'keycloak') == '0'
         apps.succeed(f'chmod 0600 {INPUTS}/keycloak.env && truncate -s 0 {INPUTS}/keycloak.env && chmod 0400 {INPUTS}/keycloak.env')
+        plant_sign_in_code()
         start_documenso()
         start_windmill(migrate=True)
         start_vaultwarden()
@@ -438,7 +472,10 @@ def rehearse():
         apps.succeed('terrace-backup init offsite >/dev/null 2>&1')
         # The key has just worked over SFTP, so a silent login is a refused command, not a bad key.
         assert 'shell-access' not in apps.succeed('timeout 15 ' + login + ' </dev/null 2>/dev/null || true')
-        if not OFFSITE:
+        if OFFSITE:
+            # The unused store guest proves that the snapshots went to the external host.
+            store.succeed('test ! -e /home/restic/repository')
+        else:
             store.succeed('test -s /home/restic/repository/config && ! jq . /home/restic/repository/config >/dev/null 2>&1')
 
     with step('windmill', 'migration: candidate image loaded while the official release serves'):
@@ -496,6 +533,8 @@ def rehearse():
         assert activity() == candidate_counts and sign_in_audit() == audit
     with step('platform', 'recovery: services start from restored state without a new migration of Windmill'):
         start_identity()
+        # The replacement has its own journal, so it needs its own control.
+        plant_sign_in_code()
         start_documenso()
         assert '0 new, 0 with a changed subject, 0 removed' in apps.succeed('terrace-windmill-bindings propose', timeout=30)
         start_windmill()
@@ -513,7 +552,7 @@ def rehearse():
         for path in [DOC_INPUTS, '/var/lib/terrace-windmill-inputs', '/var/lib/terrace-vaultwarden-inputs', '/var/lib/terrace-vaultwarden']:
             # The binding files are the candidate's only new private inputs. The official release ignores them.
             apps.succeed('diff -r -x subjects.json -x subjects.proposed.json ' + ROLLBACK + '/files' + path + ' ' + path + ' >/dev/null', timeout=30)
-    with step('windmill', 'rollback: official database replaces the forward-migrated one'):
+    with step('windmill', 'rollback: official database replaces the forward-migrated one and every restored session ends'):
         assert apps.succeed('python3 -B /etc/nix-migration/rollback.py', timeout=240).strip() == 'Windmill off-site rollback passed.'
         assert activity()['windmillJobs'] == official_counts['windmillJobs'] < safety_counts['windmillJobs']
     with step('platform', 'rollback: activate the official system with every writer stopped'):

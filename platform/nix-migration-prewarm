@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Build the three candidates and one driver, so the rehearsal stays inside its own build limit.
+# Usage: BUILD_LOCK=/absolute/lock nix-migration-prewarm ROOTS_DIR TFC_SOURCE
+set -euo pipefail
+[[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'Run this on the x86-64 Linux builder.' >&2; exit 1; }
+(( $# == 2 )) && [[ ${BUILD_LOCK:-} == /* ]] || { sed -n 3p "$0" >&2; exit 2; }
+here=$(cd "$(dirname "$0")" && pwd)
+roots=$1 tfc=$2
+mkdir -p "$roots"
+exec 9<>"$BUILD_LOCK"
+flock 9
+build() {
+  local name=$1
+  shift
+  nix --extra-experimental-features 'nix-command flakes' build --builders '' --impure -j 2 --cores 10 -o "$roots/$name" "$@" 9>&-
+}
+build webvault -f "$here/vaultwarden/web-source.nix"
+build windmill -f "$here/windmill/source" image
+build documenso -f "$here/documenso/source" image
+build driver -f "$here/nix-migration-check.nix" driver --argstr runId 00000000000000000000000000000000 --argstr tfcSource "$tfc"

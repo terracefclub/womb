@@ -18,7 +18,7 @@ from unittest.mock import patch
 import full
 from host import create_run, write_json
 # Runs the migration rehearsal's offline checks in the same CI step.
-from test_nix_migration import Acceptance, ExternalTarget, Purge, Rollback  # noqa: F401
+from test_nix_migration import Acceptance, ExternalTarget, GatewayLeakCheck, Purge, Rollback, Sessions  # noqa: F401
 
 
 class CgroupInspection(unittest.TestCase):

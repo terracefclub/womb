@@ -4,6 +4,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -16,6 +17,7 @@ for directory in ['rehearsal', 'nix-migration', 'windmill-functional', 'windmill
 import full  # noqa: E402
 import nix_migration  # noqa: E402
 import rollback  # noqa: E402
+import sessions  # noqa: E402
 import upgrade  # noqa: E402
 from host import create_run, write_json  # noqa: E402
 
@@ -136,6 +138,74 @@ class Rollback(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     rollback.rollback()
                 drop.assert_not_called()
+
+
+class Sessions(unittest.TestCase):
+    def database(self, counts, delete=True):
+        def run(statement):
+            if 'to_regclass' in statement:
+                return 't' if statement.split("public.")[1].split("'")[0] in counts else 'f'
+            if statement.startswith('BEGIN'):
+                self.deleted = statement
+                if delete:
+                    counts.update(dict.fromkeys(counts, 0))
+                return ''
+            return str(sum(counts[name] for name in counts if 'public.' + name + ')' in statement))
+        return run
+
+    def test_every_existing_table_is_emptied(self):
+        self.assertEqual(sessions.end(self.database({'token': 3, 'mcp_oauth_server_code': 1}), lambda: True), 4)
+        self.assertIn('DELETE FROM public.token;', self.deleted)
+        self.assertNotIn('refresh', self.deleted)
+
+    def test_running_server_unknown_schema_or_leftover_is_refused(self):
+        self.deleted = None
+        for database, stopped in [(self.database({'token': 1}), False), (self.database({}), True),
+                                  (self.database({'token': 1}, delete=False), True)]:
+            with self.assertRaises(sessions.Rejected):
+                sessions.end(database, lambda stopped=stopped: stopped)
+
+    def test_start_during_the_change_is_refused(self):
+        states = iter([True, False])
+        with self.assertRaises(sessions.Rejected):
+            sessions.end(self.database({'token': 1}), lambda: next(states))
+
+    def test_rollback_refuses_a_snapshot_without_sessions(self):
+        with patch.object(upgrade, 'sql', return_value='0'), patch.object(upgrade, 'command') as command:
+            with self.assertRaises(AssertionError):
+                rollback.end_sessions()
+            command.assert_not_called()
+
+
+class GatewayLeakCheck(unittest.TestCase):
+    '''The real shell pipeline against a synthetic journal.'''
+
+    def count(self, lines, status=0):
+        [function] = [node for node in ast.parse(SCENARIO).body if getattr(node, 'name', '') == 'gateway_code_lines']
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'journal').write_text('\n'.join(lines) + '\n')
+            journalctl = root / 'journalctl'
+            journalctl.write_text('#!/bin/sh\ncase "$*" in *--namespace*) cat ' + str(root / 'journal') + ';; esac\nexit ' + str(status) + '\n')
+            journalctl.chmod(0o700)
+
+            class Apps:
+                def succeed(self, command, timeout):
+                    return subprocess.run(['bash', '-c', command.replace('/run/', directory + '/')], timeout=timeout, check=True, text=True,
+                                          capture_output=True, env={**os.environ, 'PATH': directory + ':' + os.environ['PATH']}).stdout
+
+            scope = {'apps': Apps(), 'PLANTED': 'terrace-planted-0'}
+            exec(compile(ast.Module([function], []), 'scenario', 'exec'), scope)
+            return scope['gateway_code_lines']()
+
+    def test_real_and_planted_codes_are_counted_apart(self):
+        self.assertEqual(self.count(['started']), (0, 0))
+        self.assertEqual(self.count(['referrer: "https://x/cb?code=terrace-planted-0"']), (0, 1))
+        self.assertEqual(self.count(['GET /cb?state=1&code=real', 'x?code=terrace-planted-0', 'encode=1']), (1, 1))
+
+    def test_unreadable_journal_fails_instead_of_counting_zero(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.count(['x?code=real'], status=1)
 
 
 if __name__ == '__main__':

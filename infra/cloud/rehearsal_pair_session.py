@@ -131,6 +131,12 @@ class PairSession:
         plan.check(directory, writer.approved_sha256, self.now())
         return writer, ops
 
+    def _workflow(self, endpoint, witness):
+        """Bind the work to the prepared storage host. Calling the result runs it."""
+        writer, ops = self._composition(endpoint, witness)
+        return lambda: pair.Workflow(writer.config.run_directory, writer.plan, ops, now=self.now,
+                                     monotonic=self.monotonic).run(writer.approved_sha256)
+
     def _close(self, result, endpoint, sftp, witness, pin_sha, pair_entered):
         deadline = self.monotonic() + CLEANUP_BUDGET
         cleanup_failures = result["teardownFailures"]
@@ -197,12 +203,11 @@ class PairSession:
                 call = self._storage_call(step, SFTP_SETUP_SECONDS, setup_deadline)
                 witness = self._witness(endpoint, sftp.prepare(call), pin_sha, purged=False)
                 step = "compose-pair"
-                writer, ops = self._composition(endpoint, witness)
+                workflow = self._workflow(endpoint, witness)
                 step = "paired-workflow"
                 self._check_running(self._latest_pair_start())
                 pair_entered = True
-                result["pair"] = pair.Workflow(writer.config.run_directory, writer.plan, ops,
-                                               now=self.now, monotonic=self.monotonic).run(writer.approved_sha256)
+                result["pair"] = workflow()
             except (KeyboardInterrupt, InterruptedError):
                 self.cancelled = True
                 result["failedStep"] = step

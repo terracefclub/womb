@@ -206,7 +206,7 @@ def main(mode, roster=False, ce=False, source_keycloak=False, sessions_ended=Fal
     assert not source_keycloak or ce or mode in ['disabled', 'subject-mismatch', 'audit-unavailable']
     assert mode not in ['subject-mismatch', 'audit-unavailable'] or source_keycloak
     assert not roster or mode in ['create', 'verify']
-    assert not sessions_ended or (mode == 'verify' and source_keycloak)
+    assert not sessions_ended or mode == 'verify'
     info = ROOT.lstat()
     assert stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and info.st_mode & 0o077 == 0
     users = {user['username']: user for user in private_read(ROOT / 'credentials.json')['users']}
@@ -493,13 +493,13 @@ def main(mode, roster=False, ce=False, source_keycloak=False, sessions_ended=Fal
                     # every other login/restart, immediately before removal.
                     retained_session = context(private_read(ROOT / 'alumni-session.json'))
                     if sessions_ended:
-                        # Approving first bindings ends every earlier session.
-                        stage = 'session from before the bindings denied'
+                        # Approving first bindings, or a rollback, ends every earlier session.
+                        stage = 'ended earlier session denied'
                         assert call(retained_session, 'GET', '/users/whoami').status == 401
                     else:
                         stage = 'retained alumni session positive before revocation'
                         whoami(retained_session, 'local-alumni')
-                    if source_keycloak:
+                    if source_keycloak or sessions_ended:
                         whoami(alumni, 'local-alumni')
                         [session] = [cookie for cookie in alumni.cookies(ORIGIN) if cookie['name'] == 'token']
                         private_write(ROOT / SOURCE_ALUMNI_SESSION, {'cookies': [session], 'origins': []})
@@ -546,6 +546,7 @@ def entrypoint():
         assert len(sys.argv) >= 2 and flags in (
             [], ['--roster'], ['--roster', '--ce'], ['--source-keycloak'],
             ['--roster', '--ce', '--source-keycloak'], ['--roster', '--ce', '--source-keycloak', '--sessions-ended'],
+            ['--roster', '--sessions-ended'],
         )
         main(sys.argv[1], roster='--roster' in flags, ce='--ce' in flags, source_keycloak='--source-keycloak' in flags,
              sessions_ended='--sessions-ended' in flags)

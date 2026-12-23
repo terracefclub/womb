@@ -1,6 +1,7 @@
 """Exercise production repository initialization and key-level SFTP on isolated stock Debian."""
 
 import argparse
+from contextlib import contextmanager
 from functools import partial
 import hashlib
 import json
@@ -191,7 +192,9 @@ def initialize_repositories(args, directory, run, expires, pin, writers, readers
     facts["readerConfigsMatch"] = True
 
 
-def exercise(args, directory, module, facts):
+@contextmanager
+def storage_host(args, directory, facts):
+    """Boot the pinned stock image and yield its proven SSH identity, like a leased host."""
     nonce = secrets.token_hex(32)
     stock.private_text(directory / f"{stock.PREFIX}-bootstrap-nonce", nonce + "\n")
     operator = directory / "operator-ed25519"
@@ -205,10 +208,6 @@ def exercise(args, directory, module, facts):
     efi_vars.write_bytes(variables)
     install.checked_process([args.qemu_img, "create", "-f", "qcow2", "-F", "qcow2", "-b", str(args.base),
                              str(overlay), "12G"], 10)
-    writers = {role: directory / f"{role}-writer" for role in ROLES}
-    readers = {role: directory / f"{role}-reader" for role in ROLES}
-    writer_ids = tuple(module.WriterIdentity(role, stock.key(writers[role]).encode()) for role in ROLES)
-    reader_ids = tuple(module.ReadOnlyIdentity(role, stock.key(readers[role]).encode()) for role in ROLES)
     serial = bytearray()
 
     with tempfile.TemporaryDirectory(prefix="terrace-pair-sftp-qmp-", dir="/tmp") as qmp, stock.guest(
@@ -221,8 +220,19 @@ def exercise(args, directory, module, facts):
                     "-o", "HostKeyAlias=" + stock.ALIAS, "-p", str(args.port), f"root@{LOOPBACK}"]
         stock.await_fact(process, 130, lambda: stock.stock_kexec.stock_boot(root_ssh, public, directory))
         stock.require_fixture_ipv4(root_ssh, static=True)
-        stock.private_text(directory / "role-known-hosts", f"[{LOOPBACK}]:{args.port} ssh-ed25519 {public}\n")
         facts["stockPinned"] = True
+        yield operator, public, root_ssh
+    facts["qmpScratchGone"] = not Path(qmp).exists()
+    install.require(facts["qmpScratchGone"] and facts["qemuOff"], "fixture compute or scratch not verified absent")
+
+
+def exercise(args, directory, module, facts):
+    writers = {role: directory / f"{role}-writer" for role in ROLES}
+    readers = {role: directory / f"{role}-reader" for role in ROLES}
+    writer_ids = tuple(module.WriterIdentity(role, stock.key(writers[role]).encode()) for role in ROLES)
+    reader_ids = tuple(module.ReadOnlyIdentity(role, stock.key(readers[role]).encode()) for role in ROLES)
+    with storage_host(args, directory, facts) as (operator, public, root_ssh):
+        stock.private_text(directory / "role-known-hosts", f"[{LOOPBACK}]:{args.port} ssh-ed25519 {public}\n")
         run = stock.FIXTURE_RUN
         expires = int(time.time()) + 600
         pin = f"{LOOPBACK} ssh-ed25519 {public}\n"
@@ -278,18 +288,22 @@ done
                     sftp(args, directory, identity, f"tr-{role}-w-{run[:8]}", "ls /", allowed=False)
             facts["purged"] = True
             facts["adminStillWorks"] = True
-    facts["qmpScratchGone"] = not Path(qmp).exists()
-    install.require(facts["qmpScratchGone"] and facts["qemuOff"], "fixture compute or scratch not verified absent")
+
+
+def add_guest_arguments(parser):
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--base", required=True, type=Path)
+    parser.add_argument("--port", required=True, type=int)
+    for name in ("qemu", "qemu-img", "mkfs-vfat", "mcopy", "ovmf-code", "ovmf-vars", "ssh"):
+        parser.add_argument("--" + name, required=True)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("output", type=Path)
-    parser.add_argument("--base", required=True, type=Path)
+    add_guest_arguments(parser)
     parser.add_argument("--helper", required=True, type=Path)
     parser.add_argument("--helper-sha256", required=True)
-    parser.add_argument("--port", required=True, type=int)
-    for name in ("qemu", "qemu-img", "mkfs-vfat", "mcopy", "ovmf-code", "ovmf-vars", "ssh", "sftp", "restic"):
+    for name in ("sftp", "restic"):
         parser.add_argument("--" + name, required=True)
     args = parser.parse_args()
     facts = {"stage": "inputs"}

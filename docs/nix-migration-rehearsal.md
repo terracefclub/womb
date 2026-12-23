@@ -27,23 +27,17 @@ three candidates and one driver first. A cold build exceeds the 20 minute limit
 on the driver build inside the run.
 
 ```sh
-export PATH="/run/wrappers/bin:$PATH"
-roots=$HOME/terrace-work/nix-migration-roots
-mkdir -p "$roots"
-direnv exec . nix build --impure -j 2 --cores 10 -f platform/vaultwarden/web-source.nix -o "$roots/webvault"
-direnv exec . nix build --impure -j 2 --cores 10 -f platform/windmill/source image -o "$roots/windmill"
-direnv exec . nix build --impure -j 2 --cores 10 -f platform/documenso/source image -o "$roots/documenso"
-direnv exec . nix build --impure -j 2 --cores 10 -f platform/nix-migration-check.nix driver -o "$roots/driver" \
-  --argstr runId 00000000000000000000000000000000 --argstr tfcSource $HOME/terrace-work/website-bundle-d3a7ba3
+export PATH="/run/wrappers/bin:$PATH" BUILD_LOCK=$HOME/.falcon-heavy.lock
+direnv exec . ./platform/nix-migration-prewarm $HOME/terrace-work/nix-migration-roots $HOME/terrace-work/website-bundle-d3a7ba3
 
 install -d -m 0700 $HOME/work/terrace-rehearsal/nix-migration
-direnv exec . env BUILD_LOCK=$HOME/.falcon-heavy.lock ./platform/nix-migration-rehearsal \
+direnv exec . ./platform/nix-migration-rehearsal \
   --output $HOME/work/terrace-rehearsal/nix-migration \
   --tfcSource $HOME/terrace-work/website-bundle-d3a7ba3
 ```
 
-Take the shared lock for these builds. The rehearsal takes it itself,
-so do not wrap that command in the same lock. It refuses to start with less
+Both commands take the shared lock themselves, so do not wrap them in it.
+The rehearsal refuses to start with less
 than 100 GB free. When the run ends, pass or fail, it purges the guest disks
 once every guest is off. If a guest survives, or the controller is killed, use
 the [failed-run purge](full-rehearsal.md). The final message does not say that
@@ -53,6 +47,25 @@ private. A failed run adds bounded guest logs and masked screenshots under
 
 The run needs passwordless sudo for one transient system unit and about 40
 minutes after the builds. The guests use up to 17 GB of memory.
+
+### With a separate off-site host
+
+`nix-migration-local-offsite` runs the same rehearsal against a stock Debian
+guest that is not part of the test network. It boots the image that the leased
+storage host uses, proves its SSH host key, and creates the restricted accounts
+with the [SFTP host adapter](production-pair-sftp-host.md). The application
+guests reach it through the builder's loopback. Afterwards the read-only account
+lists the snapshots, and the accounts, keys and repository are purged.
+
+Download the [pinned Debian image](cloud-rescue-install.md#the-offline-stock-to-ram-proof)
+first. The command checks its digest.
+
+```sh
+install -d -m 0700 "$private_output"
+direnv exec . ./platform/nix-migration-local-offsite "$debian_image" "$private_output" 24022 \
+  --output $HOME/work/terrace-rehearsal/nix-migration \
+  --tfcSource $HOME/terrace-work/website-bundle-d3a7ba3
+```
 
 ## What it does
 
@@ -72,8 +85,11 @@ the backup account.
 4. Take a second snapshot. Destroy the original guest and its disk, boot an
    empty one, restore from SFTP and repeat the checks.
 5. Take a safety snapshot. Restore the held snapshot, return Windmill to it,
-   activate the published artifacts and repeat the checks. Each round also
-   requires that no sign-in code reached the gateway journal. Remove one approval
+   end every restored Windmill session, activate the published artifacts and
+   repeat the checks. Each round also requires that no sign-in code reached the
+   gateway journal. Before the first sign-in on each
+   application guest, the real gateway logs one planted code, and every check
+   must find it. Remove one approval
    and require that its old session and a new sign-in both fail.
 6. Back up again and require that the held snapshot survived retention.
 
@@ -111,61 +127,77 @@ ends existing Windmill sessions, so each person signs in again after the
 migration.
 
 Restoring the pre-migration Windmill database on rollback also restores its
-sessions and tokens. One that was ended or revoked after the snapshot works
-again until it expires. After a real rollback, revoke them again and have each
-person sign in.
+sessions and tokens, including ones that were ended or revoked later. With
+Windmill still stopped, end them all before the first start:
+
+```sh
+terrace-windmill-end-sessions
+```
+
+It refuses to run while the server or worker runs. Everyone signs in again,
+and API tokens must be issued again. The rehearsal requires the restored
+snapshot to hold a session, runs this command, and then requires that session to
+be denied. Do the same after any restore of an older Windmill database.
 
 ## Cloud leg
 
-Not run. It needs a new owner approval for a disposable Hetzner lease. The
-smallest useful leg moves only the backup target off the builder: one storage
-host in Helsinki, with the application guests still on the builder. Approval
-must cover one CPX22 server, one IPv4 address, one firewall and one SSH key in
-the dedicated project, for one lease window with teardown.
+Not run. It needs one owner approval for one disposable Hetzner lease: one CPX22
+server, one IPv4 address, one firewall and one SSH key in Helsinki, for at most
+six hours, with teardown. Only the backup target leaves the builder. The
+application guests stay there.
 
-1. Acquire the host with the [storage lease](production-pair-storage-lease.md)
-   and create its accounts with the [SFTP host adapter](production-pair-sftp-host.md).
-   The adapter is a library without a command, so this step needs a short
-   reviewed caller that supplies the app and relay public keys.
-   Its firewall admits only the builder's reviewed address.
-   The lease was written for a pair and its plan names a pair window. Using it
-   for storage alone has not been exercised, so review that plan first.
-2. Write a mode 0600 target file. `hostKey` is the key pinned by the lease and
-   `identityFile` is the mode 0600 producer key of the app account.
+Run this from a Mac checkout of the reviewed commit:
 
-   ```json
-   {"host": "IPV4", "port": 22, "user": "tr-app-w-RUN8", "repository": "repository/app",
-    "hostKey": "ssh-ed25519 KEY", "identityFile": "/absolute/private/producer-app"}
-   ```
+```sh
+direnv exec . python3 -B infra/cloud/rehearsal_storage_launch.py \
+  --builder tristan@BUILDER --identity ~/.ssh/BUILDER_KEY --known-hosts ~/.ssh/known_hosts \
+  --root /home/tristan/work/terrace-rehearsal --tfc-source /home/tristan/terrace-work/website-bundle-d3a7ba3 \
+  --lock /home/tristan/.falcon-heavy.lock --revision "$(git rev-parse HEAD)" --workspace "$new_private_directory" \
+  --owner-approved-lease --builder-cidr BUILDER_PUBLIC_IPV4/32 --credential-file "$provider_token_file"
+```
 
-3. Run the same rehearsal against it.
+Leave out the last line to prepare the builder only. That reads no credential
+and contacts no provider. With it, the command:
 
-   ```sh
-   direnv exec . env BUILD_LOCK=$HOME/.falcon-heavy.lock ./platform/nix-migration-rehearsal \
-     --output $HOME/work/terrace-rehearsal/nix-migration \
-     --tfcSource $HOME/terrace-work/website-bundle-d3a7ba3 \
-     --offsiteStore /absolute/private/offsite-store.json
-   ```
+1. sends the reviewed commit to the builder, creates run-scoped keys and builds
+   the candidates before any lease exists
+2. reads the provider inventory as the baseline, then checks and signs each
+   create-only preview on the Mac with a key made for this run
+3. acquires the host through the [storage lease](production-pair-storage-lease.md),
+   whose expiry timer deletes it if the run is lost
+4. creates the restricted accounts, runs the rehearsal and lists the snapshots
+   through the read-only account
+5. purges the repository, deletes the host and requires the provider inventory to
+   equal the baseline.
 
-4. Purge the synthetic repository, close the lease and verify the provider
-   inventory equals its baseline.
+The lease contract names an application pair. Here that window only bounds the
+rehearsal. A lease must end before 22:25 UTC, so start between 03:45 and 16:10
+UTC. Keep the Mac awake and online for the whole run, for example with
+`caffeinate -i`. The builder ends the run and deletes the host after 60 seconds
+without contact, which wastes the lease.
+
+After a failure, read `result.json` in the workspace before retrying. The
+command removes the provider token from the builder once the lease is closed.
+Otherwise it prints the path of the token that remains, because the expiry
+timer may still need it.
 
 This proves off-site recovery only. Running the applications on cloud hosts
 is a separate lease and needs its own plan.
 
 ## Result
 
-2026-12-22, synthetic data, commit `05b5eab` before squash: 46 steps passed on the
-builder with the recovery store on a second guest, and every guest disk was
-purged. For `--offsiteStore`, unit tests cover only the target file checks. The
-connection and the guest wiring for an external store have never run.
+Synthetic data on one builder. Commits are from before the squash.
+
+| Run | Recovery store | Commit | Outcome |
+| --- | --- | --- | --- |
+| `eb6034b5`, 2026-12-23 | Second test guest | `ddf9f1f`, on the 2026-12-16 nixpkgs revision | 46 steps passed in 2,235 s |
+| `965995af`, 2026-12-22 | Separate stock Debian host on the builder | `8b022f2`, on the previous nixpkgs revision and without the planted code on the replacement guest | 46 steps passed in 2,346 s, 2 snapshots read back |
+
+Both runs purged every guest disk. The second also purged its accounts, keys and
+repository. The launcher has prepared a builder without a lease. Its leased part
+has only unit tests.
 
 ## Limits
-
-The gateway log check counts lines with a sign-in code and has no positive
-control in the run. The referrer policy check is the stronger guard. The private
-backend check shows that the client cannot connect, not which layer refuses:
-for ports 18001, 18002 and 18222 it may be the guest firewall alone.
 
 The guests share one builder and one virtual network. This does not show a
 provider install, a different site, public DNS or certificates, real data, or

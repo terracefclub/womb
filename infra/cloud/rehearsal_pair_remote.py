@@ -27,7 +27,19 @@ def connect(argv, operator, prepared, log, *, note=lambda event: None):
         },
         "prepared": prepared,
     }
-    end = time.monotonic() + max(0, plan.expires_at - time.time()) + 1000
+    final = converse(argv, request, observer, plan.expires_at, log, note=note)
+    require(
+        final["storageRun"] == plan.run
+        and final["run"] == plan.pair_run
+        and (final["status"] != "passed" or observer.index == len(channel.EVENTS)),
+        "incomplete or unbound live result",
+    )
+    return final
+
+
+def converse(argv, request, observer, expires_at, log, *, note=lambda event: None):
+    """Send one request, answer its signed reviews and return the final frame."""
+    end = time.monotonic() + max(0, expires_at - time.time()) + 1000
     with os.fdopen(os.open(log, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as errors:
         process = subprocess.Popen(
             argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, bufsize=0, start_new_session=True
@@ -71,12 +83,6 @@ def connect(argv, operator, prepared, log, *, note=lambda event: None):
                 response = observer.respond(frame)
                 write(channel.encode(response))
                 note(frame["event"])
-            require(
-                final["storageRun"] == plan.run
-                and final["run"] == plan.pair_run
-                and (final["status"] != "passed" or observer.index == len(channel.EVENTS)),
-                "incomplete or unbound live result",
-            )
         finally:
             stopped.set()
             if started:
