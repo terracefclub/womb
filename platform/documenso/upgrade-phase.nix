@@ -122,7 +122,7 @@ in {
             documents.succeed("systemctl stop terrace-documenso-bootstrap.service terrace-documenso-migrate.service terrace-documenso-database.service", timeout=90)
             documents.succeed(PG + shlex.quote("ALTER DATABASE terrace_documenso RENAME TO terrace_documenso_upgraded"))
             documents.succeed(f"cat {dump} | runuser -u postgres -- pg_restore -w -e --create -d postgres >/dev/null 2>&1", timeout=120)
-            switch_runtime("/run/booted-system", UPGRADE_DIGEST)
+            switch_runtime("/run/booted-system", PREVIOUS_DIGEST)
             assert new_schema() == "f"
             assert database_fixture() == before
             start()

@@ -213,9 +213,11 @@
         "platform/documenso/image.nix": [
           "pkgs.dockerTools.pullImage",
           "inherit (pin) imageName imageDigest sha256",
-          "builtins.readFile ./image.json"
+          "pinFile ? ./image.json",
+          "builtins.readFile pinFile"
         ],
         "platform/documenso.nix": [
+          "default = ./documenso/image.json",
           "import ./documenso/image.nix"
         ]
       },

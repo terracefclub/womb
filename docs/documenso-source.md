@@ -23,7 +23,7 @@ downgrade. `master`, `staging` and `staging-next` carried the same SQLite
 
 SQLite is the one package ahead of nixpkgs. Its
 [command-line shell flaw, CVE-2026-119586](https://www.vulncheck.com/advisories/sqlite-cli-through-3.54.1-command-injection-via-recover-output),
-covers releases through 3.54.1. The overlay builds 3.55.0 for the three runtime
+covers releases through 3.54.1. The overlay builds 3.55.0 for the four runtime
 consumers (Documenso, Node, OpenSlide and the Prisma engines). Drop it when the pin
 reaches 3.55.0.
 
@@ -233,7 +233,9 @@ table. It then signs in again, verifies the signed document and repeats the
 offboarded account's OIDC denial. To roll back it restores the pre-upgrade copy
 from the SFTP guest with `terrace-backup-restore`, loads that dump into a fresh
 database, switches back to 2.21.0, and repeats the sign-in, signature and
-denial checks against the old schema. All data is synthetic.
+denial checks against the old schema. All data is synthetic. A switch from the
+published 2.21.1 image to the source image, with no schema change, is not
+exercised.
 
 ## Security review before promotion
 
