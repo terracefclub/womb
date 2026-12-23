@@ -634,8 +634,8 @@ in {
         acme.succeed(unblock)
         # The first run could not register; the retry must register afresh, not "recover" it.
         relay.succeed("terrace-tls renew", timeout=300)
-        log = relay.succeed("journalctl -u " + order(RELAY) + " -o cat --no-pager")
-        ok("Registering the account" in log and "accountDoesNotExist" not in log, "relay: the retry registers the account afresh, not recovering a never-registered one")
+        order_log = relay.succeed("journalctl -u " + order(RELAY) + " -o cat --no-pager")
+        ok("Registering the account" in order_log and "accountDoesNotExist" not in order_log, "relay: the retry registers the account afresh, not recovering a never-registered one")
         issued(relay, RELAY)
         relay_cert = fingerprint(relay, live(RELAY) + "/cert.pem")
         relay.wait_until_succeeds(f"test \"$(echo | openssl s_client -connect 127.0.0.1:443 -servername {RELAY} 2>/dev/null | openssl x509 -noout -fingerprint -sha256)\" = " + shlex.quote(relay_cert), timeout=60)
