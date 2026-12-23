@@ -33,11 +33,15 @@ retained eight High and one Critical. The [glibc](documenso-source.md#glibc-prov
 and SQLite package versions require source review. Preserve these findings
 and the published runtime pin.
 
-### Release gate on 2026-12-22
+### Release gate on 2026-12-23
 
-Archive `4cf3a61af7d9`, which adds the account handlers, was scanned with the
-December 22 database. The install, Keycloak and upgrade guests passed on the
-same archive. The archive had one High finding. The closure had one Critical and eight High.
+Archive `7b15e23fe234` was scanned with the December 22 Grype database and the
+December 23 Trivy database. The Trivy source, ELF and image checks passed. Trivy
+found no Critical or High in any source inventory. In Grype, the archive had one High finding
+and the closure had one Critical and eight High. The
+[raw scan output](evidence/windmill-audit-2026-12-23.tar.xz) has the builder's home
+directory replaced with `/home/builder`, so report digests recorded inside it
+do not match the four edited files.
 Source review of the nine distinct advisories found six already fixed in the
 shipped glibc. The SQLite advisory affects its command-line shell, which is not
 shipped. The other two are old glibc reports that its maintainers do not treat
@@ -51,9 +55,18 @@ direnv exec . python3 tools/closure-release-gate.py --audit "$private/new-closur
   --exceptions platform/windmill/source/vulnerability-exceptions.json
 ```
 
-The gate covers Critical and High only. Medium and Low findings remain in Python
-3.12, whose listed fixes are in newer Python lines, and in the `rsa` crate, whose
-fix is in 0.10.0.
+The gate covers Critical and High only. These Medium and Low findings remain:
+
+| Where | Finding | Reason |
+| --- | --- | --- |
+| Image | Python 3.12.16 | Listed fixes are only in 3.13 or later. |
+| Image | `rsa` 0.9.10 in the bundled `uv` | The latest `uv` still uses it. Windmill itself uses 0.10.0. |
+| Image | `magic-crypt` 3.1.13, SQLite CVE-2026-152923 | No fixed release. |
+| Image | `flock` 0.4.0 | Reports match by name; the first fixed version listed, 3.0.0.4112, belongs to another product. |
+| Cargo lock only | `jsonwebtoken`, `opentelemetry_sdk`, `thrift`, `lru`, `rand`, `rsa` 0.9.10 | Not in the compiled binary's crate list. |
+| Editor parser lock | `rsa`, `lru`, `magic-crypt` | Separate WebAssembly lock; not checked against the compiled modules. |
+| Frontend | `quill` 2.0.3 | No fixed release. |
+| Code generator | `@hey-api/openapi-ts` 0.43.2 | Build-time only; the fix is a jump to 0.97.3. |
 
 ## Build the candidate
 
