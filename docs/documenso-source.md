@@ -24,7 +24,7 @@ downgrade. `master`, `staging` and `staging-next` carried the same SQLite
 SQLite is the one package ahead of nixpkgs. Its
 [command-line shell flaw, CVE-2026-119586](https://www.vulncheck.com/advisories/sqlite-cli-through-3.54.1-command-injection-via-recover-output),
 covers releases through 3.54.1. The overlay builds 3.55.0 for the three runtime
-consumers (Node, OpenSlide and the Prisma engines). Drop it when the pin
+consumers (Documenso, Node, OpenSlide and the Prisma engines). Drop it when the pin
 reaches 3.55.0.
 
 The [graphics overlay](../platform/documenso/source/graphics.nix) pins

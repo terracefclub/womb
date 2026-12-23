@@ -19,6 +19,7 @@ final: prev: let
       patches = [];
     });
 in {
+  documenso = prev.documenso.override {sqlite = sqliteRuntime;};
   nodejs-slim_26 = prev.nodejs-slim_26.override {sqlite = sqliteRuntime;};
   openslide = prev.openslide.override {sqlite = sqliteRuntime;};
   prisma-engines_6 = prev.prisma-engines_6.override {sqlite = sqliteRuntime;};

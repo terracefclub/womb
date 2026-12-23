@@ -152,14 +152,16 @@ let
     libc
     patch
     ;
-  # `patch` takes the derivations themselves: builtins.storePath would force
-  # impure evaluation.
-  app = patch unpatched;
-  runtimePrisma = patch prismaEngines;
+  # Use the original store paths even when another tool also references the
+  # same package: each path then gets exactly one replacement. readFile keeps
+  # the path's context, so this needs no impure builtins.storePath.
+  runtimePath = drv: patch (builtins.readFile (pkgs.writeText "documenso-path" (toString drv)));
+  app = runtimePath unpatched;
+  runtimePrisma = runtimePath prismaEngines;
   engines = enginePaths runtimePrisma;
-  node = "${patch nodeRuntime}/bin/node";
+  node = "${runtimePath nodeRuntime}/bin/node";
   inputs = [nodeRuntime pkgs.bash pkgs.coreutils pkgs.openssl];
-  commands = map patch inputs;
+  commands = map runtimePath inputs;
   data = [pkgs.cacert pkgs.freefont_ttf];
   runtime = commands ++ data;
   inventory = paths:
