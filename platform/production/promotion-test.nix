@@ -407,7 +407,7 @@ in {
         system = machine.succeed("readlink -e /run/current-system").strip()
         probe = shlex.join(["timeout", "--kill-after=5", "15", "bash", "/etc/terrace-drill-hold", boot, system])
         ok_refused(machine, probe, role + ": active target prevents a retirement witness")
-        timers = BACKUP_HELD + (["terrace-identity-health.timer"] if role == "app" else [])
+        timers = BACKUP_HELD + (["terrace-identity-health.timer", "terrace-identity-temporary-admin-check.timer"] if role == "app" else [])
         stop = ["terrace-production.target", *timers]
         if role == "relay":
             stop.extend(["headscale.service", "nginx.service"])
