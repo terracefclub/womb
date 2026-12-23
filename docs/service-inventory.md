@@ -103,8 +103,9 @@ Application recovery and remote storage integrity need separate proof.
 
 ## Vulnerability scan and VM test gate
 
-`.github/workflows/services.yml` runs on changes under `platform/`,
-`infra/nixos/` and `tools/`: the VM tests that need no private input
+`.github/workflows/services.yml` runs on every pull request (no path filter, so
+its checks always report) and on `trunk` pushes that change `platform/`,
+`infra/nixos/` or `tools/`: the VM tests that need no private input
 (`single-node`, `relay`, `backup`, `demos`, `identity`, `identity-restore` and
 the host monitor), the production profile evaluation and the build tool tests.
 It scans every deployed service closure on those pull requests and pushes,
