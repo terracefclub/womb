@@ -46,6 +46,15 @@
         inherit pkgs;
         module = self.nixosModules.relay;
       });
+      relay-peers = pkgs.testers.runNixOSTest (import ./relay-peers-test.nix {
+        inherit pkgs;
+        module = self.nixosModules.relay;
+      });
+      identity-upgrade = pkgs.testers.runNixOSTest (import ./identity-upgrade-test.nix {
+        inherit pkgs;
+        module = self.nixosModules.identity;
+      });
+      vaultwarden-upgrade = pkgs.testers.runNixOSTest (import ./vaultwarden-upgrade-test.nix {inherit pkgs;});
       backup = pkgs.testers.runNixOSTest (import ./backup-test.nix {
         inherit pkgs;
         module = self.nixosModules.backup;

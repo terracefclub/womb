@@ -46,6 +46,12 @@ The separate [identity recovery drill](../docs/identity-recovery.md),
 signing-key continuity on a disposable recovery guest using the existing encrypted
 backup/restore tooling; production/off-site recovery remains unverified.
 
+Before moving the nixpkgs lock, `platform/check identity-upgrade` and
+`platform/check vaultwarden-upgrade` upgrade from the previous lock's packages
+(`previous-nixpkgs.nix`, to be moved forward with each update), then roll back by
+restoring the pre-upgrade dump. `platform/check relay-peers` joins two Tailscale
+clients through the relay module and reaches a peer.
+
 The optional [Documenso module](../docs/documenso-host.md) pins an official
 patched image, uses a separate native PostgreSQL database and explicit offline
 migrations/approved-account bootstrap. It is default off; functional OIDC,

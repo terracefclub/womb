@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [single-node, relay, backup, demos, identity, identity-restore]
+        check: [single-node, relay, backup, demos, identity, identity-restore, relay-peers, identity-upgrade, vaultwarden-upgrade]
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
