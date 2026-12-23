@@ -18,8 +18,9 @@ tools/build-farm --env CHECK_TIMEOUT=7200 --env CHECK_BUILD_TIMEOUT=3600 \
   user@host-b -- platform/production-tls-check
 ```
 
-Run it from the worktree under test. It refuses uncommitted changes, pushes
-`HEAD` to a new directory under `~/terrace-work` on the builder, runs the
+Run it from the worktree under test. It refuses uncommitted changes, sends
+`HEAD` as a `git bundle` over SSH (no push, so no hook is skipped) to a new
+directory under `~/terrace-work` on the builder, runs the
 command there with `BUILD_LOCK` set, and removes that directory afterwards
 (`--keep`, or a lost SSH connection, leaves it for diagnosis; stop its `git fsmonitor--daemon` before
 removing it). The exit status is the command's.

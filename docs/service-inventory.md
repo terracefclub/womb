@@ -103,8 +103,9 @@ Application recovery and remote storage integrity need separate proof.
 
 ## Vulnerability scan and VM test gate
 
-`.github/workflows/services.yml` runs on changes under `platform/`,
-`infra/nixos/` and `tools/`: the VM tests that need no private input
+`.github/workflows/services.yml` runs on every pull request (no path filter, so
+its checks always report) and on `trunk` pushes that change `platform/`,
+`infra/nixos/` or `tools/`: the VM tests that need no private input
 (`single-node`, `relay`, `backup`, `demos`, `identity`, `identity-restore` and
 the host monitor), the production profile evaluation and the build tool tests.
 It scans every deployed service closure on those pull requests and pushes,
@@ -113,7 +114,8 @@ fails the next run until it is fixed or triaged. Windmill and Documenso keep
 their own source audits.
 
 `tools/service-closures.nix` names one root per service from the platform lock
-and the module recipes. `tools/service-scan.py` runs the
+and the module recipes, with the
+[patched libraries](evidence/exceptions-audit-2026-12-23.md) the modules deploy. `tools/service-scan.py` runs the
 [closure audit](closure-sbom-audit.md) on each root and judges it with the
 [release gate](closure-sbom-audit.md#release-gate-and-exceptions): every Critical
 or High finding needs its own entry in

@@ -1,0 +1,88 @@
+# Vulnerability exceptions audit, 2026-12-23
+
+Every excepted advisory in `platform/vulnerability-exceptions/`,
+`platform/windmill/source/vulnerability-exceptions.json` and
+`platform/documenso/source/exceptions.json` was checked again: 54 distinct
+advisories. Checked against the CVE records, upstream and Debian, and these
+nixpkgs heads: `nixos-unstable` 23bf328 (the platform lock), `master` 8b923b8,
+`staging-next` e4e23a5, `staging` ca43628, `nixos-26.11` 1fbe61b and
+`staging-26.11` a4d631c.
+
+No expiry date changed and no entry was added.
+
+## Verdicts
+
+| Advisory | Package (services) | Verdict | Evidence |
+| --- | --- | --- | --- |
+| CVE-2026-129515, -131913, -133557, -133569 | unbound 1.26.2 (ffmpeg ×2, frigate, home-assistant, nginx-frigate, podman) | **Fixed, entries removed** (1.26.3) | [security-fixes](../../platform/security-fixes/default.nix); 24 entries gone |
+| CVE-2022-33065 | libsndfile 1.2.2 (ffmpeg ×2, frigate, home-assistant, nginx-frigate) | **Patched**, entry kept: version unchanged | Debian 1.2.2-2 fix; nixpkgs had one part only |
+| CVE-2025-52194 | libsndfile (same) | **Patched**, entry kept | upstream 7ff854d1e0bd |
+| CVE-2026-116741 | speex 1.2.1 (same) | **Patched**, entry kept | upstream 09b569d1b437; NixOS/nixpkgs#603434 open |
+| CVE-2026-16554, -67215, -67216 | cjson 1.7.19 (same) | **Patched**, entries kept | Debian 1.7.19-4; NixOS/nixpkgs#603416 open |
+| CVE-2026-136270, -146837, -146838 | glibc 2.44-79 (17 services) | **Fixable, not applied**, expires 2027-01-12 | glibc 2.44-109 is in `staging` only (NixOS/nixpkgs#605053); see below |
+| CVE-2026-107493, -107494, -107496, -121482, -124709, -84786, -88823, -95691, -95692 | openssl 3.5.9 (13 services) | **Fixable only by rebuilding**, expires 2027-01-12 | 3.5.10 is in `staging-next`, `staging` and `staging-26.11`; not in `master` or a channel |
+| CVE-2026-0861, -19499, -84243 | glibc (17 services) | Already fixed or out of range | sourceware advisories: fixed by 2.44-77 or earlier; 0861 ends at 2.42 |
+| CVE-2019-1010022, -1010023 | glibc (17 services) | No fix exists | disputed upstream; open and "unimportant" in Debian |
+| CVE-2025-32990, CVE-2026-33845, -3833 | gnutls 3.8.14 | Already fixed | 3.8.14 NEWS lists them under 3.8.10 and 3.8.13 |
+| CVE-2026-7598, -55199, -55200, -58050, -58051, -66032 to -66035 | libssh2 1.11.1 | Already patched | each patch is in the pinned `libssh2/package.nix` |
+| CVE-2026-37555 | libsndfile | Already patched | pinned nixpkgs patch |
+| CVE-2026-59850 | libssh 0.12.2 | Already fixed | fixed in 0.12.1 |
+| CVE-2026-119586 | sqlite 3.54.1 | Already patched; Windmill also lacks the shell | pinned patches |
+| CVE-2026-113679 | harfbuzz 14.5.1 | Not built | no `hb_wasm` or `wasm_runtime` string in the closure libraries |
+| CVE-2026-119170 | python 3.14.10 | Not reachable (FIPS mode only) | no `fips.so` in the scanned closures |
+| CVE-2025-7425 | libxslt 1.1.45 | Mitigated in libxml2 2.15.4; libxslt has no fix | libxml2 `tree.c` removes IDs by `cur->id`; closure links 2.15.4 |
+| CVE-2021-4048 | lapack-3 wrapper | Not affected | wraps openblas 0.3.33; fixed in 0.3.18 |
+| CVE-2022-2989 | podman 6.2.1 | Already fixed | upstream 5c7f28336171 is in v6.2.1 |
+| CVE-2017-12159 | keycloak 26.8.3 | Already fixed | upstream 9b75b603e3a5 is in 26.8.3 |
+| CVE-2008-3844 | openssh 10.6p2 | Different product | trojaned Red Hat packages of 2008 |
+| CVE-2026-3497 | openssh | Not affected | distribution GSSAPI patch, not applied |
+| CVE-2023-51767 | openssh | No fix exists | disputed by the supplier |
+| GHSA-5x78-73v4-xg6w | postgres-protocol 0.6.8 (Documenso) | Already backported | `prisma-postgres-scram.patch` |
+| GHSA-mrhx-c7xc-m3w5 | zod 3.25.76 (Documenso) | Backported; only 4.x has a release | `npm-zod-v3-bounds.patch` |
+| GHSA-hpcx-3pw8-g3j2 | telemetry 0.1.0 (Documenso) | Name collision | Prisma in-tree crate, not crates.io |
+
+Documenso and Windmill already apply the newer glibc series through
+`platform/glibc-244.nix`, so their glibc entries stay as "fixed".
+
+## Entry counts
+
+| File | Before | After |
+| --- | --- | --- |
+| ffmpeg-frigate, ffmpeg-go2rtc | 33 each | 29 each |
+| frigate | 46 | 42 |
+| home-assistant | 36 | 32 |
+| nginx-frigate | 34 | 30 |
+| podman | 35 | 31 |
+| every other file, Windmill (9) and Documenso (11) | unchanged | unchanged |
+
+Platform files total 414 before and 390 after.
+
+## How the fixes apply
+
+`platform/security-fixes` builds only the four libraries and rewrites their
+dependents with `replaceDependencies`, on deployed systems (demos, Documenso,
+Windmill) and on the scanned roots. Versions are read from the closure before
+the rewrite (`--before-rewrite-root`); `--renamed` covers unbound's new name.
+The asserts stop the build when a pinned version moves.
+
+Scan comparison with one Grype database: the six affected closures lose the
+four advisories above and seven lower-severity unbound ones, and gain none.
+
+libsndfile, cjson and speex tests are off in nixpkgs. Run once with them on:
+cjson 19 of 19 and speex passed; libsndfile passed with Debian's
+`disable_sdlcomp_test_short_opus.patch`, a test that also fails unpatched.
+
+## Before 2027-01-12
+
+The gate fails closed on that date for 12 advisories.
+
+- **openssl (9).** Needs a `nixos-unstable` revision with openssl 3.5.10 or
+  later: bump `platform/flake.lock`, drop what the new revision carries from
+  `security-fixes`, rescan every closure, rerun the VM tests, remove the
+  entries. The `staging-next` merge has no date. If it has not reached the
+  channel by about 2027-01-05, the owner chooses between a full rebuild with an
+  openssl override and a reviewed renewal. The `replaceDependencies` route
+  does not work: the name `openssl-3.5.10` is longer than `openssl-3.5.9`.
+- **glibc (3).** `staging-next` has 2.44-94, which lacks these fixes. Either
+  graft `platform/glibc-244.nix` into every platform closure (rewrites every
+  store path, so every VM test needs a rerun) or renew after review.
