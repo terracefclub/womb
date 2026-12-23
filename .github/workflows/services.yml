@@ -52,6 +52,50 @@ jobs:
         run: nix eval --raw --impure --file infra/nixos/production-eval-check.nix
       - name: Run the host monitoring VM test
         run: cd platform && nix build --no-link --impure -L -f monitor-check.nix
+      - name: Check that monitoring covers every service
+        run: nix eval --raw --impure --file platform/service-coverage-check.nix
+      - name: Run the silent-host observer VM test
+        run: cd platform && nix build --no-link --impure -L -f monitor-observer-check.nix
+  monitor-services:
+    name: monitor-services-${{ matrix.check }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [single-node, relay, identity, demos]
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          enable_kvm: true
+          extra_nix_config: |
+            system-features = nixos-test benchmark big-parallel kvm
+      - name: Prove the alerts against the running services
+        run: cd platform && nix build --no-link --impure -L -f monitor-services-check.nix ${{ matrix.check }}
+  monitor-services-weekly:
+    name: monitor-services-${{ matrix.check }}
+    # These compile more, so they run weekly and on demand only.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [vaultwarden, documenso]
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          enable_kvm: true
+          extra_nix_config: |
+            system-features = nixos-test benchmark big-parallel kvm
+      - name: Prove the alerts against the running services
+        run: cd platform && nix build --no-link --impure -L -f monitor-services-check.nix ${{ matrix.check }}
   build-tools:
     name: build-tools
     runs-on: ubuntu-24.04
