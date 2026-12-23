@@ -1,80 +1,45 @@
 #!/usr/bin/env python3
-"""Scan every deployed service closure with Grype and apply the vulnerability gate.
+"""Scan every deployed service closure with Grype and apply the release gate.
 
-The gate fails on any finding with a listed fix, and on any Critical or High
-finding, unless platform/vulnerability-exceptions.json names that service,
-advisory and package with an unexpired date.
+Each closure audit is judged by tools/closure-release-gate.py against that
+service's file in platform/vulnerability-exceptions/: every Critical or High
+finding needs its own unexpired exception, and an entry that no longer matches
+anything fails too. Lower severities are reported in the audit and do not block.
 """
 import argparse
 import datetime
 import json
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 NIX_FILE = ROOT / "tools/service-closures.nix"
-EXCEPTIONS = ROOT / "platform/vulnerability-exceptions.json"
-MAX_DAYS = 60
-SERIOUS = ("CRITICAL", "HIGH")
+EXCEPTIONS = ROOT / "platform/vulnerability-exceptions"
+GATE = runpy.run_path(str(ROOT / "tools/closure-release-gate.py"))
 # Versionless local wrappers, hooks and model data: no advisory can name them.
 UNVERSIONED = {
     "podman": ["podman-helper-binary-wrapper"],
     "frigate": ["coco_91cl_bkgr.txt", "expand-response-params", "ssdlite_mobiledet_coco_qat_postprocess.tflite",
                 "ssdlite_mobiledet_coco_qat_postprocess_edgetpu.tflite", "strip.sh"],
 }
-FIELDS = {"service", "id", "package", "version", "reason", "owner", "expires"}
 
 
-def load_exceptions(path, today):
-    """Return the set of accepted (service, id, package, version) keys."""
-    document = json.loads(path.read_text())
-    if document.get("schemaVersion") != 1 or not isinstance(document.get("exceptions"), list):
-        raise ValueError("unsupported exception file")
-    accepted = set()
-    for entry in document["exceptions"]:
-        if set(entry) != FIELDS or not all(isinstance(v, str) and v.strip() for v in entry.values()):
-            raise ValueError("an exception needs exactly: " + ", ".join(sorted(FIELDS)))
-        if "*" in "".join(entry[k] for k in ("service", "id", "package", "version")):
-            raise ValueError("blanket exceptions are not allowed")
-        expires = datetime.date.fromisoformat(entry["expires"])
-        if (expires - today).days > MAX_DAYS:
-            raise ValueError(f"{entry['id']}: expiry is more than {MAX_DAYS} days away")
-        if expires >= today:
-            accepted.add((entry["service"], entry["id"], entry["package"], entry["version"]))
-    return accepted
+def evaluate(service, directory, today, exceptions=EXCEPTIONS):
+    """Judge one completed closure audit with that service's exception file."""
+    return GATE["judge"](directory, exceptions / f"{service}.json", today, closure_only=True)
 
 
-def findings(report):
-    """Unique (id, package, version) -> {severity, fix} from a Grype report."""
-    if report.get("ignoredMatches") not in (None, []):
-        raise ValueError("the report has suppressed matches")
-    order = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "NEGLIGIBLE", "UNKNOWN")
-    unique = {}
-    for match in report["matches"]:
-        vulnerability, artifact = match["vulnerability"], match["artifact"]
-        key = vulnerability["id"], artifact["name"], artifact["version"]
-        entry = unique.setdefault(key, {"severity": "UNKNOWN", "fix": []})
-        entry["severity"] = min(entry["severity"], vulnerability["severity"].upper(), key=order.index)
-        entry["fix"] = sorted(set(entry["fix"]) | set(vulnerability.get("fix", {}).get("versions") or []))
-    return unique
-
-
-def evaluate(service, report, accepted):
-    counts = {"total": 0, "serious": 0, "fixable": 0, "excepted": 0}
-    failing = []
-    for (advisory, package, version), entry in sorted(findings(report).items()):
-        serious = entry["severity"] in SERIOUS
-        counts["total"] += 1
-        counts["serious"] += serious
-        counts["fixable"] += bool(entry["fix"])
-        if not (serious or entry["fix"]):
-            continue
-        if (service, advisory, package, version) in accepted:
-            counts["excepted"] += 1
-        else:
-            failing.append({"id": advisory, "package": package, "version": version, **entry})
-    return counts, failing
+def describe(service, verdict):
+    scope = verdict["scopes"]["closure"]
+    lines = [f"{service}: " + ("pass" if verdict["passed"] else "BLOCKED")
+             + f" critical={scope['findings']['CRITICAL']} high={scope['findings']['HIGH']}"
+             + f" excepted={scope['excepted']} unexcepted={scope['unexceptedCount']} stale={len(verdict['stale'])}"]
+    for label, rows in (("unexcepted", scope["unexcepted"]), ("expired", scope["expired"]),
+                        ("stale", verdict["stale"])):
+        lines += [f"  {label}: {row['advisory']} {row['package']} {row['version']}" for row in rows]
+    return "\n".join(lines)
 
 
 def service_names():
@@ -99,7 +64,7 @@ def audit(service, args):
                           stdout=subprocess.DEVNULL).returncode
     if code not in (0, 1) or not (directory / "summary.json").is_file():
         raise RuntimeError(f"audit of {service} is incomplete")
-    return json.loads((directory / "closure.grype.json").read_text())
+    return directory
 
 
 def main():
@@ -110,23 +75,28 @@ def main():
     parser.add_argument("--output", type=Path, required=True, help="new private directory")
     parser.add_argument("services", nargs="*", help="default: every service")
     args = parser.parse_args()
-    accepted = load_exceptions(EXCEPTIONS, datetime.date.today())
-    names = args.services or service_names()
+    every = service_names()
+    orphans = sorted({path.stem for path in EXCEPTIONS.glob("*.json")} - set(every))
+    if orphans:
+        print("exception files without a service: " + " ".join(orphans))
+        return 2
+    names = args.services or every
+    today = datetime.datetime.now(datetime.timezone.utc).date()
     args.output = args.output.absolute()
     args.output.mkdir(mode=0o700)
     (args.output / "roots").mkdir()
     summary, failed, incomplete = {}, False, False
     for service in names:
         try:
-            counts, failing = evaluate(service, audit(service, args), accepted)
-        except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+            verdict = evaluate(service, audit(service, args), today)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError,
+                subprocess.SubprocessError) as error:
             print(f"{service}: INCOMPLETE ({type(error).__name__})", flush=True)
             incomplete = True
             continue
-        summary[service] = {**counts, "failing": failing}
-        failed |= bool(failing)
-        print(f"{service}: " + " ".join(f"{k}={v}" for k, v in counts.items())
-              + f" failing={len(failing)}", flush=True)
+        summary[service] = verdict
+        failed |= not verdict["passed"]
+        print(describe(service, verdict), flush=True)
     (args.output / "services.json").write_text(json.dumps(summary, indent=2) + "\n")
     return 2 if incomplete else int(failed)
 
