@@ -17,7 +17,7 @@ if [[ $(sql -c "select count(*) from posts where slug = 'synthetic-imported-post
   {
     echo "insert into media(alt,public,filename,mime_type,filesize,width,height) values ('Synthetic private',false,'private.png','image/png',70,1,1),('Synthetic public',true,'public.png','image/png',70,1,1);"
     sed "s/cms\.terrace\.invalid/$CMS_HOST/g; /^BEGIN;$/d; /^COMMIT;$/d" "$CONTENT_SQL"
-  } | sql --single-transaction >/dev/null
+  } | sql --single-transaction -f - >/dev/null
 fi
 for slug in synthetic-lawn-concert synthetic-members-dinner synthetic-open-house; do
   if [[ $(sql -c "select count(*) from events where slug = '$slug'") == 0 ]]; then
