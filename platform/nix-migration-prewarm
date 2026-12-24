@@ -17,4 +17,9 @@ build() {
 build webvault -f "$here/vaultwarden/web-source.nix"
 build windmill -f "$here/windmill/source" image
 build documenso -f "$here/documenso/source" image
+# The image recipes rewrite dependencies while being evaluated, which needs the
+# closure before the rewrite. An image output does not keep it alive, so without
+# these roots a garbage collection makes the run rebuild from source.
+build windmill-before-rewrite -f "$here/windmill/source" beforeRewriteRoot
+build documenso-before-rewrite -f "$here/documenso/source" beforeRewriteRoot
 build driver -f "$here/nix-migration-check.nix" driver --argstr runId 00000000000000000000000000000000 --argstr tfcSource "$tfc"

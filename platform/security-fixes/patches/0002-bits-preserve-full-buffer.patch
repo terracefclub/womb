@@ -1,0 +1,13 @@
+--- a/libspeex/bits.c
++++ b/libspeex/bits.c
+@@ -178,6 +178,10 @@
+       }
+    }
+ 
++   /* A full buffer leaves no room, not a negative byte count. */
++   if (nchars < 0)
++      nchars = 0;
++
+    speex_bits_flush(bits);
+    pos=bits->nbBits>>LOG2_BITS_PER_CHAR;
+    for (i=0;i<nchars;i++)

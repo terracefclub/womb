@@ -21,16 +21,15 @@
     };
   };
 
-  debian = pname: version: debianRevision: patch: hash:
-    pkgs.fetchDebianPatch {inherit pname version debianRevision patch hash;};
-
+  # Debian's patches are kept here: sources.debian.org answered 503 on
+  # 2026-12-23, so a build host without them in its store could not build.
   # CVE-2026-116741, plus Debian's clamp for a buffer that is already full.
   speex = (at "1.2.1" pkgs.speex).overrideAttrs (old: {
     patches =
       (old.patches or [])
       ++ [
-        (debian "speex" "1.2.1" "4" "0001-CVE-2026-116741.patch" "sha256-3FTlEtRJ7+vOuK240dmchJYk2cjusJYsN6JAgq4OQCo=")
-        (debian "speex" "1.2.1" "4" "0002-bits-preserve-full-buffer.patch" "sha256-D2lZq8GncynbllDrUdF1IBsYGAZC0BtQ2oqqN32BgNA=")
+        ./patches/0001-CVE-2026-116741.patch
+        ./patches/0002-bits-preserve-full-buffer.patch
       ];
   });
 
@@ -39,35 +38,21 @@
     patches =
       (old.patches or [])
       ++ [
-        (debian "cjson" "1.7.19" "4" "0002-CVE-2026-16554.patch" "sha256-xg6p7T5xnAzWhLq49iqs/9carRpHjl2S2sMMjfvr3g4=")
-        (debian "cjson" "1.7.19" "4" "0004-CVE-2026-67215.patch" "sha256-kik2gEw4xbmGZ9yc1PXT/5LeONFLKIfEAeMkM6/FEy4=")
-        (debian "cjson" "1.7.19" "4" "0005-CVE-2026-67216.patch" "sha256-RJv/TPogSfLX44yefT+dO/kZTRxnXJCI9836o4PgsGQ=")
-        (debian "cjson" "1.7.19" "4" "0006-CVE-2026-67217.patch" "sha256-AAPssemSiyblTwLg3FCEuut+IkqwV1SgKcz2yGTjBG4=")
+        ./patches/0002-CVE-2026-16554.patch
+        ./patches/0004-CVE-2026-67215.patch
+        ./patches/0005-CVE-2026-67216.patch
+        ./patches/0006-CVE-2026-67217.patch
       ];
   });
-
-  # The adapted upstream commits Debian applies for one advisory. Its 13th,
-  # for ima_adpcm, is already in nixpkgs.
-  overflow = number:
-    debian "libsndfile" "1.2.2" "4" "CVE-2022-33065/CVE-2022-33065-${toString number}.patch";
 
   # CVE-2022-33065 and CVE-2025-52194.
   libsndfile = (at "1.2.2" pkgs.libsndfile).overrideAttrs (old: {
     patches =
       old.patches
+      # The adapted upstream commits Debian applies for one advisory. Its 13th,
+      # for ima_adpcm, is already in nixpkgs.
+      ++ map (n: ./patches + "/CVE-2022-33065-${toString n}.patch") (lib.range 1 12)
       ++ [
-        (overflow 1 "sha256-zTBdm4qXogwDIR2hcdlzamnfRrHoNO6RQuxCMU3tWHQ=")
-        (overflow 2 "sha256-8ZEc0MJty/xudxs9C9oyLAkMGVsU/X3lrX+zzrePjcY=")
-        (overflow 3 "sha256-KHl+RPJ7WxTq+jSsrJuogbIX0LraFQ5asSQthQ2xM2s=")
-        (overflow 4 "sha256-C7wAvdElmRF4DDySKW9eKqUxG/V4mcXTIhQxVz6Gveg=")
-        (overflow 5 "sha256-gT7aUNn+FCjoodLON2kOPp8LmWCa+iUmeOlNw0+QaCo=")
-        (overflow 6 "sha256-I6tTI7vMlPh2MrYcWZFOGJH5+LV7Liztk4ntaDZGwHg=")
-        (overflow 7 "sha256-hNcilBAyx05ZULc/gSAFHC683XNzjQp8kbknasSbOHg=")
-        (overflow 8 "sha256-obnuzXAFgHHYPe8dkfhJbPWMfnPsQGhvxcqpYUbVG2I=")
-        (overflow 9 "sha256-xh3wxn7qZOu4A6G18/Dkbcwf5OiZTt20Il+GbsXtGMg=")
-        (overflow 10 "sha256-oJ8USVa5JwsjwhXwICRKy5UiZmYoskycsXWav29GJEw=")
-        (overflow 11 "sha256-501HQO016tt9yrTdEKP8F2uZlTrf2paEeUFCJZUG7YQ=")
-        (overflow 12 "sha256-Ce7vPVwuGxmwWVbWI8vzTflj/5FliExUbjdH6UJyXQI=")
         (pkgs.fetchpatch2 {
           name = "CVE-2025-52194.patch";
           url = "https://github.com/libsndfile/libsndfile/commit/7ff854d1e0bd9a751a9ff52ed980c62afced91fe.patch?full_index=1";
