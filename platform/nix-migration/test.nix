@@ -100,6 +100,7 @@ in {
         # Keep only the newest ordinary snapshot, so only a hold can save an older one.
         retention = {
           keepLast = 1;
+          keepWithinDays = 0;
           keepDaily = 0;
           keepWeekly = 0;
           keepMonthly = 0;

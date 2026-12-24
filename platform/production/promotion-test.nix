@@ -452,11 +452,13 @@ in {
         return operator.succeed(f"cd /home/restic/{repository} && find . -type f -print0 | LC_ALL=C sort -z | xargs -0r sha256sum | sha256sum").strip()
 
     def retained_by_policy(group, snapshot_id):
-        # Only to compare with what restic did: keep-last 3 and the newest of each day, ISO week and month
-        # (backup.nix: keep-last 3, daily 7, weekly 4, monthly 6). With same-day runs only keep-last decides.
+        # Only to compare with what restic did: keep-last 3, everything within 7 days of the newest, and the
+        # newest of each day, ISO week and month (backup.nix: daily 30, weekly 12, monthly 12).
         ordered = sorted(group, key=lambda s: s["time"], reverse=True)
         kept = {s["id"] for s in ordered[:3]}
-        for width, count in [(10, 7), (None, 4), (7, 6)]:
+        seconds = lambda s: time.mktime(time.strptime(s["time"][:19], "%Y-%m-%dT%H:%M:%S"))
+        kept |= {s["id"] for s in ordered if seconds(ordered[0]) - seconds(s) < 7 * 86400}
+        for width, count in [(10, 30), (None, 12), (7, 12)]:
             buckets: list[str] = []
             for s in ordered:
                 bucket = time.strftime("%G-%V", time.strptime(s["time"][:10], "%Y-%m-%d")) if width is None else s["time"][:width]

@@ -212,6 +212,11 @@ case "$MODE" in
     restore_databases
     rc=0
     reconcile || rc=1
+    if (( SECONDS > RESTORE_TARGET )); then
+      say "restore took ${SECONDS}s, LONGER than the ${RESTORE_TARGET}s target"
+    else
+      say "restore took ${SECONDS}s, within the ${RESTORE_TARGET}s target"
+    fi
     if [[ $KEEP -eq 1 && $rc -eq 0 && -d $DEST/pgdata ]]; then
       LEAVE_RUNNING=1
       say "restored cluster left running; use the recorded bootstrap-role.json SQL identity and private socket $SOCK"

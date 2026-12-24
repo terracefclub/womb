@@ -31,6 +31,7 @@
       revision = release.revision;
       # A non-default per-address lock wait (CMS default 3000 ms), proven below with a held lock.
       lifecycleLockTimeoutMs = 500;
+      lifecycleRetention.graceDays = 31;
       # The smallest run-time bound, so the proof can wait for it (every real tool run here takes seconds).
       operatorToolMaxSeconds = 60;
     };
@@ -301,6 +302,11 @@ in {
         timer = dict(line.split("=", 1) for line in source.succeed("systemctl show terrace-cms-sweep.timer -p TimersCalendar,Persistent").splitlines())
         assert "OnCalendar=*-*-* 03:30:00" in timer["TimersCalendar"] and timer["Persistent"] == "yes", timer
         assert dict(line.split("=", 1) for line in source.succeed("systemctl show terrace-cms-sweep.service -p User,Type").splitlines()) == {"User": "terrace_cms", "Type": "oneshot"}
+        # Retention defaults reach the running CMS (graceDays is overridden above), and the sweep purges nothing.
+        environment = source.succeed("tr '\\0' '\\n' </proc/$(systemctl show terrace-cms.service -p MainPID --value)/environ")
+        for line in ["LIFECYCLE_APPLICATION_DAYS=60", "LIFECYCLE_INVITATION_DAYS=7", "LIFECYCLE_GRACE_DAYS=31"]:
+            assert line in environment.splitlines(), line
+        source.fail("grep -q -- --purge-moderated \"$(systemctl show terrace-cms-sweep.service -p ExecStart --value | grep -o 'path=[^ ;]*' | cut -d= -f2)\"")
         # A pending synthetic outbox row (no file copy yet): the sweep writes its private mirror.
         pending = sql(source, "insert into message_outbox(kind,recipient_label,recipient_email,subject,body) values ('denial','Synthetic Applicant','host-applicant@terrace.invalid','Synthetic subject','Synthetic body') returning id").splitlines()[0]
         source.succeed("systemctl start terrace-cms-sweep.service")

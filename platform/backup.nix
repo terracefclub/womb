@@ -62,11 +62,13 @@
     ${lib.toShellVar "HEADSCALE_DB" "${cfg.headscale.stateDir}/db.sqlite"}
     ${lib.toShellVar "BACKUP_HOST" config.networking.hostName}
     ${lib.toShellVar "KEEP_LAST" (toString cfg.retention.keepLast)}
+    ${lib.toShellVar "KEEP_WITHIN_DAYS" (toString cfg.retention.keepWithinDays)}
     ${lib.toShellVar "KEEP_DAILY" (toString cfg.retention.keepDaily)}
     ${lib.toShellVar "KEEP_WEEKLY" (toString cfg.retention.keepWeekly)}
     ${lib.toShellVar "KEEP_MONTHLY" (toString cfg.retention.keepMonthly)}
     ${lib.toShellVar "CHECK_SUBSET" cfg.check.readDataSubset}
     ${lib.toShellVar "MAX_AGE" (toString (cfg.staleAfterHours * 3600))}
+    ${lib.toShellVar "RESTORE_TARGET" (toString cfg.recovery.restoreTargetSeconds)}
     ${lib.toShellVar "MAX_CHECK_AGE" (toString (cfg.check.staleAfterDays * 86400))}
     ${lib.toShellVar "UPLOAD_LIMIT_KIB" (nullToEmpty cfg.uploadLimitKiB)}
   '';
@@ -266,23 +268,55 @@ in {
       description = "systemd OnCalendar expression for the backup run.";
     };
 
+    # Defaults: every backup of the last 7 days, then one a day for 30 days, one a
+    # week for 12 weeks and one a month for 12 months. With the daily schedule the
+    # oldest recoverable point is about a year old.
     retention = {
       keepLast = mkOption {
         type = types.ints.unsigned;
         default = 3;
         description = "Always keep this many most recent snapshots.";
       };
-      keepDaily = mkOption {
+      keepWithinDays = mkOption {
         type = types.ints.unsigned;
         default = 7;
+        description = "Keep every snapshot made within this many days of the newest one, including extra runs on one day. 0 turns the rule off.";
+      };
+      keepDaily = mkOption {
+        type = types.ints.unsigned;
+        default = 30;
+        description = "Keep the newest snapshot of each of this many days.";
       };
       keepWeekly = mkOption {
         type = types.ints.unsigned;
-        default = 4;
+        default = 12;
+        description = "Keep the newest snapshot of each of this many weeks.";
       };
       keepMonthly = mkOption {
         type = types.ints.unsigned;
-        default = 6;
+        default = 12;
+        description = "Keep the newest snapshot of each of this many months. Erased data leaves the backups once the last snapshot holding it expires.";
+      };
+    };
+
+    recovery = {
+      maxDataLossHours = mkOption {
+        type = types.ints.positive;
+        default = 24;
+        description = ''
+          Target for the most recent data a failure may lose: the interval between
+          backups. The default matches the daily `schedule`; a smaller value also
+          needs a more frequent `schedule`. `staleAfterHours` follows it.
+        '';
+      };
+      restoreTargetSeconds = mkOption {
+        type = types.ints.positive;
+        default = 300;
+        description = ''
+          Target for `terrace-backup-restore` to fetch, load and check the data.
+          It does not cover building a replacement host. The command reports how
+          long it took and says when the target was missed.
+        '';
       };
     };
 
@@ -306,7 +340,8 @@ in {
 
     staleAfterHours = mkOption {
       type = types.ints.positive;
-      default = 26;
+      default = cfg.recovery.maxDataLossHours + 2;
+      defaultText = lib.literalExpression "config.terrace.backup.recovery.maxDataLossHours + 2";
       description = "A target is stale when its last successful run is older than this. Drives `terrace-backup age` and the freshness unit.";
     };
 
