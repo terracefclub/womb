@@ -224,8 +224,10 @@ in {
         assert documents.succeed("systemctl show terrace-documenso.service -p ExecMainStatus --value").strip() in ["0", "143"]
         assert documents.succeed("systemctl show terrace-documenso.service -p ActiveState --value").strip() == "inactive"
     def browser(phase):
+        # A budget for the whole phase; each browser step keeps its own 45 s limit.
+        # "create" takes about 90 s on a fast host and 235 s on an I/O-loaded one.
         try:
-            assert client.succeed("SSL_CERT_FILE=" + CA + " NODE_EXTRA_CA_CERTS=" + CA + " python /etc/documenso-functional-browser.py " + phase + (" --signing" if phase in ["create", "verify"] else ""), timeout=240).strip() == "Documenso functional browser phase " + phase + " passed."
+            assert client.succeed("SSL_CERT_FILE=" + CA + " NODE_EXTRA_CA_CERTS=" + CA + " python /etc/documenso-functional-browser.py " + phase + (" --signing" if phase in ["create", "verify"] else ""), timeout=600).strip() == "Documenso functional browser phase " + phase + " passed."
         except Exception:
             try:
                 for label, query in [("all team rows", 'SELECT count(*) FROM "Team"'), ("expected team rows", 'SELECT count(*) FROM "Team" WHERE url=\'rehearsal-team\' ')]:
