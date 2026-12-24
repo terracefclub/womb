@@ -95,6 +95,11 @@ On Node 26, the Prisma generator needs the [current directory removal API](https
 The build replaces its obsolete recursive call and checks that stale output
 is removed, missing output is harmless and files and symlinks are refused.
 
+The [parser and HTTP client patch](../platform/documenso/source/npm-parser-axios-security.patch)
+applies last. It moves axios to 1.22.0, and htmlparser2 to 12.0.0 so that
+domutils resolves to 4.1.2. domutils has no fixed 3.x release, and
+html-to-text 10.0.1 still asks for htmlparser2 10.
+
 The compatibility patch updates Hono's Node adapter, React Email, and Satori.
 It sets the share preview's box sizing and heading margin explicitly for the
 updated Satori renderer. Google GAX retains its existing SDK major and resolves
