@@ -562,6 +562,9 @@ marked so.
   release whose manifest lacks a migration the ledger holds (unless
   `--cms-stays-down`, which warns against starting the old migration unit); the
   old unit itself still has no such check.
+- 2026-12-24 retention defaults: the promotion drill passed 248 assertions; the
+  restored-from snapshot was kept after the third run and the returning original
+  pruned no replacement snapshot (keep-within 7 days).
 - Mitigated 2026-12-24: the pre-update snapshot is not pinned, but every snapshot
   is now kept for at least 7 days of newer backups (`keepWithinDays`), including
   same-day runs.
