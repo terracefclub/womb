@@ -468,6 +468,12 @@ def main():
                     ui_diagnostics["documentRoute"] = int(urlsplit(page.url).path == "/t/rehearsal-team/documents" and urlsplit(page.url).netloc == "documents.terrace.invalid")
                     assert response.status == 200 and ui_diagnostics["documentRoute"] == 1
                     stage = "native unsigned PDF upload"
+                    def upload_fact(name, request):
+                        if request.method == "POST" and urlsplit(request.url).netloc == "documents.terrace.invalid":
+                            ui_diagnostics[name] = min(255, ui_diagnostics.get(name, 0) + 1)
+                    page.on("request", lambda request: upload_fact("uploadPosts", request))
+                    page.on("requestfinished", lambda request: upload_fact("uploadPostsFinished", request))
+                    page.on("requestfailed", lambda request: upload_fact("uploadPostsFailed", request))
                     page.get_by_test_id("document-upload-input").first.set_input_files({"name": "synthetic-unsigned.pdf", "mimeType": "application/pdf", "buffer": pdf_fixture()})
                     page.wait_for_url(re.compile(r"/t/rehearsal-team/documents/.+/edit"))
                     stage = "native original PDF download"
