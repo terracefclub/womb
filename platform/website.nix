@@ -295,21 +295,21 @@ in {
       description = "LIFECYCLE_LOCK_TIMEOUT_MS for the CMS, its sweep and its operator tools: how long the public apply form and the roster tool wait for the per-address lock. Unset uses the CMS default (3000 ms).";
     };
     # Member and content data is otherwise kept indefinitely: the daily sweep never
-    # purges moderated content. These limit what exists for people who are not (or
-    # not yet) members, and how long a link or a removal can be undone.
+    # purges moderated content. These limit how long an application stays open, a
+    # link stays valid and a removal can be undone; none of them deletes records.
     lifecycleRetention = {
       applicationDays = lib.mkOption {
-        type = lib.types.ints.positive;
+        type = lib.types.ints.between 1 3650;
         default = 60;
-        description = "Days an unreviewed membership application is kept open before it is withdrawn (privacy).";
+        description = "Days an unreviewed membership application stays open before it is marked withdrawn. The record is not deleted.";
       };
       invitationDays = lib.mkOption {
-        type = lib.types.ints.positive;
+        type = lib.types.ints.between 1 3650;
         default = 7;
         description = "Days an invitation link stays valid (security).";
       };
       graceDays = lib.mkOption {
-        type = lib.types.ints.positive;
+        type = lib.types.ints.between 1 3650;
         default = 30;
         description = "Offboarding and moderation grace period in days.";
       };

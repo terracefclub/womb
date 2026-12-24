@@ -54,7 +54,7 @@ Explicit exclusions and gaps (not covered by this module):
 - **Repository passwords, the SFTP key and B2 credentials are not in any backup**
   (that would be circular). Losing every copy of a repository password makes that
   repository permanently unreadable. Keep an escrow copy in the team password
-  manager, outside the servers. Owner: TBD.
+  manager, outside the servers. Owner: the technical owner.
 - Documenso, Windmill and Vaultwarden are proven in the VM rehearsal (see
   [full-rehearsal.md](full-rehearsal.md)) but not deployed to production; Home
   Assistant and Frigate run only as synthetic demos. Each needs a row here, an owner and a restore check before it holds real
@@ -93,10 +93,6 @@ terrace-backup retention primary           # preview only (restic --dry-run)
 terrace-backup retention primary --apply   # forget and prune
 ```
 
-The VM test seeds 26 backdated synthetic snapshots across 15 months and checks
-the exact 15 that survive. Expired data, including a since-erased person's
-records, stays in backups until the last snapshot holding it expires (about six
-months with the defaults). Whether that is acceptable is an owner decision.
 `restic check` runs weekly (Sunday 05:30, randomized by up to 30 minutes,
 plus the 1 minute timer accuracy window) with a 5% data subset
 (`terrace.backup.check.readDataSubset`), so each week re-reads a different slice.

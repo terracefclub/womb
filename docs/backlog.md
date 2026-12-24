@@ -228,8 +228,8 @@ None of these was done in that pull request; the production safeguards follow-up
   (the push pins the store's public key, so the order of push and `host unstage`
   does not matter), `docs/full-rehearsal.md` (its "full" read check is right for the
   rehearsal, which sets `100%`; it now says production keeps `5%`). Left:
-  `docs/backups.md` now says the two recovery-time proposals (four hours, same day)
-  differ; which applies is an owner decision.
+  Recovery targets were settled by defaults on 2026-12-24
+  ([backups](backups.md#recovery-targets)).
 
 ## Follow-ups recorded 2026-11-20
 

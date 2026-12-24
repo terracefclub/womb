@@ -306,7 +306,8 @@ in {
         environment = source.succeed("tr '\\0' '\\n' </proc/$(systemctl show terrace-cms.service -p MainPID --value)/environ")
         for line in ["LIFECYCLE_APPLICATION_DAYS=60", "LIFECYCLE_INVITATION_DAYS=7", "LIFECYCLE_GRACE_DAYS=31"]:
             assert line in environment.splitlines(), line
-        source.fail("grep -q -- --purge-moderated \"$(systemctl show terrace-cms-sweep.service -p ExecStart --value | grep -o 'path=[^ ;]*' | cut -d= -f2)\"")
+        launcher = source.succeed("systemctl show terrace-cms-sweep.service -p ExecStart --value | grep -o 'path=[^ ;]*' | cut -d= -f2").strip()
+        source.succeed(f"grep -q bin/sweep {launcher} && ! grep -q -- --purge-moderated {launcher}")
         # A pending synthetic outbox row (no file copy yet): the sweep writes its private mirror.
         pending = sql(source, "insert into message_outbox(kind,recipient_label,recipient_email,subject,body) values ('denial','Synthetic Applicant','host-applicant@terrace.invalid','Synthetic subject','Synthetic body') returning id").splitlines()[0]
         source.succeed("systemctl start terrace-cms-sweep.service")

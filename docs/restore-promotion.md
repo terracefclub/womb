@@ -840,10 +840,10 @@ the repository with the same host name and tag is one group, whoever wrote it.
 Per run, the group gains one snapshot and loses the ones outside the keep rules.
 Consequences:
 
-- A snapshot you restored from stays listed for at least seven days of newer
-  backups under the default settings, whether or not it was the newest (restic's
-  keep-within rule). After that it survives only as the newest of its day, week
-  or month. The promotion drill compares what restic did with its own reading of
+- Under the default settings every snapshot less than seven days older than the
+  newest one stays listed (restic's keep-within rule, counted from the snapshot's
+  own time, not from the restore). An older snapshot you restored from survives
+  only if it is the newest of its day, week or month. The promotion drill compares what restic did with its own reading of
   the keep rules; its runs fall on one day, so the daily, weekly and monthly rules
   are not exercised there (the backup VM test exercises them).
   Settings lower than the defaults
