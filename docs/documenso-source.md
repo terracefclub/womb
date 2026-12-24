@@ -110,6 +110,15 @@ constraints after that change. The Glob and Rimraf smoke check matched and
 removed a temporary fixture directory, and the fflate check round-tripped a
 synthetic ZIP archive.
 
+The [queue patch](../platform/documenso/source/npm-bullmq.patch) applies after it.
+It moves BullMQ from 5.76.7 to 6.7.15, which takes cron-parser 5, and the queue
+dashboard from 6.20.6 to 9.14.0, the first line that reads BullMQ 6 queues.
+Terrace runs the local job provider, not BullMQ. The contract still drives the
+packaged queue against a local Valkey server: a job scheduler, a triggered job
+and the dashboard's queue and server pages. The source functional VM check moves
+the guest clock past a quarter hour and requires a completed cron job from the
+local provider.
+
 The [MailChannels patch](../platform/documenso/source/mailchannels.patch)
 updates the adapter for Nodemailer 10. The offline contract exercises the
 packaged adapter with synthetic sender, recipient, copy and reply addresses.
@@ -365,10 +374,8 @@ Checks made on 2026-12-22 against the Grype database built that day:
 | telemetry | `libs/telemetry` exists in the pinned engine source, its lock entry has no source, and the vendor directory has no such crate |
 | postgres-protocol and Zod | `postgresCheck` and the runtime `contract` run the backport tests |
 
-PapaParse is updated to 5.7.1, which clears its finding. Four lower findings
-stay without an entry because the gate covers Critical and High only:
-cron-parser 4.9.0 under BullMQ, which the local job provider does not use (the
-fix is 5.10.1; every BullMQ 5 release, up to 5.81.6, pins 4.9.0, and
-cron-parser 5 changes the API, so only BullMQ 6 can take it); the PostgreSQL row and
-hstore advisories, which are backported as above; GCC on AArch64; and the
-Ada.cx entry matched against the unrelated `ada` parser.
+PapaParse is updated to 5.7.1, which clears its finding. BullMQ is updated to
+6.7.15, which clears the cron-parser 4.9.0 finding (see below). Three lower
+findings stay without an entry because the gate covers Critical and High only:
+the PostgreSQL row and hstore advisories, which are backported as above; GCC on
+AArch64; and the Ada.cx entry matched against the unrelated `ada` parser.
