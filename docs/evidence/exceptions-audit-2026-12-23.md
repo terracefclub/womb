@@ -103,6 +103,13 @@ nixpkgs branches above had a fix on this date (`master` 537c71e, `staging-next`
 - The scanner still matches the unchanged versions, so the patched closures
   (frigate, home-assistant, k3s, node, podman, Windmill, Documenso) each have two
   entries, expiring 2027-02-01.
-- **Not patched:** Headscale compiles in its own SQLite (`modernc.org/sqlite`
-  v1.52.0), which the scanner does not match and no entry covers. It serves only
-  Headscale's own database. It needs a Headscale or module update.
+- The library build skips the SQLite suite, which outlasts CI's job limit. Run
+  once on the patched 3.54.1: `make test` had no errors, and of 148 FTS5 test
+  files only `fts5corrupt3` differed, in four corrupt-database expectations that
+  upstream changed. The upstream regression tests for both fixes pass; without
+  the fixes they fail, two of them with heap corruption.
+- The rewrite audit now reads percent-encoded names: `k3s` has a `+`.
+- **Not patched**, unmatched by the scanner and with no entry: Headscale
+  compiles in `modernc.org/sqlite` v1.52.0, which serves only its own database,
+  and the Windmill image's Bun 1.4.5 carries SQLite 3.54.1 with FTS5, which
+  Windmill scripts can use. Both need an update of that program.
