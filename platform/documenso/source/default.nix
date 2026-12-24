@@ -61,13 +61,13 @@ let
     PRISMA_QUERY_ENGINE_BINARY = lib.getExe' package "query-engine";
     PRISMA_SCHEMA_ENGINE_BINARY = lib.getExe' package "schema-engine";
   };
-  lockPatches = pkgs.documenso.patches ++ [./npm-security.patch ./npm-compat-security.patch ./npm-papaparse.patch];
+  lockPatches = pkgs.documenso.patches ++ [./npm-security.patch ./npm-compat-security.patch ./npm-papaparse.patch ./npm-parser-axios-security.patch];
   npmDeps = pkgs.fetchNpmDeps {
     name = "terrace-documenso-${version}-npm-deps";
     inherit src;
     patches = lockPatches;
     fetcherVersion = 2;
-    hash = "sha256-EX4WnfyG3AYQHiooi2Wg7OY1tYPOCS4EPfGQ/igt5F4=";
+    hash = "sha256-z6y1XkaqxjbQjEhn7t/VZRGvk8B2hZyLbm4gLTmyluc=";
   };
   built = assert pkgs.documenso.version == version && pin.version == "v" + version;
     (pkgs.documenso.override {prisma-engines_6 = prismaEngines;}).overrideAttrs (old: {
