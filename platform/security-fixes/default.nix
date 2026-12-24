@@ -91,6 +91,9 @@ in rec {
     ++ replace pkgs.cjson cjson
     ++ replace pkgs.libsndfile libsndfile;
   patch = drv: pkgs.replaceDependencies {inherit drv replacements;};
+  # K3s keeps its server compressed inside its binary, where a rewrite cannot
+  # reach the sqlite it names, so it is built against the patched one.
+  k3s = pkgs.k3s.override {inherit sqlite;};
   libraries = {inherit unbound speex cjson libsndfile sqlite;};
   # Store names the rewrite changes, for the closure audit.
   renamed = let

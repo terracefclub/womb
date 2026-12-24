@@ -113,3 +113,8 @@ nixpkgs branches above had a fix on this date (`master` 537c71e, `staging-next`
   compiles in `modernc.org/sqlite` v1.52.0, which serves only its own database,
   and the Windmill image's Bun 1.4.5 carries SQLite 3.54.1 with FTS5, which
   Windmill scripts can use. Both need an update of that program.
+
+K3s is built against the patched sqlite instead of being rewritten: its server
+is stored compressed inside `bin/k3s`, so a rewrite leaves the old library named
+in it. Review found this; check with `nix-store -qR` on the `k3s` service root,
+which must list one sqlite library path.

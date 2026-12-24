@@ -32,7 +32,10 @@
     else (import ../platform/security-fixes {inherit pkgs;}).patch;
 in {
   inherit (pkgs) keycloak nginx openssh restic tailscale;
-  k3s = fixed pkgs.k3s;
+  k3s =
+    if beforeRewrite
+    then pkgs.k3s
+    else fixed (import ../platform/security-fixes {inherit pkgs;}).k3s;
   podman = fixed pkgs.podman;
   postgresql = pkgs.postgresql_18;
   node = fixed pkgs.nodejs_24;
