@@ -78,7 +78,7 @@
     && !(lib.hasSuffix ".localhost" value);
   pathOK = value: builtins.match "/[a-zA-Z0-9][a-zA-Z0-9/_.-]*" value != null && !(lib.hasPrefix "/nix/store" value) && !(lib.hasInfix "//" value) && !(lib.hasSuffix "/" value) && lib.all (part: part != "." && part != "..") (lib.splitString "/" value);
 in {
-  imports = [./backup.nix ./monitor.nix];
+  imports = [./backup.nix ./monitor.nix ./security-fixes/module.nix];
   options.terrace.vaultwarden = {
     enable = lib.mkEnableOption "optional native Vaultwarden with explicit migrations and approved-account bootstrap";
     hostname = lib.mkOption {type = lib.types.str;};
@@ -115,6 +115,7 @@ in {
     };
   };
   config = lib.mkIf cfg.enable {
+    system.terraceSecurityFixes.enable = true;
     assertions = [
       {
         assertion = lib.versionAtLeast config.system.stateVersion "24.11" && pkgs.stdenv.hostPlatform.system == "x86_64-linux";

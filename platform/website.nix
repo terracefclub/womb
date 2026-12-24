@@ -223,7 +223,7 @@
   in
     a == b || a == "/" || lib.hasPrefix (a + "/") b;
 in {
-  imports = [./backup.nix ./monitor.nix];
+  imports = [./backup.nix ./monitor.nix ./security-fixes/module.nix];
   options.terrace.website = {
     enable = lib.mkEnableOption "optional native Terrace website and CMS (loopback only)";
     webPackage = lib.mkOption {
@@ -351,6 +351,7 @@ in {
     };
   };
   config = lib.mkIf cfg.enable {
+    system.terraceSecurityFixes.enable = true;
     assertions = [
       {
         assertion = pkgs.stdenv.hostPlatform.system == "x86_64-linux" && lib.getVersion cfg.nodePackage == cfg.nodeVersion;

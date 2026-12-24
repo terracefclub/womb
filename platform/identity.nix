@@ -24,7 +24,7 @@
     '';
   };
 in {
-  imports = [./monitor.nix];
+  imports = [./monitor.nix ./security-fixes/module.nix];
 
   options.terrace.identity = {
     enable = lib.mkEnableOption "single-node Terrace identity host";
@@ -51,6 +51,7 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
+    system.terraceSecurityFixes.enable = true;
     assertions = [
       {
         assertion = builtins.match "[a-zA-Z0-9][a-zA-Z0-9.-]*" cfg.hostname != null;

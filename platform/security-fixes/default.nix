@@ -61,6 +61,17 @@
       ];
   });
 
+  # CVE-2026-154739 and CVE-2026-154740, FTS5 heap overflows with no fixed
+  # release yet. Documenso's own newer sqlite applies the same files.
+  sqlite = (at "3.54.1" pkgs.sqlite).overrideAttrs (old: {
+    patches =
+      old.patches
+      ++ [
+        ./patches/CVE-2026-154739.patch
+        ./patches/CVE-2026-154740.patch
+      ];
+  });
+
   replace = old: new:
     map (output: {
       oldDependency = old.${output};
@@ -68,13 +79,16 @@
     })
     old.outputs;
 in rec {
+  # For Windmill's image, which takes none of the other fixes.
+  sqliteReplacements = replace pkgs.sqlite sqlite;
   replacements =
-    replace pkgs.unbound unbound
+    sqliteReplacements
+    ++ replace pkgs.unbound unbound
     ++ replace pkgs.speex speex
     ++ replace pkgs.cjson cjson
     ++ replace pkgs.libsndfile libsndfile;
   patch = drv: pkgs.replaceDependencies {inherit drv replacements;};
-  libraries = {inherit unbound speex cjson libsndfile;};
+  libraries = {inherit unbound speex cjson libsndfile sqlite;};
   # Store names the rewrite changes, for the closure audit.
   renamed = let
     name = drv: builtins.substring 33 (-1) (baseNameOf (builtins.unsafeDiscardStringContext (toString drv)));

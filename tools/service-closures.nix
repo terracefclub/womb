@@ -31,10 +31,11 @@
     then drv: drv
     else (import ../platform/security-fixes {inherit pkgs;}).patch;
 in {
-  inherit (pkgs) keycloak nginx openssh restic tailscale k3s;
+  inherit (pkgs) keycloak nginx openssh restic tailscale;
+  k3s = fixed pkgs.k3s;
   podman = fixed pkgs.podman;
   postgresql = pkgs.postgresql_18;
-  node = pkgs.nodejs_24;
+  node = fixed pkgs.nodejs_24;
   headscale = import ../platform/headscale-package.nix {inherit pkgs;};
   vaultwarden = vaultwarden.server;
   # The package the unit runs, with the configured components' dependencies.
