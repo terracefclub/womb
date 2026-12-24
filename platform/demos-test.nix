@@ -291,6 +291,12 @@ in {
         server.succeed("/run/booted-system/specialisation/frigate-only/bin/switch-to-configuration test >&2")
         server.wait_for_unit("frigate.service")
         wait_for_camera()
+        # Frigate encodes previews at each hour boundary; cross one on purpose.
+        # Only after the last Home Assistant call: the jump expires its token.
+        server.succeed("date -s @$(( ($(date +%s) / 3600 + 1) * 3600 ))")
+        server.sleep(15)
+        wait_for_camera()
+        server.fail("find /var/lib/terrace-demo-frigate /var/cache/terrace-demo-frigate -name '*.mp4' | grep .")
         server.succeed("terrace-demo status")
         server.fail("systemctl is-active home-assistant.service")
         server.succeed("touch /var/lib/terrace-demo-hass/retain-demo-marker")

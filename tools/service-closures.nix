@@ -2,7 +2,9 @@
 # the same recipes the modules use. Input of tools/service-scan.py.
 # Windmill and Documenso have their own source audits. The Vaultwarden web vault
 # is static files with no runtime closure, so a closure scan cannot cover it.
-let
+# beforeRewrite gives each root without platform/security-fixes: a rewritten
+# store path carries no version, so the audit reads versions from the original.
+{beforeRewrite ? false}: let
   platform = builtins.getFlake (toString ../platform);
   system = "x86_64-linux";
   pkgs = import platform.inputs.nixpkgs {
@@ -23,20 +25,26 @@ let
       ];
     }).config.services;
   vaultwarden = import ../platform/vaultwarden/release.nix {inherit pkgs;};
+  # What platform/security-fixes rewrites on a deployed system.
+  fixed =
+    if beforeRewrite
+    then drv: drv
+    else (import ../platform/security-fixes {inherit pkgs;}).patch;
 in {
-  inherit (pkgs) keycloak nginx openssh podman restic tailscale k3s;
+  inherit (pkgs) keycloak nginx openssh restic tailscale k3s;
+  podman = fixed pkgs.podman;
   postgresql = pkgs.postgresql_18;
   node = pkgs.nodejs_24;
   headscale = import ../platform/headscale-package.nix {inherit pkgs;};
   vaultwarden = vaultwarden.server;
   # The package the unit runs, with the configured components' dependencies.
-  home-assistant = demos.home-assistant.finalPackage;
+  home-assistant = fixed demos.home-assistant.finalPackage;
   # The Frigate module rebuilds nginx with extra modules.
-  nginx-frigate = pkgs.nginx.override {modules = pkgs.nginx.modules ++ demos.nginx.additionalModules;};
+  nginx-frigate = fixed (pkgs.nginx.override {modules = pkgs.nginx.modules ++ demos.nginx.additionalModules;});
   # Frigate and go2rtc run ffmpeg from their settings, outside their closures.
-  ffmpeg-frigate = demos.frigate.settings.ffmpeg.path;
-  ffmpeg-go2rtc = dirOf (dirOf demos.go2rtc.settings.ffmpeg.bin);
-  frigate = demos.frigate.package;
-  go2rtc = demos.go2rtc.package;
+  ffmpeg-frigate = fixed demos.frigate.settings.ffmpeg.path;
+  ffmpeg-go2rtc = fixed (dirOf (dirOf demos.go2rtc.settings.ffmpeg.bin));
+  frigate = fixed demos.frigate.package;
+  go2rtc = fixed demos.go2rtc.package;
   sops-install-secrets = platform.inputs.sops-nix.packages.${system}.sops-install-secrets;
 }

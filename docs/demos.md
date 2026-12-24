@@ -85,6 +85,10 @@ camera. The test verifies that Frigate serves a fresh black frame after
 restart. The full teardown still verifies that ingest
 resumes from empty synthetic state. See [Womb #102](https://github.com/terracefclub/womb/issues/102).
 See [the upstream ONVIF shutdown fix](https://github.com/blakeblackshear/frigate/pull/24402).
+Two more source patches apply to the pinned package. The ZeroMQ proxies now
+close their own sockets at shutdown, because closing them from the main thread
+could segfault Frigate. A camera with recording off no longer gets an hourly
+mp4 preview; the VM test moves the clock across an hour boundary to check this.
 
 The demos use disposable data and exclude it from backups. Real cameras, radios,
 accelerators, detection, recording, individual Frigate accounts and capacity on

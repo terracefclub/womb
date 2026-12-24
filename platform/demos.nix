@@ -183,7 +183,7 @@
     '';
   };
 in {
-  imports = [./monitor.nix];
+  imports = [./monitor.nix ./security-fixes/module.nix];
 
   options.terrace.demos = {
     enable = lib.mkEnableOption "synthetic Home Assistant and Frigate demonstrations (no real devices, cameras or cloud)";
@@ -202,6 +202,7 @@ in {
   config = lib.mkIf cfg.enable (lib.mkMerge [
     {
       environment.systemPackages = [demoCtl];
+      system.terraceSecurityFixes.enable = true;
       assertions = [
         {
           assertion = cfg.homeAssistant.enable || cfg.frigate.enable;
@@ -313,13 +314,15 @@ in {
         # its tracking flag, so unlink asks the tracker to remove unknown names.
         package = assert lib.assertMsg
         (pkgs.frigate.version == "0.18.4" && lib.versions.majorMinor pkgs.frigate.python.version == "3.13")
-        "Recheck the Frigate shared memory patch after changing Frigate or Python.";
+        "Recheck the Frigate source patches after changing Frigate or Python.";
           pkgs.frigate.overridePythonAttrs (finalAttrs: previousAttrs: {
             postPatch =
               previousAttrs.postPatch
               + ''
                 ${pkgs.buildPackages.python3.interpreter} ${./frigate-shared-memory.py}
                 ${pkgs.buildPackages.python3.interpreter} ${./frigate-onvif-shutdown.py}
+                ${pkgs.buildPackages.python3.interpreter} ${./frigate-zmq-proxy-shutdown.py}
+                ${pkgs.buildPackages.python3.interpreter} ${./frigate-preview-recording.py}
               '';
             passthru =
               previousAttrs.passthru
