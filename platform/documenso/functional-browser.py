@@ -193,9 +193,6 @@ def mode_options(arguments):
     raise ValueError()
 
 
-# Pages are server-rendered and hydrate only after a late script import. A click
-# or file chosen before that is silently lost, so every navigation waits until
-# the page has stopped loading (seen on an I/O-loaded build host).
 def main():
     global stage, login_diagnostics
     mode, signing = mode_options(sys.argv[1:])
@@ -248,7 +245,7 @@ def main():
                             login_counter(facts, "authHttpErrors")
                 page.on("response", login_response)
                 facts["step"] = "signin-navigation"
-                response = page.goto(DOC + "/signin", wait_until="networkidle")
+                response = page.goto(DOC + "/signin")
                 facts["signinStatus"] = response.status if response is not None else 0
                 facts["step"] = "provider-click"
                 page.get_by_role("button", name="Terrace", exact=True).click()
@@ -335,7 +332,7 @@ def main():
                 signer = context()
                 page = signer.new_page()
                 active_page[0] = page
-                page.goto(DOC + path, wait_until="networkidle")
+                page.goto(DOC + path)
                 # v2's h3 accessible name includes its remaining-field badge
                 # and sidebar button; the actual private page confirms both.
                 page.get_by_role("heading", name=re.compile(r"^Sign Document\b")).wait_for()
@@ -406,13 +403,13 @@ def main():
                 stage = "approved administrator OIDC"
                 admin, page = login("local-editorial-admin")
                 assert "ADMIN" in session(admin)["user"]["roles"]
-                page.goto(DOC + "/admin/users", wait_until="networkidle")
+                page.goto(DOC + "/admin/users")
                 page.get_by_role("heading", name="Manage users", exact=True).wait_for()
                 admin.close()
                 stage = "approved member OIDC"
                 member, page = login("local-member")
                 assert session(member)["user"]["roles"] == ["USER"]
-                page.goto(DOC + "/admin/users", wait_until="networkidle")
+                page.goto(DOC + "/admin/users")
                 page.wait_for_url(lambda url: urlsplit(url).path != "/admin/users")
                 def page_error(_):
                     ui_diagnostics["pageErrors"] += 1
@@ -431,7 +428,7 @@ def main():
                     assert digest(post(member, "view-recovery-codes", {"token": totp(secret, guard)}, guard)["backupCodes"]) == digest(codes)
                     # The pinned English catalogue translates Organisation to Organization.
                     stage = "native organisation settings page"
-                    response = page.goto(DOC + "/settings/organisations", wait_until="networkidle")
+                    response = page.goto(DOC + "/settings/organisations")
                     ui_diagnostics["organisationStatus"] = response.status
                     assert response.status == 200
                     page.get_by_role("heading", name="Organizations", exact=True).wait_for()
@@ -455,7 +452,7 @@ def main():
                     href = page.locator('a[href^="/o/"]').filter(has_text="Synthetic Rehearsal").first.get_attribute("href")
                     assert re.fullmatch(r"/o/[a-zA-Z0-9_-]+", href)
                     stage = "native team creation"
-                    page.goto(DOC + href + "/settings/teams", wait_until="networkidle")
+                    page.goto(DOC + href + "/settings/teams")
                     page.get_by_role("button", name="Create team", exact=True).first.click()
                     page.get_by_label("Team Name").fill("Synthetic Rehearsal Team")
                     page.get_by_label("Team URL").fill("rehearsal-team")
@@ -463,18 +460,25 @@ def main():
                     page.get_by_test_id("dialog-create-team-button").click()
                     page.get_by_role("dialog").wait_for(state="hidden")
                     stage = "native documents listing navigation"
-                    response = page.goto(DOC + "/t/rehearsal-team/documents", wait_until="networkidle")
+                    response = page.goto(DOC + "/t/rehearsal-team/documents")
                     ui_diagnostics["documentStatus"] = response.status
                     ui_diagnostics["documentRoute"] = int(urlsplit(page.url).path == "/t/rehearsal-team/documents" and urlsplit(page.url).netloc == "documents.terrace.invalid")
                     assert response.status == 200 and ui_diagnostics["documentRoute"] == 1
                     stage = "native unsigned PDF upload"
-                    def upload_fact(name, request):
-                        if request.method == "POST" and urlsplit(request.url).netloc == "documents.terrace.invalid":
-                            ui_diagnostics[name] = min(255, ui_diagnostics.get(name, 0) + 1)
-                    page.on("request", lambda request: upload_fact("uploadPosts", request))
-                    page.on("requestfinished", lambda request: upload_fact("uploadPostsFinished", request))
-                    page.on("requestfailed", lambda request: upload_fact("uploadPostsFailed", request))
-                    page.get_by_test_id("document-upload-input").first.set_input_files({"name": "synthetic-unsigned.pdf", "mimeType": "application/pdf", "buffer": pdf_fixture()})
+                    # The server-rendered input exists before the page can use it, and a
+                    # file chosen too early is silently lost (seen on I/O-loaded hosts).
+                    # Choose again only while no upload request has left the browser.
+                    upload = page.get_by_test_id("document-upload-input").first
+                    for attempt in range(1, 7):
+                        try:
+                            with page.expect_request(lambda request: request.method == "POST" and "envelope" in urlsplit(request.url).path, timeout=10000):
+                                upload.set_input_files([])
+                                upload.set_input_files({"name": "synthetic-unsigned.pdf", "mimeType": "application/pdf", "buffer": pdf_fixture()})
+                            break
+                        except Exception as error:
+                            if login_exception_class(error) != "PlaywrightTimeout" or attempt == 6:
+                                raise
+                            print("Documenso ignored upload choice " + str(attempt) + "; choosing again.", file=sys.stderr)
                     page.wait_for_url(re.compile(r"/t/rehearsal-team/documents/.+/edit"))
                     stage = "native original PDF download"
                     # v2 starts at Document & Recipients; its PDF canvas belongs
