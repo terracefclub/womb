@@ -59,7 +59,7 @@ Platform files total 414 before and 390 after.
 
 ## How the fixes apply
 
-`platform/security-fixes` builds only the four libraries and rewrites their
+`platform/security-fixes` builds only the libraries it names and rewrites their
 dependents with `replaceDependencies`, on deployed systems (demos, Documenso,
 Windmill) and on the scanned roots. Versions are read from the closure before
 the rewrite (`--before-rewrite-root`); `--renamed` covers unbound's new name.
@@ -86,3 +86,23 @@ The gate fails closed on that date for 12 advisories.
 - **glibc (3).** `staging-next` has 2.44-94, which lacks these fixes. Either
   graft `platform/glibc-244.nix` into every platform closure (rewrites every
   store path, so every VM test needs a rerun) or renew after review.
+
+## Added 2026-12-24: SQLite FTS5 (CVE-2026-154739, -154740)
+
+Both are FTS5 heap overflows through 3.55.0, with no fixed release. None of the
+nixpkgs branches above had a fix on this date (`master` 537c71e, `staging-next`
+641d3c3, `staging` e83a1b5, `staging-26.11` 5b612a3; the others unchanged).
+
+- The `ext/fts5` parts of upstream
+  [2f98790dd224](https://github.com/sqlite/sqlite/commit/2f98790dd224128726c92a5771334d50fbab5f3a)
+  and [2e21a28e8d6f](https://github.com/sqlite/sqlite/commit/2e21a28e8d6f579abceae3e995797a866e83356e)
+  are in `platform/security-fixes/patches`. The CVE records name these commits.
+- nixpkgs sqlite 3.54.1 gets them through `security-fixes`, now enabled on every
+  deployed system and on the `k3s` and `node` scan roots. Windmill's image takes
+  only this library; Documenso's 3.55.0 applies the same files.
+- The scanner still matches the unchanged versions, so the patched closures
+  (frigate, home-assistant, k3s, node, podman, Windmill, Documenso) each have two
+  entries, expiring 2027-02-01.
+- **Not patched:** Headscale compiles in its own SQLite (`modernc.org/sqlite`
+  v1.52.0), which the scanner does not match and no entry covers. It serves only
+  Headscale's own database. It needs a Headscale or module update.
