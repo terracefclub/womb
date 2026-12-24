@@ -55,20 +55,34 @@ direnv exec . python3 tools/closure-release-gate.py --audit "$private/new-closur
   --exceptions platform/windmill/source/vulnerability-exceptions.json
 ```
 
-The gate covers Critical and High only. These Medium and Low findings remain:
+The gate covers Critical and High only. These Medium, Low and Negligible
+findings remain, checked on 2026-12-24:
 
-| Where | Finding | Reason |
+| Where | Finding | Why it stays |
 | --- | --- | --- |
-| Image | Python 3.12.16 | Listed fixes are only in 3.13 or later. |
-| Image | `rsa` 0.9.10 in the bundled `uv` | The latest `uv` still uses it. Windmill itself uses 0.10.0. |
-| Image | `magic-crypt` 3.1.13, SQLite CVE-2026-152923 | No fixed release. |
+| Image | Python 3.12.16 | Listed fixes are only in 3.13 or later, and a newer runtime cannot run scripts locked to 3.12 (below). |
+| Image | `rsa` 0.9.10 in the bundled `uv` ([RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html)) | `uv`, including its main branch, gets it through `reqsign` crates. Replacing it means forking those. Windmill itself uses 0.10.0. |
+| Image | `magic-crypt` 3.1.13 ([RUSTSEC-2024-0430](https://rustsec.org/advisories/RUSTSEC-2024-0430.html)) | The advisory names no patched release ([issue](https://github.com/magiclen/rust-magiccrypt/issues/17)). Windmill's stored encrypted values depend on this crate. |
+| Image | SQLite [CVE-2026-152923](https://sqlite.org/cves.html) | No fixed release. |
 | Image | `flock` 0.4.0 | Reports match by name; the first fixed version listed, 3.0.0.4112, belongs to another product. |
-| Closure | glibc 2.44-79, 14 Medium and 5 Low | Five list a fix in 2.45 and one in 2.44; the rest list none. Not reviewed one by one. |
-| Closure | GCC 16.2.0 CVE-2023-4039 | The listed fix is dated 2023-09-12, before this release. |
+| Closure | glibc 2.44-79 | Five list a fix in 2.45 and one in 2.44; the rest list none, including old reports upstream does not treat as security bugs. Not reviewed one by one. |
+| Closure | GCC 16.2.0 CVE-2023-4039 | AArch64 only, and the listed fix predates this release. |
 | Cargo lock only | `jsonwebtoken` 9.3.1, `opentelemetry_sdk` 0.30.0, `thrift` 0.17.0, `lru` 0.12.5, `rand` 0.7.3, `rsa` 0.9.10 | These versions are not in the compiled binary's crate list. |
 | Editor parser lock | `rsa`, `lru`, `magic-crypt` | Separate WebAssembly lock; not checked against the compiled modules. |
-| Frontend | `quill` 2.0.3 | No fixed release. |
-| Code generator | `@hey-api/openapi-ts` 0.43.2 | Build-time only; the fix is a jump to 0.97.3. |
+| Frontend | `quill` 2.0.3 ([GHSA-v3m3-f69x-jf25](https://github.com/advisories/GHSA-v3m3-f69x-jf25)) | 2.0.3 is the latest release and the advisory lists no fix. |
+| Code generator | `@hey-api/openapi-ts` 0.43.2 | Build time only. 0.97.3 rejects `--useOptions` and, run on this API description, emits flat functions with no `Service` classes. The frontend calls those classes throughout. |
+
+### Why the image stays on Python 3.12
+
+A move to CPython 3.13.18 was built and tried on 2026-12-24. A scan showed that
+it would clear a net 4 Medium findings, with no change to Critical or High. The
+VM upgrade check then failed: a saved script whose lock says `# py: 3.12` asks
+`uv` for a 3.12 interpreter, `PYTHON_PATH` does not answer that request, and the
+job ends with `Python is managed through the NixOS system configuration`.
+Scripts deployed on the official image carry that line, so they would all stop
+working after migration until locked again. The runtime stays on 3.12. Moving
+it needs a plan to relock existing scripts and their wheels, and a change to the
+nixpkgs Windmill patches, which name 3.12.
 
 ## Build the candidate
 
