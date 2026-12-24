@@ -860,8 +860,9 @@ Consequences:
   store pins the replacement's host key), and with its old credentials it could log
   in over SFTP, list the replacement's snapshots, run a `forget` as a dry run only (it
   did not prune by hand) and back up; that backup became the newest snapshot of the host name (so `latest` would
-  now restore its stale data) and its prune removed one of the replacement's
-  snapshots. After the repository password and the SFTP key were rotated (R7, R8
+  now restore its stale data). Under the earlier, shorter retention its prune also
+  removed one of the replacement's snapshots; with the 2026-12-24 defaults the
+  drill's run removed none. After the repository password and the SFTP key were rotated (R7, R8
   of [credential rotation](credential-rotation.md); old public key removed at the
   repository), its SFTP login was refused at SSH authentication (`Permission
   denied (publickey, ...)`), its snapshot listing, `forget --prune` and backup
