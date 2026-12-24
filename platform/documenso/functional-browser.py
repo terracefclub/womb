@@ -193,6 +193,9 @@ def mode_options(arguments):
     raise ValueError()
 
 
+# Pages are server-rendered and hydrate only after a late script import. A click
+# or file chosen before that is silently lost, so every navigation waits until
+# the page has stopped loading (seen on an I/O-loaded build host).
 def main():
     global stage, login_diagnostics
     mode, signing = mode_options(sys.argv[1:])
@@ -245,7 +248,7 @@ def main():
                             login_counter(facts, "authHttpErrors")
                 page.on("response", login_response)
                 facts["step"] = "signin-navigation"
-                response = page.goto(DOC + "/signin")
+                response = page.goto(DOC + "/signin", wait_until="networkidle")
                 facts["signinStatus"] = response.status if response is not None else 0
                 facts["step"] = "provider-click"
                 page.get_by_role("button", name="Terrace", exact=True).click()
@@ -332,7 +335,7 @@ def main():
                 signer = context()
                 page = signer.new_page()
                 active_page[0] = page
-                page.goto(DOC + path)
+                page.goto(DOC + path, wait_until="networkidle")
                 # v2's h3 accessible name includes its remaining-field badge
                 # and sidebar button; the actual private page confirms both.
                 page.get_by_role("heading", name=re.compile(r"^Sign Document\b")).wait_for()
@@ -403,13 +406,13 @@ def main():
                 stage = "approved administrator OIDC"
                 admin, page = login("local-editorial-admin")
                 assert "ADMIN" in session(admin)["user"]["roles"]
-                page.goto(DOC + "/admin/users")
+                page.goto(DOC + "/admin/users", wait_until="networkidle")
                 page.get_by_role("heading", name="Manage users", exact=True).wait_for()
                 admin.close()
                 stage = "approved member OIDC"
                 member, page = login("local-member")
                 assert session(member)["user"]["roles"] == ["USER"]
-                page.goto(DOC + "/admin/users")
+                page.goto(DOC + "/admin/users", wait_until="networkidle")
                 page.wait_for_url(lambda url: urlsplit(url).path != "/admin/users")
                 def page_error(_):
                     ui_diagnostics["pageErrors"] += 1
@@ -428,7 +431,7 @@ def main():
                     assert digest(post(member, "view-recovery-codes", {"token": totp(secret, guard)}, guard)["backupCodes"]) == digest(codes)
                     # The pinned English catalogue translates Organisation to Organization.
                     stage = "native organisation settings page"
-                    response = page.goto(DOC + "/settings/organisations")
+                    response = page.goto(DOC + "/settings/organisations", wait_until="networkidle")
                     ui_diagnostics["organisationStatus"] = response.status
                     assert response.status == 200
                     page.get_by_role("heading", name="Organizations", exact=True).wait_for()
@@ -452,7 +455,7 @@ def main():
                     href = page.locator('a[href^="/o/"]').filter(has_text="Synthetic Rehearsal").first.get_attribute("href")
                     assert re.fullmatch(r"/o/[a-zA-Z0-9_-]+", href)
                     stage = "native team creation"
-                    page.goto(DOC + href + "/settings/teams")
+                    page.goto(DOC + href + "/settings/teams", wait_until="networkidle")
                     page.get_by_role("button", name="Create team", exact=True).first.click()
                     page.get_by_label("Team Name").fill("Synthetic Rehearsal Team")
                     page.get_by_label("Team URL").fill("rehearsal-team")
@@ -460,7 +463,7 @@ def main():
                     page.get_by_test_id("dialog-create-team-button").click()
                     page.get_by_role("dialog").wait_for(state="hidden")
                     stage = "native documents listing navigation"
-                    response = page.goto(DOC + "/t/rehearsal-team/documents")
+                    response = page.goto(DOC + "/t/rehearsal-team/documents", wait_until="networkidle")
                     ui_diagnostics["documentStatus"] = response.status
                     ui_diagnostics["documentRoute"] = int(urlsplit(page.url).path == "/t/rehearsal-team/documents" and urlsplit(page.url).netloc == "documents.terrace.invalid")
                     assert response.status == 200 and ui_diagnostics["documentRoute"] == 1
