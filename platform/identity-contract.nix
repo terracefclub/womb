@@ -1,11 +1,12 @@
 {
   pkgs,
   tfcSource,
+  # A sandbox of an unmerged pull request passes that source's own hashes; everything else uses the reviewed pins.
+  pins ? builtins.fromJSON (builtins.readFile ./identity-contract.json),
 }: let
   # The reviewed, secret-free TFC realm producer: exactly the files pinned in
   # identity-contract.json (shared with test-identity-contract.nix). Nothing
   # else from the checkout, and no secret, enters the store.
-  pins = builtins.fromJSON (builtins.readFile ./identity-contract.json);
   checked = relative: let
     path = tfcSource + "/" + relative;
   in
