@@ -16,6 +16,7 @@ import time
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 import zlib
 
 CHUNK = 1024 * 1024
@@ -298,7 +299,8 @@ def rewrite_sbom(original, rewritten, old_root, new_root, old_paths, new_paths, 
             require(paths == runtime and all(other.get(key) == peer.get(key) for other in peers for key in keys))
             require("cpe" not in component or component["cpe"] == peer["cpe"])
             require(component["name"] == Path(next(iter(runtime))).name[33:]
-                    and component.get("purl") == "pkg:nix/" + component["name"])
+                    # sbomnix percent-encodes the purl, such as the + of k3s.
+                    and urllib.parse.unquote(component.get("purl", "")) == "pkg:nix/" + component["name"])
             component.update({key: peer[key] for key in keys})
         else:
             for peer in peers:
