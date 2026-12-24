@@ -1,4 +1,4 @@
-> This is a sanitised snapshot of the owner's private working copy of this runbook (2026-11-27, Womb `81bd06b`, website `dev` `57b4649`, pinned `dd1aef7`, twentieth pass). Machine-specific paths and private file names are replaced by placeholders, and it may lag the working copy. `$TERRACE_ROOT` stands for the root of the owner's workspace.
+> This is a sanitised snapshot of the owner's private working copy of this runbook (Part 1 rewritten 2026-12-24; the rest 2026-11-27, Womb `81bd06b`, website `dev` `57b4649`, pinned `dd1aef7`, twentieth pass). Machine-specific paths and private file names are replaced by placeholders, and it may lag the working copy. `$TERRACE_ROOT` stands for the root of the owner's workspace.
 
 # Terrace revival: owner runbook
 
@@ -57,105 +57,85 @@ Work top to bottom. Tick the box when the "Worked if" line is true. Do not skip 
 
 ## Part 1. Things only you can provide
 
-Shortest list for the real-data, retention and owner-access work (Womb #11). The numbered items below give the detail.
+Rewritten 2026-12-24. You do not have to decide anything in **1A**: each item has a working default. **1B** lists what only you can do. **1C** lists what you have put off on purpose.
 
-| Needed from you | Why it blocks |
+### 1A. Has a default. Nothing to do
+
+Change any of these only if you dislike the default. Item numbers are kept because the rest of this runbook refers to them.
+
+**Backups: how often, how long, how fast.**
+
+| Question | Default |
 | --- | --- |
-| Full Kinsta backup ZIP, and Kinsta's redirects, Nginx rules and DNS (1.1, 1.2) | No media originals, menus or redirect parity, and nothing to rehearse a real import or WordPress restore on |
-| Approval to apply real content to a named target, and the content freeze date (3.10) | Nothing writes real data without it |
-| Storage Box sub-account, verified host key, and whether to add B2 (1.14) | No off-site repository, so no real backup, restore drill or recovery time |
-| An owner per dataset, and a named alert responder and receiver (7.3, G-23) | Backup failures are detected but nobody is told |
-| Backup retention: keep 3/7/4/6, or other numbers, knowing erased data stays until it expires (7.6a) | Real member data should not enter backups under an unaccepted policy |
-| Application retention periods (1.10) and acceptable data loss and recovery time | Moderated content is never purged; recovery targets stay unmeasured |
-| Escrow key custody, a second holder, one SSH key per operator, two deploy keys (1.28, 1.31) | Hosts cannot be installed or recovered; [owner recovery](owner-recovery.md) needs these to exist |
-| Hetzner Console access and a fresh approval for each lease (1.4, 1.20) | No provider drill or production host |
+| How often is a copy made? | Once a day, about 03:15 |
+| Which copies are kept? | Every copy from the last 7 days, then one a day for 30 days, one a week for 12 weeks, one a month for 12 months |
+| How far back can we go? | About a year |
+| How much could a failure lose? | Up to one day of changes (the time between copies). If copies stop, the server flags it after 26 hours; nobody is told until alerts are set up (1C) |
+| How long to get the data back? | Fetching, loading and checking the data took under a minute (6 to 48 seconds) in the practice restores with small made-up data. The restore tool reports its time and says if it took over 5 minutes. Setting up a replacement server comes on top, and no time for that has been measured |
 
-Tick each when done. "Unblocks" says what waits on it. "Default now" is what the code or docs assume until you decide.
+A deleted or erased person stays in old backup copies until those copies expire (up to about 12 months). That is the price of being able to go back a year.
 
-- [ ] **1.1 Full Kinsta backup ZIP** (database and files).
-    - Why: WordPress content export (WXR) has no media bytes, menus or plugin settings. The ZIP is the recovery copy and the source for images, newsletter PDFs and menus.
-    - Unblocks: Parts 3 and 4 (media bytes, 12 newsletters, events and initiatives with images, menu structure, redirect plugin rules), the isolated restore, cutover.
-    - Default now: not supplied. `web/tools/wp-import/zip-hooks.ts` reports `todo-kinsta-zip`. (website repo `docs/wordpress-import.md`, handoff)
-- [ ] **1.2 Settings that Kinsta keeps outside the ZIP**: redirects, custom Nginx rules, IP-deny rules, DNS records and TTL, domains and TLS, scheduled jobs, cache/CDN exclusions, access restrictions.
-    - Why: the ZIP excludes MyKinsta settings and custom server configuration. (website repo `docs/wordpress-parity-plan.md`, "Close the full-backup gap")
-    - Unblocks: redirect parity at cutover, DNS cutover.
-    - Default now: none captured.
-- [ ] **1.3 Stripe account** for the receiving organisation, with test Payment Links for each fund and frequency, receipts and subscription management enabled, and your approved donation wording.
-    - Why: the site only hands off to Stripe-hosted links. No account is connected. (`web/docs/donations.md`)
-    - Unblocks: live donations. Existing recurring gifts stay at the old provider; nothing migrates automatically.
-    - Default now: `DONATIONS_MODE=disabled`; the established Terrace donation page remains.
-- [ ] **1.4 Dedicated Hetzner project credential and access recovery.**
-    - Why: production must live in the dedicated Terrace project, never the personal homelab project. A project-scoped Read & Write token is kept as a protected file in the credentials folder outside every checkout (reference only; you confirmed its use on 2026-11-07 for the rehearsals). You also still need Console access to the dedicated project, and the old server's SSH key is unknown ("we might have to regenerate this").
-    - Unblocks: every Hetzner lease, the real production servers, inventory of the existing server.
-    - Default now: a read-only inventory ran on 2026-11-07 (one running CPX11 in Ashburn, two primary IPs, one SSH key). The existing server is protected and outside every write target. (handoff "Authorized Hetzner cloud rehearsal progress"; `docs/access-relay.md` "Open prerequisites")
-- [ ] **1.5 Domain and DNS registrar access.** Access to the registrar/DNS for `terracefclub.org` (infrastructure domain). The handoff and docs do not say who controls DNS for `princetonterraceclub.org` (the current public WordPress site); record that too.
-    - Why: certificates, hostnames and cutover.
-    - Unblocks: Part 8.
-    - Default now: no DNS changed. Only `headscale.terracefclub.org` and `vaultwarden.terracefclub.org` are named in the docs. No public hostname for the new website is chosen (see 1.19).
-- [ ] **1.6 Real roster of current members and alumni.**
-    - Why: it is the reference for approving applicants. Note: by default applicants apply one by one at `/apply/`; an opt-in bulk invite tool exists (5.19 to 5.24, gap G-17) and has been run in VM proofs only.
-    - Unblocks: real invitations.
-    - Default now: none; synthetic accounts only. (`docs/manual-steps.md`, website repo `docs/member-lifecycle.md`)
-- [ ] **1.7 Approver names and approval policy**: who approves, the fallback approvers, whether editors may approve or only administrators, what verification the club expects, and whether alumni and current members need different evidence.
-    - Default now in code: editors and administrators can both review and decide applications; the policy wording is a placeholder. (website repo `docs/member-lifecycle.md`, "Permissions summary")
-- [ ] **1.8 Moderation owner and a backup**, response targets and an appeal process.
-    - Default now: none; reports are queued for editors and administrators. Needed before real invitations. (website repo `docs/member-lifecycle.md` section 6)
-- [ ] **1.9 Primary and backup identity administrator** for production Keycloak, plus the named list of editors and which of them are `editorial-admin`.
-    - Why: no shared administrator session is acceptable; accounts are per person. (`docs/identity-host.md`, `cms/README.md`)
-    - The editors list is not named as an owner item in the docs; it is added here because accounts cannot be created without names.
-- [ ] **1.10 Retention decisions** (all current numbers are placeholders):
-    - how long to keep moderation content, reports and their notes
-    - tombstones of erased members and audit rows
-    - the message outbox (it holds invitation links)
-    - whether an erased founder's group name and description are kept (default: kept verbatim)
-    - Keycloak data and logs (`docs/identity-host.md`: "approved retention policy")
-    - Source: website repo `docs/member-lifecycle.md` sections 8, 9 and "Decisions the owner still owes".
-- [ ] **1.11 Lifecycle numbers**: invitation lifetime (default 7 days, `LIFECYCLE_INVITATION_DAYS`), offboarding and moderation grace period (default 30 days, `LIFECYCLE_GRACE_DAYS`), pending application age-out (default 60 days, `LIFECYCLE_APPLICATION_DAYS`).
-- [ ] **1.12 Mail delivery choice.** There is no mail transport anywhere today.
-    - What it affects: invitations and notices (today an operator copies a link from an outbox file); Keycloak verification and password-setup mail (the production realm contains no mail settings); Documenso signing mail (local sink only); the membership workflow's payment email.
-    - Default now: outbox rows plus a local file mirror, delivered by a person. (website repo `docs/member-lifecycle.md` sections 3, 4; `identity/README.md`; `docs/documenso-host.md`)
-- [ ] **1.13 Gravity Forms keep or drop**, form by form. Seven form definitions (97 fields) were supplied: contact, newsletter contribution, donation and merchandise are the visible ones. Historical entries are already excluded by you.
-    - Default now: no form is rebuilt. The only new intake form is `/apply/`. (website repo `docs/wordpress-parity-plan.md`)
-- [ ] **1.14 Off-site backup accounts**: a Hetzner Storage Box sub-account (SFTP key, verified host key) and optionally a Backblaze B2 bucket and key. Choose where the repository passwords are escrowed, in a password manager that does not depend on Terrace servers. Name an owner for every backed-up dataset.
-    - Default now: none exists; every owner is "TBD". (`docs/backups.md`, `docs/manual-steps.md`)
-- [ ] **1.15 Hosting size and budget confirmation.** Total recurring hosting must stay strictly below US$80 per month including backups, tax and overlap with the old server. Provide the account currency, VAT status, the existing server's itemised invoice and authenticated stock.
-    - Default now: the plan in `docs/access-relay.md` (option A: relay CX23 in hel1, app CX43 in nbg1, about $37.18 steady, $44.77 overlap month). The rehearsals ran CPX22 and CPX42 instead (see gap G-9). On 2026-10-31 Hetzner's public plan pages showed every CX, CAX and CPX plan as "currently unavailable", a weak signal: the rehearsals created CPX22 and CPX42 servers anyway, and CX stock for this project has never been checked.
-- [ ] **1.16 Decision on the existing Hetzner server** (Ashburn CPX11): inventory, protected copy, and later retire or delete. Never resize it (a rescale reprices it).
-- [ ] **1.17 Existing automation access**: endpoints and operator access for the live Windmill, Documenso and Vaultwarden, the Google Sheets roster and its service account, and the QuickBooks payment-link email step. Also who owns the Google Drive documents (menus) and the Google Calendar sync.
-    - Why: the membership workflow must be preserved, and legacy source exposed credential material that must not be rotated until every consumer is mapped and a recoverable backup exists. (`docs/migration.md`, handoff "Other missing inputs")
-- [ ] **1.18 Hardware inventory for the on-prem server** (list in Part 10).
-- [ ] **1.19 Public hostnames and certificate approach** for: public website, CMS editor, identity, Headscale, Vaultwarden, Documenso, Windmill. Default: only `headscale.terracefclub.org` (relay default) and `vaultwarden.terracefclub.org` (legacy declaration) are named.
-- [ ] **1.20 Fresh yes for each Hetzner lease.** Each approval covers one plan and is consumed even when the run stops early. Lease 5 exercised an older replacement pair (6.6). Leases 6 and 7 stopped before creation. [Lease 8](cloud-rehearsal.md#lease-8-result-2026-12-18) ran the single app role in rehearsal mode on 2026-12-18 and closed with the original inventory intact. Plan and authorize a fresh lease for any further run (G-78).
-- [ ] **1.21 How editors preview drafts on the site.** The website has no draft preview for any collection: an editor sees an imported draft only as fields in the Payload admin, and sees how it looks on the site only after publishing. With the real export 36 documents are eligible for bulk publish, and documents carrying `divi-layout-review` (24), `empty-body` (11) or `leftover-shortcode` (5; the groups overlap) are held back for editor review.
-    - Why: reviewing the held-back documents on the real layout needs either a draft preview route (and a decision how editors authenticate to the website) or a staging copy of the site.
-    - Unblocks: step 4.8, publishing the held-back documents, G-8.
-    - Default now: none; the admin fields only. (website repo `docs/wordpress-import.md`, "Known gap: no draft preview")
-- [ ] **1.22 The builder's disk space and snapshot retention.** Rehearsal runs on the Linux builder retain tens of GB each until purged, and freed space comes back only when the host's ZFS snapshots rotate. The handoff records the builder's `/home` at about 79 percent used on 2026-11-19. Workspace rule, not a repository document (the workspace rules file, "Builder disk budget" and "Rehearsal disks go on the non-snapshotted scratch dataset", owner approved 2026-11-23): rehearsal guest disks now go under a scratch directory the builder does not snapshot (`~/work/terrace-rehearsal/<run-name>`), so space freed there comes back at once. That covers rehearsal disks only; evidence, checkouts and bundles stay in `~/terrace-work`, which is snapshotted. At least 100 GB must be free on both datasets (`root/local/scratch/work` and `root/safe/home`) before a run, one run's disks exist at a time, and a run is purged as soon as it ends, pass or fail.
-    - Why: a full builder stops every rehearsal and lease preparation.
-    - Unblocks: more rehearsal runs and lease 6 staging.
-    - Default now: superseded runs are purged with the rehearsal tool's purge command (`--failed` for a failed run, 6.8); snapshot pruning is your call; new rehearsal disks use the scratch directory above (workspace rule, 2026-11-23). (handoff, 2026-11-19 and 2026-11-23)
-- [ ] **1.23 Sign-off on Documenso, Windmill and Vaultwarden in production.** The production profile refuses them for now. Each adds memory ceilings of 2304, 4096 and 512 MiB (all three: 6912 MiB of ceiling, 9216 MiB more host memory under the 25 percent free-memory rule), needs its input file rendered from secrets, its OIDC client added to the realm template and its database added to the backup, and a VM proof, one service at a time.
-    - Unblocks: 6.18 to 6.20 in production; 6.22.
-    - Default now in code: deferred; the production profile asserts they are off. (Womb `docs/production-profile.md`, "Decisions waiting on the owner" 1)
-- [ ] **1.24 Whether the production profile imports K3s.** It does not: no workload uses it, its datastore and PV data are not in the backup (G-21), and an idle control plane costs memory. It would come back with a workload, backup coverage of `/var/lib/rancher/k3s/server` and the PVs, a memory ceiling in the budget and a VM proof.
-    - Default now in code: not imported; the profile asserts `services.k3s.enable` is false. (Womb `docs/production-profile.md`, decision 2)
-- [ ] **1.25 One shared operator account or named accounts.** The profile creates one shared `operator` account in `wheel` with passwordless sudo, reachable only by the listed SSH keys; actions are attributable only by key fingerprint in the SSH log. One named account per person (each with its own key and sudo) gives per-person attribution at the cost of more accounts to manage.
-    - Default now in code: one shared `operator` account. (decision 3)
-- [ ] **1.26 Instance size.** The core app role needs 9216 MiB of host memory (writers' ceilings of 6912 MiB must fit in 75 percent) and the relay 2048 MiB (ceilings 1536 MiB). Nothing is recommended: relate the choice to the US$80 per month ceiling (1.15, G-9); a larger instance for the app costs more.
-    - Default now in code: none; `memoryMiB` is a required parameter and evaluation fails when the ceilings do not fit. (decision 4)
-- [ ] **1.27 Whether the `--first-deployment-without-repository` override should exist.** `terrace-production adopt --new --first-deployment-without-repository HOSTNAME` lets a first deployment adopt when its backup repository does not exist yet, after you confirm that no earlier host of this role ever existed. It is refused while the replacement marker is present.
-    - Default now in code: the override exists, with a fixed warning. (Womb `docs/production-profile.md`, "Boot gate")
-- [ ] **1.28 Where the escrow key is kept and who else can retrieve it.** The escrow age key decrypts every host's secrets; it is created offline (`terrace-secrets escrow create`) and you hold it, as a password manager entry plus a paper or offline copy. Losing every copy while hosts are gone loses their secrets. Name who else, if anyone, may retrieve it, and schedule an escrow retrieval drill with you.
-    - Default now: no escrow key exists; no drill has run. (Womb `docs/secrets.md`)
-- [ ] **1.29 Whether to use bulk roster onboarding at all.** The website has an opt-in tool that turns a roster CSV into approved applications and invitations (5.19 to 5.24); the default flow is that everyone applies. It cannot recognise people who asked to be erased, and the operator name it records is attribution, not authentication.
-    - Default now in code: not used; nothing changes if it is never run. (website repo `docs/member-lifecycle.md`, "Bulk roster onboarding")
-- [ ] **1.30 Whether to keep a suppression list after erasure.** A keyed hash of an erased person's address, kept only to avoid contacting them again, would let a roster re-run skip them. It is not built; without it, anyone erased must be removed from the roster file by hand before it is used.
-    - Default now: none.
-- [ ] **1.31 How a new build reaches an installed production host** (Womb `docs/host-updates.md` sections 1.2 and 1.5, owner decision U0; D-45, D-46, G-58). **Decided by you on 2026-11-26: the signed deploy path** (option 1): the build machine signs each build, the host activates only builds signed by your deploy key, and you hold one signing key. You also decided on 2026-11-26 to keep a spare deploy key (D-46): two keys, one offline, both trusted by every host from its first install. Options 2 (a trusted `operator`) and 3 (building on the host) are not what you chose. What exists: the setting `terrace.production.deploy.trustedKeys` in the private host module (public keys only; empty means the host's Nix settings are unchanged), a manifest `/etc/terrace/system.json` in every production system, the root-only host commands `terrace-production activate` and `rollback` (and a longer `status`), and a helper on the build machine, `platform/production/terrace-deploy.sh`, that signs a build and copies it as `operator`. [Lease 8](cloud-rehearsal.md#lease-8-result-2026-12-18) used the signed deployment path with synthetic keys. Actual offline spare custody and recovery after key loss remain untested.
-    - What your decision still needs in practice: both public keys must be written into the private host module of every host **before it is installed** (no production host exists yet, so this costs nothing today); a host installed before Womb PR 77 has no manifest and a host installed without the keys has no trusted key, and `activate` refuses both, so such a host needs the manual route first (copy an exported system by hand, import it with `sudo nix-store --import` and run the raw switch commands; written, never run). Custody is written in Womb `docs/secrets.md` ("Deploy signing key"): the working secret key stays on the build machine, in a private folder (mode `0700`, file `0600`) outside every checkout and outside the Nix store, and the platform does not back it up; only root, or a user that machine's Nix daemon trusts, can sign with it; the spare is made the same way on an offline machine and stored with the escrow key.
-    - The signatures prove where a build came from and that it arrived intact; they are not a privilege boundary, because `operator` has passwordless `sudo` and can still import any build by hand.
-    - Unblocks: every update of an installed host (9.7), and the "deploy" step that 6.16 (switching TLS mode), 6.35 (a new escrow recipient) and 9.9 (operator keys) rely on.
-    - Default now: decided as above; `deploy.trustedKeys` is empty until a host's private module sets both keys, and then `activate` refuses everything.
+**Data inside the services: kept until someone deletes it**, except:
+
+| What | Removed after | Why it expires |
+| --- | --- | --- |
+| A membership application nobody reviewed (1.11) | withdrawn after 60 days | Privacy: we should not sit on details of people who are not members |
+| An invitation link (1.11) | stops working after 7 days | Security |
+| Sign-in records of the automation tool (not in production yet) | 400 days | Privacy: they name individuals |
+| Server logs of the website, automation tool and password vault | 1 day | Privacy: logs can name people |
+| A person who asks to be erased | when you act on the request | Legal |
+
+Hidden (moderated) content, reports, the record that someone was erased, and audit history are all kept (1.10). The invitation message files are kept too; erasing a person blanks theirs. The 30-day grace period after offboarding or hiding content (1.11) only makes it show up in a report; nothing is deleted automatically.
+
+**Everything else.**
+
+| Item | Default |
+| --- | --- |
+| 1.10, 1.11 Retention and time limits | As in the two tables above. Set in the platform configuration (`terrace.website.lifecycleRetention`, `terrace.backup.retention`, `terrace.backup.recovery`) |
+| 1.12 Email | None is sent. A person copies the invitation link from a private file and sends it |
+| 1.13 Old contact and donation forms | Not rebuilt. The only new form is the membership application |
+| 1.15, 1.26 Server size and budget | The existing plan, under US$80 a month (`docs/access-relay.md`); the size is picked when the first server is created |
+| 1.16 The old Hetzner server | Left exactly as it is |
+| 1.19 Web addresses | The new website lives on a `prod.` address, not the bare domain, with a staging copy and a test copy for each proposed change (your decision) |
+| 1.21 Previewing drafts | Editors use the admin screens; the staging copy is where a draft can be looked at once published there |
+| 1.22 Build machine disk space | Handled by the existing cleanup rule |
+| 1.23, 1.24 Documents, automation and password apps; Kubernetes | Left out of the first production setup |
+| 1.25 Server login | One shared `operator` account; each person still has their own key (1.31 below) |
+| 1.27 First-ever install before any backup exists | Allowed, with a warning |
+| 1.29, 1.30 Bulk invitations; "do not contact" list | Not used; not built |
+| Who owns each backed-up data set | You, until you hand one to someone else |
+
+### 1B. Only you can do this
+
+- [ ] **1.14 Off-site backup storage.** Needed before any real data.
+    - What it is: a rented disk somewhere else that receives a locked (encrypted) copy every night. It holds the website and member-account databases, uploaded files, pending invitations and the private network's keys. The storage company cannot read any of it.
+    - Why: if a server is deleted, breaks or is broken into, this copy is all that is left.
+    - Why two places: the first is a Hetzner Storage Box, and our servers are also at Hetzner. One billing problem, locked account or mistake could take the servers and the backups together. A second copy at another company (Backblaze B2) survives that.
+    - Default: use both. A Storage Box alone works, but carries that risk. Cost at 2026-10-31 list prices: about EUR 3.20 a month for the Storage Box, and B2 is free up to 10 GB.
+    - You do: in the Hetzner account, order the smallest Storage Box, make a sub-account with SSH switched on, paste in the public key we give you, and note the server's fingerprint from Hetzner's own page. At Backblaze, create an account with two-step sign-in, one private bucket, and a key limited to it. Put keys in protected files, never in chat. Keep each provider's recovery codes with the escrow key. The real providers have not been tried yet (G-21).
+- [ ] **1.28 The escrow key (the master spare key).** Needed before the first production server.
+    - What it is: one small file. Together with our private settings folder it unlocks every server password, including the ones that open the backups. The settings folder is stored locked, so on its own it is useless.
+    - Why: the servers hold their own keys. If they are gone and this file is gone, **the backups can never be opened. Nothing can recover them.**
+    - Who holds it: you **and at least one other trusted person at the club** (for example an officer). It must not be only us (you and whoever maintains the system): people leave, lose laptops or become unreachable, and the club's data must outlive that. Whoever holds it can read everything, so choose carefully.
+    - Default: two copies in separate places, one in a password manager that does not sign in through Terrace, one on paper or a USB stick locked away. Your second holder gets one of them.
+    - You do: run `terrace-secrets escrow create` on your own computer (we walk you through it), store the two copies, write the recovery sheet ([owner recovery](owner-recovery.md), no secrets on it), and once a year check that both copies open.
+- [ ] **1.31 Operator keys and deploy keys.** Needed before the first production server is installed.
+    - **Operator key** (one per person who looks after servers): lets that person log in to a server and do anything on it. Why: without one nobody can get in; one each means a single person can be removed without disturbing the others. You do: run `ssh-keygen -t ed25519` on your own laptop, give it a passphrase, send only the `.pub` file. A second person doing the same is recommended.
+    - **Deploy key** (two of them): a server installs new software only if it was signed with one of these. A signing key alone cannot reach a server: logging in still takes an operator key. Why two: the everyday one sits on the build machine; the spare stays offline with the escrow key. Both are trusted from the first install, so losing the everyday one costs nothing: sign with the spare and replace it. You do: we make the everyday key; you make the spare on a computer that is off the network and has Nix (we help), keep the secret file with the escrow key, and hand over only the public line.
+    - Already decided (2026-11-26): signed deployment with a spare ([secrets](secrets.md#deploy-signing-key), [host updates](host-updates.md#15-the-deploy-path-option-1-of-u0-opt-in)). A server installed without both public keys refuses updates.
+- [ ] **1.4, 1.20 Hetzner access and approvals.** Needed before a server is created. You do: keep sign-in to the dedicated Terrace project (with two-step sign-in and recovery codes), and say yes to each rented test run. Each yes covers one run.
+- [ ] **1.6 List of current members and alumni.** Needed before real invitations. It is what approvers check applicants against.
+- [ ] **1.7, 1.8, 1.9 Names of people.** Needed before real invitations: who approves applications (and a fallback, and what proof they ask for), who moderates (and a backup), and a main and backup account administrator plus the editors. Without names, applications and reports sit unanswered and accounts cannot be created. Until you say otherwise, editors and administrators can both approve.
+- [ ] **1.3 Stripe account** with test payment links and your donation wording. Needed only before taking donations on the new site; until then the current donation page stays.
+- [ ] **1.17 Access to the current automation** (Windmill, Documenso, Vaultwarden, the roster spreadsheet, the accounting email step, shared calendar and documents). Needed only before moving the membership workflow. Nothing old is changed until everything that depends on it is listed and backed up.
+- [ ] **1.18 What hardware the club has** (Part 10). Needed only if we move off rented servers.
+
+### 1C. Put off on purpose (you said later). Nothing is waiting on these today
+
+- **1.1, 1.2 Kinsta export** (the full backup file of the current website, plus its redirects and address settings). Needed before moving the real website content.
+- **1.5 Domain and DNS access, and the DNS change** that points visitors at the new site. Needed at cutover.
+- **Content freeze date** (3.10): the day editing stops on the old site, and your go-ahead to write real content. Needed at cutover.
+- **Where alerts go.** Monitoring stays switched off until you choose who is told when something breaks (G-23). Needed before relying on the system with real data.
 
 ---
 
@@ -1181,7 +1161,7 @@ Everything in this subsection is PROVEN IN VM REHEARSAL on synthetic data (Womb 
 
 ### What is backed up
 
-Restic, client-side encrypted, to a Hetzner Storage Box (primary) and optionally Backblaze B2 (secondary). Retention per target: last 3 plus 7 daily, 4 weekly and 6 monthly (at most 21 snapshots). `restic check` with a 5 percent data subset runs Sundays 05:30. Backup runs daily at 03:15.
+Restic, client-side encrypted, to a Hetzner Storage Box (primary) and optionally Backblaze B2 (secondary). Retention per target: every snapshot of the last 7 days (never fewer than 3), then 30 daily, 12 weekly and 12 monthly. `restic check` with a 5 percent data subset runs Sundays 05:30. Backup runs daily at 03:15.
 
 | Dataset | Method | Restore check |
 | --- | --- | --- |
@@ -1207,9 +1187,8 @@ Not covered: the K3s datastore and server token, local PV data, repository passw
     - Who: You
     - Status: NOT YET BUILT (no mechanism; owner action)
     - Worked if: you can retrieve each password without any Terrace server running and without Terrace SSO.
-- [ ] **7.3 Name an owner for each dataset** (the table in `docs/backups.md`; every owner is "TBD").
-    - Who: Needs your decision
-    - Status: NOT YET BUILT
+- [ ] **7.3 Dataset owners** (the table in `docs/backups.md`): the default is you; change a row when you hand one over.
+    - Who: Nothing to do
     - Worked if: each row has a named person.
 - [ ] **7.4 Enable the backup module on a host and deliver the secret files** (mode 0400, root). Config example from `docs/backups.md`:
     - Who: Claude can do this for you
@@ -1256,9 +1235,9 @@ Not covered: the K3s datastore and server token, local PV data, repository passw
     - Status: PROVEN IN VM REHEARSAL (synthetic owner on a separate machine, source host shut down; not the real providers or a real escrow retrieval)
     - Do: follow [owner recovery](owner-recovery.md#get-the-data-back-without-us) on your own machine, after the accounts exist and then yearly. Rehearse the synthetic version with `platform/check backup` on a Linux builder.
     - Worked if: the databases load, every manifest checks, and you can name where each item on the recovery sheet is.
-- [ ] **7.6a See and apply the retention policy.** The daily run keeps the last 3 snapshots plus 7 daily, 4 weekly and 6 monthly, per target.
+- [ ] **7.6a See and apply the retention policy.** The daily run keeps every snapshot of the last 7 days (never fewer than 3), then 30 daily, 12 weekly and 12 monthly, per target ([defaults](backups.md#retention)).
     - Who: Claude can do this for you (preview); applying by hand is your decision, because pruned snapshots cannot be recovered
-    - Status: PROVEN IN VM REHEARSAL (26 backdated synthetic snapshots over 15 months, exactly the expected 15 kept)
+    - Status: PROVEN IN VM REHEARSAL (95 backdated synthetic snapshots over two years, exactly the expected set kept)
     - Do (as root):
     ```bash
     terrace-backup retention primary           # preview, changes nothing
@@ -1640,7 +1619,7 @@ Each row is a GAP (no documented procedure), a NOT YET BUILT item, or a conflict
 | G-58 | The way for a new build to reach an installed production host and be activated or rolled back there (Womb `docs/host-updates.md` sections 1.2 and 1.5, U0 and H3; `docs/backlog.md`, "Host update follow-ups"). **Decided by you on 2026-11-26: the signed deploy path**, with a spare key (D-45, D-46). Built by Womb PR 77 (`2b9d28e`, 2026-11-25), extended by PRs 79 and 87, covered by VM proofs and [Lease 8](cloud-rehearsal.md#lease-8-result-2026-12-18) (G-59). Without `terrace.production.deploy.trustedKeys` in the module a host is installed with, SSH accepts only `operator` and the host's Nix trusts only root and requires signatures, so no new build can be copied; with both keys set, the helper signs and copies as `operator` and `sudo terrace-production activate` and `rollback` switch (9.7). A host installed before PR 77 has no manifest, and a host installed without the keys has no trusted key; either needs the manual bootstrap route (export, import, raw commands) for its first update, written and never run. Every "deploy" in 6.16, 6.35, 9.7 and 9.9 depends on this (1.31) | PARTIAL (VMs and disposable Hetzner app) | Configure both trusted keys before a production install and prove offline key custody. |
 | G-59 | How much of an update and a generation rollback has been exercised. **Exercised in VMs:** the deploy proof (Womb PR 77, extended by PR 79; 124 assertions at `c3a9090`, then 133 in five of five runs at `ea720df`) and the update drill (Womb PR 87, merged as `81bd06b`, 2026-11-27; 174 assertions, five of five runs at `ea720df`; both synthetic data, one release pair `680ad56` to `dd1aef7`, small data, by hand on the build machine, not in CI). Together: an upgrade with its real migration, rollbacks before and after the migration, a real rollback past a failed and an unfinished generation, `rollback --generation N`, a migration that failed, one killed before and one after its commit, fixing forward, the relay's update and two rollbacks, a build signed only by the spare key, a switch failing at the boot loader with the automatic revert, a switch unit stopped mid-way. Five of five is not a failure rate. [Lease 8](cloud-rehearsal.md#lease-8-result-2026-12-18) verified a provider boot from disk, a spare-signed initrd change, an SSH restart, rollback, automatic boot-default recovery and a reboot. **Still open** are a kernel version change and reboot, Keycloak, Headscale or PostgreSQL version changes; the manual fallback, the bootstrap route for a host with no manifest or no key, and signing-key rotation (written, not run); the spare key's offline custody and its use after a real loss; how the signature check treats content-addressed paths; the old generation's migration unit run against a newer schema (H1, G-60; the drills never start it); the paths that are unit tests only (G-68); the relay's backup and re-arm steps and Headscale clients through an update; the inventory, realm and secrets steps of an update; a release with several new migrations or a non-transactional step; real data sizes and the 180-second limit on real data (G-62) (`docs/host-updates.md`, sections 1.5, 1.6, 6 and 8; commit messages of `2b9d28e`, `0de7ccf` and `81bd06b`) | PARTIAL (VMs and synthetic Hetzner app) | Test remaining changes individually against a restored copy. |
 | G-60 | H1: after a migration, the previous generation's `terrace-cms-migrate.service` would run the old bundle's migrations against the newer schema and, if they succeed, write the old revision to the marker and reopen the CMS gate for old code on the new schema; the gate compares revisions, not schemas, and what Payload does with ledger rows it does not know is not determined (`docs/host-updates.md` section 4.3) | GAP | A code change that refuses a downgrade (for example comparing the ledger with the bundle's list), or a test that settles what happens; until then, never start an old generation's migration unit |
-| G-61 | H2: the pre-update snapshot is protected only by retention. If a second snapshot of the host is taken the same day (a retry, an extra backup, or a scheduled run that had not happened yet), only keep-last 3 keeps it, which with the daily timer is about two days; nothing pins a snapshot (read from `platform/backup/backup.sh` and restic's rules, not tried; `docs/host-updates.md` step 6) | GAP | A decision on pinning pre-update snapshots, and a test of the retention reading |
+| G-61 | H2: the pre-update snapshot is protected only by retention, not pinned. Every snapshot is now kept for at least 7 days of newer backups, including same-day runs (`terrace.backup.retention.keepWithinDays`) | MITIGATED | Nothing needed unless a rollback must stay possible for longer than 7 days |
 | G-62 | H9 and the time limit: a migration that fails inside `bin/migrate`, or is killed by the unit's `TimeoutStartSec = 180` (the preflight and the migration share it), leaves the marker at the old revision; the new generation's gate stays closed, but a generation rollback could start the old CMS on whatever the database now is. **Ran in a VM (update drill, 2026-11-27, one release pair whose new release adds one migration, the failing build's limit lowered to 60 s):** a migration that failed, and one killed before its commit, left the ledger and schema unchanged (Payload commits each migration in its own transaction), and the tool then allows a plain `rollback`; one killed after its commit (the commit held on an absent synchronous standby) left the migration in the ledger and the old marker, and every way back was refused with no flag; the migration's database session can outlive its killed unit. **Still open:** a release with a non-transactional step; the 180 s limit on real data (measured only at about 3 to 6 seconds on empty or small synthetic databases; raising it is a code change); several new migrations; and your decision whether a failed attempt should be marked so no generation's gate opens (`docs/host-updates.md` step 10; `docs/backlog.md`) | GAP (partly exercised in a VM) | A decision on marking a failed attempt, a measured limit for real data, and a release with several migrations |
 | G-63 | A restored host whose timers are never armed takes no scheduled backup, and nothing says so: the hold markers never expire, the freshness timer that would report a missing backup is itself held, and only `terrace-production status` shows it (Womb `docs/restore-promotion.md` step 21, `docs/production-profile.md`, `docs/backlog.md`) | GAP | Alerting that reaches a person (G-23); until then, check `terrace-production status` after 7.8's step 21 and at D5 |
 | G-64 | `terrace-production rollback` used to go to the newest older generation even when it was a failed attempt's. **Closed in code by Womb PR 79 (`0de7ccf`) and run in a VM by Womb PR 87:** it skips generations whose last record is a failure or an unfinished attempt and names them, refuses when none is eligible, and `rollback --generation N` chooses one explicitly (older than the current only; a WARNING for a failed or unfinished one). VM (update drill, five of five runs, 2026-11-27): a real plain `rollback` past a failed and an unfinished generation, `--generation N`, its warnings and its refusal of a newer generation; unit tests for the rest. A generation without any record stays eligible (nothing says it failed), so a rollback can still land on one that never ran well (9.7) | CLOSED IN VM REHEARSAL | Nothing further except a real host |
@@ -1686,6 +1665,8 @@ Each row is a GAP (no documented procedure), a NOT YET BUILT item, or a conflict
 
 ## Decisions waiting on you
 
+Since 2026-12-24 a row here blocks nothing by being open: [Part 1](#part-1-things-only-you-can-provide) lists the default for each, what only you can do, and what you have put off.
+
 | # | Decision | Default currently in code or docs |
 | --- | --- | --- |
 | D-1 | Approvers, fallback approvers, whether editors may approve, approval wording and evidence | Editors and administrators can both decide; wording is a placeholder |
@@ -1705,7 +1686,7 @@ Each row is a GAP (no documented procedure), a NOT YET BUILT item, or a conflict
 | D-15 | Gravity Forms: keep or drop each of the seven forms | Entries excluded; nothing rebuilt |
 | D-16 | Event and menu source of truth; Google Calendar and Drive | Sample events labelled fictional; official events page linked |
 | D-17 | Donations: Stripe account, links, wording; live switch | Unset `DONATIONS_MODE` behaves as `disabled` (`web/src/lib/server/donations.ts`); old donation page remains; no tax-deductibility claim |
-| D-18 | Backups: Storage Box and B2, dataset owners, escrow location, provider image backups, quiet window | Two targets in the plan, none exist; owners "TBD"; retention 3 plus 7 daily, 4 weekly, 6 monthly |
+| D-18 | Backups: the Storage Box and B2 accounts, escrow custody, provider image backups, quiet window | Plan is both targets (none exist yet); you own every dataset; keep 7 days of every run, then 30 daily, 12 weekly, 12 monthly (1A) |
 | D-19 | Public hostnames and certificate method | `headscale.terracefclub.org` and `vaultwarden.terracefclub.org` only; manual certificate mode is the default (port 80 closed on the app host); ACME mode is built (D-35 to D-38) |
 | D-20 | CDN provider and timing | None; after origin acceptance; all responses currently `private, no-store` |
 | D-21 | Content freeze and cutover date | None |

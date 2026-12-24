@@ -834,21 +834,19 @@ not exist (G-23).
 What a backup run can remove. READ from `platform/backup/backup.sh` and the
 retention options in `platform/backup.nix`, not tried across a promotion. The run
 does `restic backup --tag terrace --host <hostname>` and then `forget --tag
-terrace --group-by host,tags --prune` with keep-last 3, daily 7, weekly 4, monthly
-6 (restic's rules, summarised in [backups](backups.md#retention)). Everything in
+terrace --group-by host,tags --prune` with keep-within 7 days,
+keep-last 3, daily 30, weekly 12, monthly 12 (restic's rules, summarised in [backups](backups.md#retention)). Everything in
 the repository with the same host name and tag is one group, whoever wrote it.
 Per run, the group gains one snapshot and loses the ones outside the keep rules.
 Consequences:
 
-- A snapshot that was the newest when you restored from it is among the 3 newest
-  after the next two runs, so under the default settings one or two backups cannot
-  remove it. The promotion drill showed this on the app replacement: still listed
-  after step 21's backup and one more, and removed by the third run, which fell on
-  the same day. Only keep-last 3 decided that, because every run fell on one day;
-  the drill compares what restic did with its own reading of the keep rules, and the
-  daily, weekly and monthly rules are not exercised. If you restored from an older snapshot because the newest was bad, it
-  is already not among the newest: one more run can push it out, unless it is the
-  kept newest snapshot of its day, week or month. Settings lower than the defaults
+- A snapshot you restored from stays listed for at least seven days of newer
+  backups under the default settings, whether or not it was the newest (restic's
+  keep-within rule). After that it survives only as the newest of its day, week
+  or month. The promotion drill compares what restic did with its own reading of
+  the keep rules; its runs fall on one day, so the daily, weekly and monthly rules
+  are not exercised there (the backup VM test exercises them).
+  Settings lower than the defaults
   change this; the effect of a changed policy is **not determined from the
   repository**.
 - What a backup from a half-restored replacement certainly does is add a snapshot
@@ -1018,7 +1016,7 @@ list every run).
   No erasure ledger outside the restored data was found, in this repository or in
   the website source, so where one would live is **not determined from the
   repository**. Retention keeps erased data in older snapshots for months
-  (keep-daily 7, weekly 4, monthly 6), which AGENTS.md's member-privacy rules make
+  (daily 30, weekly 12, monthly 12), which AGENTS.md's member-privacy rules make
   a question for the owner. What the operator does, in order: D2b decided before
   adoption; the list of erasures made since the snapshot's time obtained from the
   owner, from records kept outside this system; replay after the migration gate

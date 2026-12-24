@@ -562,10 +562,9 @@ marked so.
   release whose manifest lacks a migration the ledger holds (unless
   `--cms-stays-down`, which warns against starting the old migration unit); the
   old unit itself still has no such check.
-- Hazard, decide: the pre-update snapshot is protected only by retention. If a
-  second snapshot of the host is taken the same day, keep-last 3 is all that keeps
-  it (about two days with the daily timer, reading restic's rules; not tried).
-  Decide whether pre-update snapshots need a pin, and test the retention reading.
+- Mitigated 2026-12-24: the pre-update snapshot is not pinned, but every snapshot
+  is now kept for at least 7 days of newer backups (`keepWithinDays`), including
+  same-day runs.
 - Done 2026-11-25 (engineering change; the owner was told it was planned and has
   not answered): the website has the CMS's migration gate. `terrace-web.service`
   runs `requireMigration` (`platform/website.nix`, as root: the marker is in the CMS
