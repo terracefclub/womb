@@ -10,6 +10,9 @@ let
   coverage = import ../../platform/service-coverage.nix {inherit lib;};
   pkgs = import platform.inputs.nixpkgs {system = "x86_64-linux";};
   stub = pkgs.writeText "production-eval-only" "";
+  # The library rewrite (platform/security-fixes) reads the built system, which
+  # would make these checks build stand-ins. They still require it enabled.
+  extraModules = [{system.replaceDependencies.replacements = lib.mkForce [];}];
   pin = builtins.fromJSON (builtins.readFile ../../platform/website-release.json);
   release = {
     web = stub;
@@ -44,7 +47,7 @@ let
   evaluateApp = parameters: extra:
     import ./production-config.nix {
       role = "app";
-      inherit release hardwareModule;
+      inherit release hardwareModule extraModules;
       identityContract = stub;
       localModule = {
         imports = [extra];
@@ -72,7 +75,7 @@ let
   evaluateRelay = parameters: extra:
     import ./production-config.nix {
       role = "relay";
-      inherit hardwareModule;
+      inherit hardwareModule extraModules;
       localModule = {
         imports = [extra];
         networking.hostName = "relay";
@@ -372,6 +375,7 @@ let
     ++ check "test-only override: extra trust or CA variables" (p.instance != "production" || (cfg.security.pki.certificateFiles == [] && p.tls.trustAnchorFile == null && lib.all (service: !(service.environment ? NODE_EXTRA_CA_CERTS) && !(service.environment ? LEGO_CA_CERTIFICATES)) (lib.attrValues services)))
     ++ check "bootstrap administrator" (p.instance != "production" || role != "app" || !(services.keycloak.serviceConfig ? EnvironmentFile))
     ++ check "K3s" (!cfg.services.k3s.enable)
+    ++ check "patched libraries" cfg.system.terraceSecurityFixes.enable
     ++ check "toplevel does not evaluate: ${firstError}" ((builtins.tryEval cfg.system.build.toplevel.drvPath).success)
     ++ lib.optionals (role == "app") (
       check "static ids" (cfg.users.users.terrace_cms.uid == 44121 && cfg.users.users.terrace_web.uid == 44122)
@@ -441,7 +445,7 @@ let
   # Hetzner Cloud hardware (hetzner-hardware.nix with the cloud disk): the production app on it, DHCP included.
   hetznerApp = import ./production-config.nix {
     role = "app";
-    inherit release;
+    inherit release extraModules;
     identityContract = stub;
     hardwareModule = {
       imports = [install.nixosModules.hetzner-production-hardware];
@@ -456,6 +460,7 @@ let
   previousPin = builtins.fromJSON (builtins.readFile ../../platform/production/deploy-previous-release.json);
   spareKey = "terrace-eval-spare-1:" + lib.concatStrings (lib.replicate 43 "B") + "=";
   leaseInputs = {
+    inherit extraModules;
     disk = "/dev/sda";
     operatorKeys = ["${operatorKey} eval-only"];
     inherit escrowRecipient;
