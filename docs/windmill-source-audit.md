@@ -63,7 +63,7 @@ findings remain, checked on 2026-12-24:
 | Image | Python 3.12.16 | Listed fixes are only in 3.13 or later, and a newer runtime cannot run scripts locked to 3.12 (below). |
 | Image | `rsa` 0.9.10 in the bundled `uv` ([RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html)) | `uv`, including its main branch, gets it through `reqsign` crates. Replacing it means forking those. Windmill itself uses 0.10.0. |
 | Image | `magic-crypt` 3.1.13 ([RUSTSEC-2024-0430](https://rustsec.org/advisories/RUSTSEC-2024-0430.html)) | The advisory names no patched release ([issue](https://github.com/magiclen/rust-magiccrypt/issues/17)). Windmill's stored encrypted values depend on this crate. |
-| Image | SQLite [CVE-2026-152923](https://sqlite.org/cves.html) | No fixed release. |
+| Image | SQLite [CVE-2026-152923](https://nvd.nist.gov/vuln/detail/CVE-2026-152923) | No fixed release. |
 | Image | `flock` 0.4.0 | Reports match by name; the first fixed version listed, 3.0.0.4112, belongs to another product. |
 | Closure | glibc 2.44-79 | Five list a fix in 2.45 and one in 2.44; the rest list none, including old reports upstream does not treat as security bugs. Not reviewed one by one. |
 | Closure | GCC 16.2.0 CVE-2023-4039 | AArch64 only, and the listed fix predates this release. |
@@ -79,8 +79,8 @@ it would clear a net 4 Medium findings, with no change to Critical or High. The
 VM upgrade check then failed: a saved script whose lock says `# py: 3.12` asks
 `uv` for a 3.12 interpreter, `PYTHON_PATH` does not answer that request, and the
 job ends with `Python is managed through the NixOS system configuration`.
-Scripts deployed on the official image carry that line, so they would all stop
-working after migration until locked again. The runtime stays on 3.12. Moving
+Scripts locked on the official image by an instance set to 3.12 carry that line,
+so they would stop working after migration until locked again. The runtime stays on 3.12. Moving
 it needs a plan to relock existing scripts and their wheels, and a change to the
 nixpkgs Windmill patches, which name 3.12.
 
