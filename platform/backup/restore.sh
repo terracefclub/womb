@@ -212,10 +212,11 @@ case "$MODE" in
     restore_databases
     rc=0
     reconcile || rc=1
+    # On stderr, not in the report: its last line stays the verdict.
     if (( SECONDS > RESTORE_TARGET )); then
-      say "restore took ${SECONDS}s, LONGER than the ${RESTORE_TARGET}s target"
+      echo "restore took ${SECONDS}s, LONGER than the ${RESTORE_TARGET}s target" >&2
     else
-      say "restore took ${SECONDS}s, within the ${RESTORE_TARGET}s target"
+      echo "restore took ${SECONDS}s, within the ${RESTORE_TARGET}s target" >&2
     fi
     if [[ $KEEP -eq 1 && $rc -eq 0 && -d $DEST/pgdata ]]; then
       LEAVE_RUNNING=1
