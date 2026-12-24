@@ -26,11 +26,12 @@
     end-of-file-fixer = {
       enable = true;
       # Preserve the mirrored workflow lock byte-for-byte, including its EOF.
-      excludes = ["^windmill/" "^platform/windmill-functional/membership-script[.]lock$"];
+      excludes = ["^windmill/" "^platform/windmill-functional/membership-script[.]lock$" "[.]patch$"];
     };
     trim-trailing-whitespace = {
       enable = true;
-      excludes = ["^windmill/"];
+      # Patch context lines must stay byte for byte.
+      excludes = ["^windmill/" "[.]patch$"];
     };
     alejandra.enable = true;
     gitleaks-staged = {
