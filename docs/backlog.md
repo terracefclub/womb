@@ -1,6 +1,6 @@
 # Delivery backlog
 
-Updated 2026-11-24. GitHub is primary (2026-11-06): current work is tracked in the linked GitHub issues. The
+Updated 2026-12-24. GitHub is primary (2026-11-06): current work is tracked in the linked GitHub issues. The
 GitLab issue, merge-request and milestone links below are the historical audit trail ([Womb milestone](https://gitlab.com/terrace/tech/womb/-/milestones/1),
 [website milestone](https://gitlab.com/terrace/tech/tfc-website/-/milestones/1), both historical). GitLab `!N` numbers are not
 GitHub PR numbers; see [migration and mirroring](github-migration.md). The step-by-step owner view, with proof status and open gaps,
@@ -25,6 +25,21 @@ establish a live deployment. Link each small MR to its issue.
 | 13 | [Documenso/Windmill](https://gitlab.com/terrace/tech/womb/-/issues/8) (historical; GitHub [womb #11](https://github.com/terracefclub/womb/issues/11), which lists GitLab #8 among its sources; live integrations are tracked in [womb #12](https://github.com/terracefclub/womb/issues/12)) | Per-user access, signing/email/storage, workflow parity, restore | Optional [signed Documenso fresh-node recovery](full-rehearsal.md), Windmill per-user SSO/worker/restart and Vaultwarden encrypted item/attachment/restart proofs passed; the complete all-services originals-off replacement recovery and teardown passed with retained data/identity proofs; production capacity and cutover remain gated |
 | 14 | [On premises](https://gitlab.com/terrace/tech/womb/-/issues/9) (historical; GitHub [womb #13](https://github.com/terracefclub/womb/issues/13)) | Hardware/disks/network inventory; HA/Frigate integration | Hardware/access pending |
 | 15 | [Community pilot](https://gitlab.com/terrace/tech/tfc-website/-/issues/6) (historical; GitHub [tfc-website #4](https://github.com/terracefclub/tfc-website/issues/4)) | Approval, per-user Keycloak, privacy/moderation, opt-in mentorship | Payload/SvelteKit pilot; identity and permission-enforced collections merged. Member lifecycle merged (website PR 9; `dev` now `9fa1341`): applications and approval, single-use invitations, outbox without a mail transport, offboarding, moderation reports, export, erasure and the sweep, plus loopback-only realm provisioning. Website PR 14 fixed the defects the 2026-11-18 real-browser rehearsal found (admin member picker and offboarding in the UI, automatic first-sign-in linking by verified email, erasure of unlinked applications) and re-verified the whole member chain locally; the sweep is packaged as `bin/sweep` (PR 15) and Womb runs it on a daily timer with the outbox in backup and restore, proven in the VM rehearsal (2026-11-19, synthetic data). An opt-in bulk roster onboarding tool (website PR 21) exists, unused and tested in code only; the default stays that everyone applies. Mail delivery, production provisioning and real hosts are not done. Not accepted or deployed |
+
+## Open after the final integration run (2026-12-24)
+
+[Evidence](evidence/final-integration-2026-12-23.md).
+
+- **By 2027-01-05:** the OpenSSL and glibc exceptions expire on 2027-01-12. The
+  fixes are only on nixpkgs staging branches. Choose a full rebuild with the
+  fixed versions, or a reviewed renewal if they have not reached a channel
+  ([audit](evidence/exceptions-audit-2026-12-23.md)).
+- Unexplained, each seen once: `windmill-functional-check` on falcon, and the
+  local off-site rehearsal stopping at the Documenso sign-in page.
+- The Documenso upload retry has not been seen to act; watch for the upload step
+  failing again.
+- SQLite inside Windmill's Bun and Headscale's Go library is unpatched.
+- Alerts have no delivery.
 
 ## Release gates
 

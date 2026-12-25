@@ -465,7 +465,20 @@ def main():
                     ui_diagnostics["documentRoute"] = int(urlsplit(page.url).path == "/t/rehearsal-team/documents" and urlsplit(page.url).netloc == "documents.terrace.invalid")
                     assert response.status == 200 and ui_diagnostics["documentRoute"] == 1
                     stage = "native unsigned PDF upload"
-                    page.get_by_test_id("document-upload-input").first.set_input_files({"name": "synthetic-unsigned.pdf", "mimeType": "application/pdf", "buffer": pdf_fixture()})
+                    # The server-rendered input exists before the page can use it, and a
+                    # file chosen too early is silently lost (seen on I/O-loaded hosts).
+                    # Choose again only while no upload request has left the browser.
+                    upload = page.get_by_test_id("document-upload-input").first
+                    for attempt in range(1, 7):
+                        try:
+                            with page.expect_request(lambda request: request.method == "POST" and "envelope" in urlsplit(request.url).path, timeout=10000):
+                                upload.set_input_files([])
+                                upload.set_input_files({"name": "synthetic-unsigned.pdf", "mimeType": "application/pdf", "buffer": pdf_fixture()})
+                            break
+                        except Exception as error:
+                            if login_exception_class(error) != "PlaywrightTimeout" or attempt == 6:
+                                raise
+                            print("Documenso ignored upload choice " + str(attempt) + "; choosing again.", file=sys.stderr)
                     page.wait_for_url(re.compile(r"/t/rehearsal-team/documents/.+/edit"))
                     stage = "native original PDF download"
                     # v2 starts at Document & Recipients; its PDF canvas belongs
