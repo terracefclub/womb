@@ -431,9 +431,9 @@ secrets store; neither belongs in this public repository.
     operatorKeys = ["ssh-ed25519 AAAA... operator"];
     escrowRecipient = "age1...";
     app = {
-      webHostname = "www.terracefclub.org";
-      cmsHostname = "cms.terracefclub.org";
-      identityHostname = "id.terracefclub.org";
+      webHostname = "prod.terracefclub.org";
+      cmsHostname = "cms.prod.terracefclub.org";
+      identityHostname = "id.prod.terracefclub.org";
       backup.primary = {
         repository = "sftp:uNNNNNN@uNNNNNN.your-storagebox.de:terrace-app";
         port = 23;

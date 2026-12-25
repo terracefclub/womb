@@ -90,4 +90,6 @@ in
       production = production // {backup = backup "sftp:a@b:c";};
       staging = staging // {backup = backup "sftp:a@b:c";};
     };
-  }; "Website environment evaluation checks passed: 9.\n"
+  };
+  # The sandbox machine of tools/website-sandbox evaluates.
+  assert lib.hasSuffix ".drv" (import ./website-sandbox-host.nix {}).drvPath; "Website environment evaluation checks passed: 10.\n"
