@@ -81,7 +81,7 @@ never run); **RAN** (a local `nix eval` made for this document, no build, no VM)
 Terms, each defined once:
 
 - **Revision**: a Womb commit. **Pin**: the website release Womb names in
-  `platform/website-release.json` (`revision`, the two archive hashes, the
+  `platform/website-release-prod.json` (`revision`, the two archive hashes, the
   migration ledger) and the realm producer it names in
   `platform/identity-contract.json`. A **re-pin** changes them.
 - **System closure** (or **toplevel**): the store path
@@ -636,12 +636,12 @@ revision the host runs:
 
 ```sh
 git diff --stat <running revision> <new revision> -- platform/ infra/nixos/
-git diff <running revision> <new revision> -- platform/website-release.json platform/identity-contract.json platform/production/inventory.json platform/flake.lock
+git diff <running revision> <new revision> -- platform/website-release-prod.json platform/identity-contract.json platform/production/inventory.json platform/flake.lock
 ```
 
 What each file means for the procedure (READ):
 
-- `platform/website-release.json` `revision` changed: the migration gate closes at
+- `platform/website-release-prod.json` `revision` changed: the migration gate closes at
   activation (steps 7 and 10). Same revision: the gate stays open and step 10 does
   not apply.
 - `platform/identity-contract.json` changed: the realm definition changes; Keycloak's
@@ -1169,9 +1169,9 @@ rewrite large tables; this repository cannot tell, and raising the limit is a co
 change (a new revision).
 
 Worked: both starts succeed; the marker equals the new `revision` in
-`platform/website-release.json`; the ledger names are exactly that file's
+`platform/website-release-prod.json`; the ledger names are exactly that file's
 `migrations` list, in order (operator machine: `jq -r '.migrations[]'
-platform/website-release.json`), and the second reading equals the first (the
+platform/website-release-prod.json`), and the second reading equals the first (the
 website's runtime contract: "Run it once more to confirm no pending migration").
 
 Failed, by a guard or an operator tool (the journal says so before any stop:

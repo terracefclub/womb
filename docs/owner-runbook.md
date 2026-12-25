@@ -1184,13 +1184,13 @@ Everything in this subsection is PROVEN IN VM REHEARSAL on synthetic data (Womb 
         - one for `staging`, `cms.staging`, `id.staging` in `/var/lib/terrace-environments/staging/tls/`
         - one for `prod`, `cms.prod`, `id.prod` in `/var/lib/terrace-environments/prod/tls/`
         - one wildcard for `*.sandbox.terracefclub.org` in `/var/lib/terrace-environments/sandbox-tls/`. A public wildcard needs the DNS-01 method: a DNS API credential, or a TXT record by hand at each renewal.
-        - After replacing a certificate, restart that environment (`systemctl restart container@prod`); a sandbox takes the new one at its next update.
-        - Renewal is not automated on the environments host. `docs/tls.md` automates it only for the dedicated production role.
+        - Or let the host obtain and renew them: `terrace.websiteEnvironments.certificates` (`docs/website-environments.md`, "Certificates"). You accept Let's Encrypt's terms, give a contact address and, for the wildcard only, a DNS API token.
+        - After replacing a certificate by hand, reload it: `nixos-container run prod -- systemctl reload nginx`, or `terrace-sandbox certificates` for the sandboxes. `terrace-certificates check` confirms it.
     3. `terrace-environment init prod` once on HOST-A, then escrow the created `inputs` directory as in Part 7.
     4. Two off-site backup repositories, each with its own account, SSH key and password: one for production, one for staging (1.14).
     5. The first production identity administrator and editors (1.9, Part 5). The environments host does not carry the `terrace-identity-admin` tool; the dedicated production role does.
-    6. Before sandboxes are public: a separate domain for them, or `__Host-` session cookies on the website.
-    7. A deploy key for the website's CI, so opening and closing a pull request creates and destroys its hosted sandbox (`TERRACE_SANDBOX_TARGET`).
+    6. Decide whether sandboxes get a separate domain. The website's own session cookies are already closed to them (`__Host-`); a separate domain also protects the Keycloak sign-in page's cookies.
+    7. To keep a sandbox running for each pull request: a key pair for the website's CI, its public half in `sandboxes.ciKeys` on HOST-B, and the two variables and one secret in `docs/website-environments.md`, "A hosted sandbox machine". Until then each pull request is checked inside CI.
     8. The public launch itself (moving visitors from the current site) stays in Part 8 and needs its own decision.
 
 ## Part 7. Backups and recovery

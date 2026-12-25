@@ -107,7 +107,8 @@ in {
       };
       # The local DNS stand-in has no zones to compare with.
       security.acme.certs.sandbox = {
-        dnsPropagationCheck = false;
+        dnsAuthoritativePropagationCheck = false;
+        dnsRecursivePropagationCheck = false;
         dnsResolver = "acme:8053";
       };
       systemd.services =
