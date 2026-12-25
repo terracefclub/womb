@@ -21,8 +21,8 @@ tools/build-farm --env CHECK_TIMEOUT=14400 --env CHECK_BUILD_TIMEOUT=14400 \
 
 "Under 60 s" means nothing was run again: Nix returned a result it had already
 built from identical inputs, or the check only evaluates. The last column gives
-an earlier run of the same check, on an earlier commit of this work, where one
-took longer.
+for those rows only, an earlier run of the same check on an earlier commit of
+this work, where one took longer.
 
 | Command | Host | Result | Time | Earlier run |
 | --- | --- | --- | --- | --- |
@@ -96,11 +96,11 @@ with `NIX_CONFIG='builders ='`. Both passed with no unexcepted finding.
 | Documenso source image: 3 unexcepted findings | `axios` 1.20.0 and `domutils` 3.2.2 | Fixed, #217 |
 | Migration rehearsal driver build timed out | The builder's hourly garbage collection removed an unrooted closure needed at evaluation | Fixed, #217 (prewarm roots) |
 | CI could not fetch Debian patches (HTTP 503) | Upstream outage | Patches vendored, #217 |
-| Documenso browser `create` cut off with exit 124 (octopus twice, sirver twice) | The 240 s phase budget: the same phase passed in 87 s on falcon and 235 s on sirver, which stalls on disk I/O | Budget 600 s, #219 |
-| Documenso upload step timed out; no upload request had left the browser (sirver, falcon) | **Inferred:** the file was chosen before the page was ready | #219 chooses again while no request is seen |
+| Documenso browser `create` cut off with exit 124 (octopus once, sirver twice) | The 240 s phase budget: the same phase passed in 87 s on falcon and 235 s on sirver, which stalls on disk I/O | Budget 600 s, #219 |
+| Documenso upload step timed out; no upload request had left the browser (sirver; once on falcon with an intermediate version of the script) | **Inferred:** the file was chosen before the page was ready | #219 chooses again while no request is seen |
 | `windmill-ce`, `documenso-functional` on octopus: service start timeouts | **Inferred:** slow disk on a loaded host; both passed on sirver | Not changed |
 | Local off-site rehearsal stopped once at the Documenso sign-in page (falcon, `bef69dc`) | **Not known.** It ran beside a monitor check; the next run passed | Open |
-| `windmill-functional-check` failed once on falcon before this run | **Not known.** The log is gone. The test now prints a safe summary; it passed on falcon, octopus and sirver | Open |
+| `windmill-functional-check` failed once on falcon before this run | **Not known.** The log is gone. The test now prints a safe summary; it passed on falcon and sirver | Open |
 | sirver `/run/nix-builds` (40 GB tmpfs) filled up | Kept failed-build directories from these runs | Removed; do not use `--keep-failed` in series on sirver |
 
 With the final form of #219 (`2bf01c0`), Documenso `functional`,
