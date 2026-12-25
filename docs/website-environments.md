@@ -162,8 +162,9 @@ What CI's key can do, and why:
   data, by fixed names and with size limits. The host checks that the archives
   were built from that revision and builds the sandbox from its own copy of this
   repository, in a throwaway account. CI cannot supply a system, a unit or a host
-  name. The pull request's code runs only as the website's and CMS's own
-  unprivileged services inside the sandbox.
+  name. The pull request's code runs only inside the sandbox, as the website's and
+  CMS's own unprivileged services, and once as `nobody` to produce the realm. That
+  step returns data only; the environment files and passwords are not its choice.
 - Whoever holds the key can still replace or destroy any pull request's sandbox.
   Only `sandbox-host.yml` gets it: GitHub always takes that file from the default
   branch, so a pushed branch cannot change it, and it ignores forks.

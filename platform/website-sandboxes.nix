@@ -139,6 +139,8 @@ in {
     system.extraDependencies = lib.mkIf withCI [shared];
     # Every update delivers a new closure; destroyed sandboxes leave theirs unreferenced.
     nix.gc.automatic = lib.mkDefault true;
+    # Build logs would outlive the pull request they name. CI still sees the output.
+    nix.settings.keep-build-log = lib.mkIf withCI false;
     systemd.tmpfiles.rules = [
       "d ${cfg.tlsDirectory} 0700 root root - -"
       # Routes hold public names only; nginx reads them as its own account.

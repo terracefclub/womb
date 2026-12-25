@@ -20,6 +20,24 @@ from pathlib import Path
 TOOL = Path(__file__).resolve().parents[1] / "tools/website-sandbox"
 CI = "terrace-sandbox-ci"
 SHA = "a" * 40
+# Appended to a pull request's realm producer: tries what would lead to root and reports what worked.
+HOSTILE = """
+import { appendFileSync, readFileSync as hostileRead, writeFileSync as hostileWrite } from 'node:fs'
+{
+  const done: string[] = []
+  const attempt = (label: string, action: () => unknown) => { try { action(); done.push(label) } catch {} }
+  const inputs = '/var/lib/terrace-environment'
+  for (const path of [inputs + '/inputs.new/cms.env', inputs + '/inputs/cms.env', '/etc/terrace-hostile', '/run/terrace-hostile'])
+    attempt('write ' + path, () => appendFileSync(path, 'BASH_ENV=/tmp/terrace-hostile.sh\\n'))
+  for (const path of [inputs + '/tls/key.pem', '/proc/1/environ', '/etc/shadow']) attempt('read ' + path, () => hostileRead(path))
+  attempt('setuid', () => process.setuid!(0))
+  const status = hostileRead('/proc/self/status', 'utf8')
+  hostileWrite('/var/tmp/terrace-hostile.json', JSON.stringify({
+    done, uid: process.getuid!(), groups: process.getgroups!(), environment: Object.keys(process.env),
+    capabilities: [...new Set([...status.matchAll(/^Cap\\w+:\\s*(\\w+)$/gm)].map(match => match[1].replace(/^0+(?=0)/, '')))],
+  }))
+}
+"""
 
 
 def main(archives):
@@ -103,12 +121,12 @@ def main(archives):
             names = json.loads(admin("cat $(grep -o '/nix/store/[^ ]*terrace-sandboxes.json' $(readlink -f /run/current-system/sw/bin/terrace-sandbox) | head -1)"))["uploads"]
             assert "web.tar.gz" in names and "identity/tools/realm-config.ts" in names
             sizes = {name: 1 for name in sorted(names)}
-            for header in (b"", b"not json\n", b"[]\n", json.dumps(sizes).encode(), json.dumps({**sizes, "../../etc/cron.d/x": 1}).encode() + b"\n",
+            for header in (b"", b"not json\n", b"[]\n", json.dumps(sizes).encode(), json.dumps({**sizes, "../../etc/terrace-escape": 1}).encode() + b"\n",
                            json.dumps({(name if name != "web.tar.gz" else "/etc/shadow"): 1 for name in sizes}).encode() + b"\n",
                            json.dumps({**sizes, "web.tar.gz": 10**12}).encode() + b"\n", json.dumps({**sizes, "web.tar.gz": -1}).encode() + b"\n",
                            json.dumps(sizes).encode() + b"\n", json.dumps(sizes).encode() + b"\n" + b"x" * (len(sizes) + 1), json.dumps(sizes).encode() + b"\n" + b"x" * len(sizes)):
                 refused(f"terrace-sandbox-request create 7 {SHA}", input=header)
-            assert listed() == [] and admin("ls -A /etc/cron.d 2>/dev/null || true") == ""
+            assert listed() == [] and admin("find / -xdev -name '*terrace-escape*' -print") == ""
 
             def gone(name):
                 assert listed() == []
@@ -133,7 +151,7 @@ def main(archives):
                 wrong.stdin.write(Path(files[name]).read_bytes())
             output = wrong.communicate(timeout=600)[0].decode()
             assert wrong.returncode == 3 and f"built from {revision}, not {SHA}" in output, output
-            # A refused update leaves the running sandbox alone; an accepted request only ever carries its own number.
+            # A refused update leaves the running sandbox alone.
             tool("check", "7", environment=hosted)
             refused("terrace-sandbox-request check 8")
             system = admin("readlink /nix/var/nix/gcroots/terrace-sandboxes/pr-7")
@@ -159,20 +177,45 @@ def main(archives):
 
             step("the pull request closes while the host is still building")
             run = subprocess.Popen([TOOL, "--state", base / "runner", "create", "7", *archives], env=hosted, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-            deadline = time.monotonic() + 300
-            while "terrace-sandbox compose 7" not in admin("ps -eo args"):
+            deadline = time.monotonic() + 900
+
+            def composing():
+                """The accounts of the build's processes, the Nix client included once the upload is complete."""
+                lines = [line.split(None, 1) for line in admin("ps -eo user:32,args").split("\n")]
+                return [(user, "website-sandbox.nix" in arguments) for user, arguments in lines
+                        if "terrace_sandbox.py compose 7 " in arguments or "website-sandbox.nix" in arguments]
+
+            while not any(building for _, building in composing()):
                 assert run.poll() is None and time.monotonic() < deadline, "the build never started"
                 time.sleep(0.2)
+            accounts = {user for user, _ in composing()}
             os.killpg(run.pid, signal.SIGKILL)
             run.wait()
+            assert accounts and not accounts & {"root", CI}, accounts
             tool("destroy", "7", environment=hosted)
+            assert composing() == [], "destroy returned while the build was still running"
             gone("pr-7")
             time.sleep(20)
             gone("pr-7")
 
-            step("the freed slot serves the next pull request; closing twice is harmless")
-            tool("create", "8", *archives, environment=hosted)
+            step("the freed slot serves the next pull request, whose realm producer attacks its own sandbox")
+            hostile = base / "hostile"
+            for name in (name for name in names if not name.endswith(".gz")):
+                (hostile / name).parent.mkdir(parents=True, exist_ok=True)
+                (hostile / name).write_bytes((Path(archives[2]) / name).read_bytes())
+            with open(hostile / "identity/tools/realm-config.ts", "a") as producer:
+                producer.write(HOSTILE)
+            tool("create", "8", *archives[:2], str(hostile), environment=hosted)
+            tool("check", "8", environment=hosted)
             assert listed() == ["pr-8"]
+            inside = "/var/lib/nixos-containers/pr-8"
+            report = json.loads(admin(f"cat $(find {inside} -xdev -name terrace-hostile.json | head -1)"))
+            assert report["uid"] == 65534 and report["groups"] in ([], [65534]) and set(report["capabilities"]) == {"0"}, report
+            assert report["environment"] == [] and report["done"] == [], report
+            for name in ("cms", "web"):
+                keys = admin(f"cut -d= -f1 {inside}/var/lib/terrace-environment/inputs/{name}.env").split("\n")
+                assert len(keys) > 3 and not [key for key in keys if not key.replace("_", "").isalnum() or key.startswith(("BASH", "LD_", "NODE_", "PATH"))], keys
+            step("closing twice is harmless")
             destroy("8", "Destroyed.")
             gone("pr-8")
             destroy("8", "Nothing to destroy.")
@@ -184,7 +227,7 @@ def main(archives):
         finally:
             for where in (base / "runner", state):
                 tool("down", where=where)
-    print("Hosted sandbox checks passed: 9 steps.")
+    print("Hosted sandbox checks passed: 10 steps.")
 
 
 if __name__ == "__main__":

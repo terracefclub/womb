@@ -22,6 +22,11 @@ stop_applications() {
 systemctl start postgresql.target keycloak.service nginx.service
 current=""
 if [[ -f $marker ]]; then current=$(<"$marker"); fi
+# The CMS's account can write this file, and the name becomes part of a path below.
+if [[ -n $current && ! $current =~ ^[0-9a-f]{40}$ ]]; then
+  echo "Refused: $marker does not name a revision." >&2
+  exit 3
+fi
 
 # Applied migrations, one per line. A failed query stops the release: it must never look like an empty ledger.
 present=$(sql terrace_cms "select to_regclass('public.payload_migrations') is not null")

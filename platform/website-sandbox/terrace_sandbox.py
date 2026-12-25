@@ -142,20 +142,20 @@ class Sandboxes:
         name = f"pr-{pull_request}"
         # Held from the start, the build included: a destroy that arrives while this runs waits, then removes the result.
         with self.lock(name):
-            if callable(system):
-                system = system()
-            manifest = self.manifest(pull_request, system)
             try:
                 self.reap()
             except RuntimeError as error:
                 # A stuck sandbox keeps its slot; it must not block the others.
                 print(f"Warning: {error}", file=sys.stderr)
+            if callable(system):
+                # Before an expensive build, and again below, where the slot is taken.
+                self.others(name)
+                system = system()
+            manifest = self.manifest(pull_request, system)
             if name in self.known():
                 self.remove(name)
             with self.lock("slots"):
-                records = [self.read(other) for other in self.known() if other != name]
-                if len(records) >= self.settings["max"]:
-                    raise Full(f"All {self.settings['max']} sandboxes are in use. Close a pull request or destroy one.")
+                records = self.others(name)
                 used = {record["slot"] for record in records if record}
                 slot = next(slot for slot in range(1, self.settings["max"] + 1) if slot not in used)
                 self.write(name, {"slot": slot, "created": self.now(), "status": "creating", "system": system,
@@ -167,6 +167,13 @@ class Sandboxes:
                 self.remove(name)
                 raise
         return self.describe(name)
+
+    def others(self, name):
+        """The records of all other sandboxes, provided they leave a slot free."""
+        records = [self.read(other) for other in self.known() if other != name]
+        if len(records) >= self.settings["max"]:
+            raise Full(f"All {self.settings['max']} sandboxes are in use. Close a pull request or destroy one.")
+        return records
 
     def copy_certificate(self, name):
         """Every step is relative to an open directory and follows no link: a sandbox's root may have planted one."""

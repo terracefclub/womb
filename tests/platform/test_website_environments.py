@@ -312,6 +312,10 @@ class Sandboxes(unittest.TestCase):
             raise terrace_sandbox.Refused("The upload was not accepted.")
         with self.assertRaises(terrace_sandbox.Refused):
             self.sandboxes.create(7, failing)
+        # A full host refuses before it builds anything.
+        self.sandboxes.create(8, self.system(8))
+        with self.assertRaises(terrace_sandbox.Full):
+            self.sandboxes.create(9, lambda: self.fail("built"))
         self.assertEqual(self.sandboxes.read("pr-7")["status"], "ready")
 
     def test_only_sandbox_names_can_be_removed(self):
