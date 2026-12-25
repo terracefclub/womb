@@ -89,10 +89,10 @@ def main(archives):
             def destroy(number, expected):
                 assert expected in tool("destroy", number, environment=hosted)
 
-            def refused(command, **options):
+            def refused(command, reason="", **options):
                 result = ssh(key, command, user=CI, **options)
                 output = result.stdout if isinstance(result.stdout, str) else result.stdout.decode(errors="replace")
-                assert result.returncode == 3 and "Refused: " in output and "root:" not in output, f"{command!r}: {result.returncode} {output}"
+                assert result.returncode == 3 and "Refused: " in output and reason in output and "root:" not in output, f"{command!r}: {result.returncode} {output}"
 
             step("the CI key can send three requests and nothing else")
             assert ssh(key, "terrace-sandbox-request destroy 7").returncode == 255, "the CI key must not log in as root"
@@ -121,11 +121,15 @@ def main(archives):
             names = json.loads(admin("cat $(grep -o '/nix/store/[^ ]*terrace-sandboxes.json' $(readlink -f /run/current-system/sw/bin/terrace-sandbox) | head -1)"))["uploads"]
             assert "web.tar.gz" in names and "identity/tools/realm-config.ts" in names
             sizes = {name: 1 for name in sorted(names)}
-            for header in (b"", b"not json\n", b"[]\n", json.dumps(sizes).encode(), json.dumps({**sizes, "../../etc/terrace-escape": 1}).encode() + b"\n",
-                           json.dumps({(name if name != "web.tar.gz" else "/etc/shadow"): 1 for name in sizes}).encode() + b"\n",
-                           json.dumps({**sizes, "web.tar.gz": 10**12}).encode() + b"\n", json.dumps({**sizes, "web.tar.gz": -1}).encode() + b"\n",
-                           json.dumps(sizes).encode() + b"\n", json.dumps(sizes).encode() + b"\n" + b"x" * (len(sizes) + 1), json.dumps(sizes).encode() + b"\n" + b"x" * len(sizes)):
-                refused(f"terrace-sandbox-request create 7 {SHA}", input=header)
+            line = json.dumps(sizes).encode() + b"\n"
+            unexpected, size, short, long = "does not have exactly the expected files", "is empty or larger than", "ended early", "longer than announced"
+            for reason, data in (
+                    (unexpected, b""), (unexpected, b"not json\n"), (unexpected, b"[]\n"), (unexpected, line[:-1]),
+                    (unexpected, json.dumps({**sizes, "../../etc/terrace-escape": 1}).encode() + b"\n"),
+                    (unexpected, json.dumps({(name if name != "web.tar.gz" else "/etc/shadow"): 1 for name in sizes}).encode() + b"\n"),
+                    (size, json.dumps({**sizes, "web.tar.gz": 10**12}).encode() + b"\n"), (size, json.dumps({**sizes, "web.tar.gz": -1}).encode() + b"\n"),
+                    (short, line), (long, line + b"x" * (len(sizes) + 1)), ("", line + b"x" * len(sizes))):
+                refused(f"terrace-sandbox-request create 7 {SHA}", reason, input=data)
             assert listed() == [] and admin("find / -xdev -name '*terrace-escape*' -print") == ""
 
             def gone(name):
