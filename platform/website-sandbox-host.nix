@@ -34,6 +34,19 @@ in
           useNixStoreImage = builtins.fromJSON hosted;
           writableStore = builtins.fromJSON hosted;
           writableStoreUseTmpfs = false;
+          # Files in a Nix store are dated 1; this image dates them 0, and Keycloak refuses to start
+          # when the date of a provider differs from the one it was built with.
+          host.pkgs = pkgs.lib.mkForce (pkgs
+            // {
+              erofs-utils = pkgs.writeShellScriptBin "mkfs.erofs" ''
+                previous= arguments=()
+                for argument; do
+                  if [[ $previous == -T && $argument == 0 ]]; then argument=1; fi
+                  arguments+=("$argument") previous=$argument
+                done
+                exec ${pkgs.erofs-utils}/bin/mkfs.erofs "''${arguments[@]}"
+              '';
+            });
         };
         # Short-lived, and otherwise the builder's store.
         nix.gc.automatic = false;
