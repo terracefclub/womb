@@ -204,6 +204,7 @@ class Sandboxes:
         files = self.files(name)
         network = f"10.231.{100 + slot}"
         files["container"].mkdir(parents=True, mode=0o755)
+        files["container"].chmod(0o755)  # whatever the caller's umask
         self.copy_certificate(name)
         files["root"].parent.mkdir(parents=True, exist_ok=True)
         files["root"].symlink_to(system)
