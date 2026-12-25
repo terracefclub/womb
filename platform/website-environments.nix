@@ -102,7 +102,7 @@
     '';
   };
 in {
-  imports = [./website-sandboxes.nix];
+  imports = [./website-sandboxes.nix ./website-environments-certificates.nix];
   options.terrace.websiteEnvironments = {
     extraRoutes = lib.mkOption {
       type = lib.types.nullOr lib.types.str;

@@ -25,7 +25,12 @@
   bundles =
     if release != null
     then release
-    else import ../../platform/website-release.nix {inherit pkgs webArchive cmsArchive;};
+    else
+      # Production's own pin, moved only by `tools/website-promote prod` in a reviewed change.
+      import ../../platform/website-release.nix {
+        inherit pkgs webArchive cmsArchive;
+        pin = builtins.fromJSON (builtins.readFile ../../platform/website-release-prod.json);
+      };
   contract =
     if identityContract != null
     then identityContract
@@ -35,11 +40,13 @@
       platform.nixosModules.production-app
       {
         terrace.production.app.identityContract = contract;
-        terrace.website = {
-          webPackage = bundles.web;
-          cmsPackage = bundles.cms;
-          inherit (bundles) revision;
-        };
+        terrace.website =
+          {
+            webPackage = bundles.web;
+            cmsPackage = bundles.cms;
+            inherit (bundles) revision;
+          }
+          // lib.optionalAttrs (release == null) {nodeVersion = bundles.node;};
       }
     ];
     relay = [platform.nixosModules.production-relay];

@@ -27,7 +27,9 @@
     };
   };
   migrated = "/var/lib/terrace-cms/migrated-revision";
-  pin = builtins.fromJSON (builtins.readFile ../website-release.json);
+  # Production's own pin first; rehearsals also run staging's.
+  pins = map (file: builtins.fromJSON (builtins.readFile file)) [../website-release-prod.json ../website-release.json];
+  pin = lib.findFirst (candidate: candidate.revision == config.terrace.website.revision) null pins;
 in {
   imports = [
     ./base.nix
@@ -58,10 +60,10 @@ in {
     releaseMigrations = lib.mkOption {
       type = lib.types.nullOr (lib.types.listOf lib.types.str);
       default =
-        if config.terrace.website.revision == pin.revision
+        if pin != null
         then pin.migrations
         else null;
-      defaultText = lib.literalMD "the pinned migration list of `platform/website-release.json` when the host runs that revision, otherwise `null`";
+      defaultText = lib.literalMD "the migration list of `platform/website-release-prod.json` or `platform/website-release.json`, whichever the host's revision matches, otherwise `null`";
       description = "The CMS migration names of the release this host runs, recorded in the system manifest. `terrace-production activate` and `rollback` compare the database's migration ledger with the target system's list; `null` (unknown) makes them refuse any release change.";
     };
     backup = {

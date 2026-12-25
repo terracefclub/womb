@@ -9,6 +9,7 @@ import fcntl
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -21,6 +22,12 @@ RUN = "/run/current-system/sw/bin/"
 
 class Refused(Exception):
     """An expected refusal with a message for the operator."""
+    status = 3
+
+
+class Full(Refused):
+    """No free slot. Its own status, so CI can fall back to its own machine."""
+    status = 4
 
 
 class Sandboxes:
@@ -132,18 +139,19 @@ class Sandboxes:
         """Create, or replace from scratch, the sandbox of one pull request."""
         name = f"pr-{pull_request}"
         manifest = self.manifest(pull_request, system)
-        try:
-            self.reap()
-        except RuntimeError as error:
-            # A stuck sandbox keeps its slot; it must not block the others.
-            print(f"Warning: {error}", file=sys.stderr)
+        # Held from the start: a destroy that arrives while this runs waits, then removes the result.
         with self.lock(name):
+            try:
+                self.reap()
+            except RuntimeError as error:
+                # A stuck sandbox keeps its slot; it must not block the others.
+                print(f"Warning: {error}", file=sys.stderr)
             if name in self.known():
                 self.remove(name)
             with self.lock("slots"):
                 records = [self.read(other) for other in self.known() if other != name]
                 if len(records) >= self.settings["max"]:
-                    raise Refused(f"All {self.settings['max']} sandboxes are in use. Close a pull request or destroy one.")
+                    raise Full(f"All {self.settings['max']} sandboxes are in use. Close a pull request or destroy one.")
                 used = {record["slot"] for record in records if record}
                 slot = next(slot for slot in range(1, self.settings["max"] + 1) if slot not in used)
                 self.write(name, {"slot": slot, "created": self.now(), "status": "creating", "system": system,
@@ -156,16 +164,48 @@ class Sandboxes:
                 raise
         return self.describe(name)
 
+    def copy_certificate(self, name):
+        """Every step is relative to an open directory and follows no link: a sandbox's root may have planted one."""
+        directory = os.open(self.files(name)["container"], os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            for part in ("var", "lib", "terrace-environment", "tls"):
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(part, 0o700 if part in ("terrace-environment", "tls") else 0o755, dir_fd=directory)
+                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+                os.close(directory)
+                directory = child
+            for source in sorted(Path(self.settings["tlsDirectory"]).glob("*.pem")):
+                temporary = f".{source.name}.new"
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(temporary, dir_fd=directory)
+                descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400, dir_fd=directory)
+                with os.fdopen(descriptor, "wb") as target:
+                    target.write(source.read_bytes())
+                os.replace(temporary, source.name, src_dir_fd=directory, dst_dir_fd=directory)
+        finally:
+            os.close(directory)
+
+    def certificates(self):
+        """Give every running sandbox the renewed wildcard certificate. One failure does not stop the others."""
+        failed = []
+        for name in self.known():
+            with self.lock(name):
+                if (self.read(name) or {}).get("status") != "ready":
+                    continue
+                try:
+                    self.copy_certificate(name)
+                    self.run("nixos-container", "run", name, "--", RUN + "systemctl", "try-reload-or-restart", "nginx.service")
+                except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+                    failed.append(str(error))
+        if failed:
+            raise RuntimeError(" ".join(failed))
+
     def start(self, name, slot, system, hostnames):
         files = self.files(name)
         network = f"10.231.{100 + slot}"
-        tls = files["container"] / "var/lib/terrace-environment/tls"
-        tls.mkdir(parents=True, mode=0o700)
-        for source in sorted(Path(self.settings["tlsDirectory"]).glob("*.pem")):
-            shutil.copyfile(source, tls / source.name)
-            (tls / source.name).chmod(0o400)
-        for parent in (files["container"] / "var/lib/terrace-environment", files["container"]):
-            parent.chmod(0o700 if parent.name == "terrace-environment" else 0o755)
+        files["container"].mkdir(parents=True, mode=0o755)
+        files["container"].chmod(0o755)  # whatever the caller's umask
+        self.copy_certificate(name)
         files["root"].parent.mkdir(parents=True, exist_ok=True)
         files["root"].symlink_to(system)
         files["configuration"].parent.mkdir(parents=True, exist_ok=True)
@@ -239,6 +279,15 @@ class Sandboxes:
             left.append("network interface")
         return left
 
+    def check(self, pull_request):
+        """The synthetic sign-in, role and publication checks, inside the sandbox."""
+        name = f"pr-{pull_request}"
+        if (self.read(name) or {}).get("status") != "ready":
+            raise Refused(f"{name} is not running.")
+        # A new phase each time, so its synthetic event never collides with an earlier check.
+        return self.run("nixos-container", "run", name, "--", RUN + "env", f"TERRACE_SYNTHETIC_PHASE=-{int(self.now())}",
+                        RUN + "terrace-environment-protocol", "test").stdout.strip()
+
     def destroy(self, pull_request):
         name = f"pr-{pull_request}"
         with self.lock(name):
@@ -272,26 +321,47 @@ class Sandboxes:
                 "expires": int(min(record["created"] + self.settings["maxAgeSeconds"], activity + self.settings["idleSeconds"]))}
 
 
+def gate(command):
+    """The only commands a CI key may run (sandboxes.ciKeys)."""
+    words = shlex.split(command or "")
+    if words == ["nix-store", "--serve", "--write"]:
+        # `nix copy` delivers the sandbox's closure.
+        os.execv(RUN + "nix-store", words)
+    if words[:1] == ["terrace-sandbox"] and words[1:2] in (["create"], ["check"], ["destroy"], ["list"]):
+        return words[1:]
+    raise Refused("This key can only copy, create, check, list and destroy sandboxes.")
+
+
 def main(arguments):
+    if arguments == ["ssh"]:
+        try:
+            arguments = gate(os.environ.get("SSH_ORIGINAL_COMMAND"))
+        except (Refused, ValueError) as refusal:
+            print(f"Refused: {refusal}", file=sys.stderr)
+            return 3
     sandboxes = Sandboxes(json.loads(Path(os.environ["TERRACE_SANDBOX_SETTINGS"]).read_text()))
     action, values = (arguments[0] if arguments else ""), arguments[1:]
-    counts = {"create": 2, "destroy": 1, "reap": 0, "list": 0}
+    counts = {"create": 2, "check": 1, "destroy": 1, "reap": 0, "certificates": 0, "list": 0}
     if len(values) != counts.get(action, -1) or (values and not re.fullmatch(r"[1-9][0-9]{0,5}", values[0])):
-        print("usage: terrace-sandbox create PULL_REQUEST SYSTEM | destroy PULL_REQUEST | list | reap", file=sys.stderr)
+        print("usage: terrace-sandbox create PULL_REQUEST SYSTEM | check PULL_REQUEST | destroy PULL_REQUEST | certificates | list | reap", file=sys.stderr)
         return 2
     try:
         if action == "create":
             print(json.dumps(sandboxes.create(int(values[0]), values[1])))
+        elif action == "check":
+            print(sandboxes.check(int(values[0])))
         elif action == "destroy":
             print("Destroyed." if sandboxes.destroy(int(values[0])) else "Nothing to destroy.")
         elif action == "reap":
             sandboxes.reap()
+        elif action == "certificates":
+            sandboxes.certificates()
         else:
             for name in sandboxes.known():
                 print(json.dumps(sandboxes.describe(name) if sandboxes.read(name) else {"name": name, "status": "unknown"}))
     except Refused as refusal:
         print(f"Refused: {refusal}", file=sys.stderr)
-        return 3
+        return refusal.status
     except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
         print(f"Failed: {error}", file=sys.stderr)
         return 1

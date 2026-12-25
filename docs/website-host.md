@@ -25,7 +25,7 @@ remain disabled in actual host profiles; CDN activation remains separate.
 
 ## Accepted inputs
 
-`platform/website-release.json` pins the exact secret-free Linux x86-64 glibc
+`platform/website-release.json` (staging; production has its own copy, [website environments](website-environments.md)) pins the exact secret-free Linux x86-64 glibc
 archives from TFC source `5a6ac0063f7c9634ddf54201aee0ff491507f14d` (website `dev`: the
 [semver and esbuild advisory fixes](https://github.com/terracefclub/tfc-website/pull/31),
 [Node 24.22.3](https://github.com/terracefclub/tfc-website/pull/33) and the synthetic import path).

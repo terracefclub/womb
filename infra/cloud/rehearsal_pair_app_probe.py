@@ -333,7 +333,7 @@ def run(mode):
     require(status == 303)
     status, headers, body = member.request(WEB + "/members/")
     no_store(headers)
-    require(status == 200 and b"Pull up a chair" in body and any(cookie.name == "terrace_member" and cookie.secure and "HttpOnly" in cookie._rest
+    require(status == 200 and b"Pull up a chair" in body and any(cookie.name.removeprefix("__Host-") == "terrace_member" and cookie.secure and "HttpOnly" in cookie._rest
                                   for cookie in member.jar))
     guest, status = login(users[GUEST], WEB)
     require(status == 403 and guest.request(WEB + "/members/")[0] == 303 and anonymous.request(WEB + "/members/")[0] == 303)

@@ -21,11 +21,13 @@ one setting (`terrace.websiteEnvironments.domain`).
 - `terracefclub.org`, `www.terracefclub.org` and `princetonterraceclub.org` stay
   exactly where they point today. No environment claims them, and the module
   refuses to. Moving a public name to production is a later launch decision.
-- Sandboxes run unmerged code. A page on any `*.terracefclub.org` name can set
-  cookies for the whole domain, which could disturb a sign-in on `prod.`. The
-  sandbox domain is therefore its own setting (`sandboxDomain`). Before
-  sandboxes are reachable by the public, move it to a separate domain or give
-  the website's session cookies the `__Host-` prefix.
+- Sandboxes run unmerged code on a sibling name of `prod.`. The website's member
+  and editor cookies therefore carry the `__Host-` prefix: the browser never
+  sends them to another name and refuses any attempt to set them from one.
+  Sign-in cookies of Keycloak on the `id.` names are not sent elsewhere either,
+  but Keycloak cannot use the prefix, so a hostile sandbox page could still
+  plant junk there and disturb a sign-in. A separate `sandboxDomain` removes
+  that too.
 
 ## What each environment has
 
@@ -92,13 +94,14 @@ ask for it explicitly. Uploads and invitation files are never removed.
 
 - Opening or updating a pull request creates its sandbox. An update starts from
   an empty database, so a sandbox never depends on its own history.
-- Closing or merging the pull request ends it: in CI the job is cancelled with
-  its machine; on a hosted sandbox machine the website's CI must call
-  `destroy` (not wired yet, owner runbook 6.37). A timer on the host also
-  destroys any sandbox that is idle, too old, half-created or unknown, so a
-  missed event cannot leave one running.
+- Closing or merging the pull request ends it. Without a hosted machine, its CI
+  job is cancelled together with the job's own machine. With one, the close event
+  first cancels a run in progress and then calls `destroy`, which waits for a
+  creation that is still running on the host and removes the result. A timer on
+  the host also destroys any sandbox that is idle (12 hours), too old (72 hours),
+  half-created or unknown, so a missed event cannot leave one running for long.
 - There is a hard cap on concurrent sandboxes. Above it, creation is refused;
-  nothing is evicted.
+  nothing is evicted, and CI checks that pull request in its own runner instead.
 - Destroying a sandbox removes its container, database, uploads, secrets, route
   and logs, and the command fails if anything is left.
 
@@ -109,7 +112,8 @@ real host.
 
 ## Commands
 
-On a Linux builder, from this repository:
+On a Linux builder, from this repository (needs `openssl` on the PATH, for
+example from `nix shell nixpkgs#openssl`):
 
 ```sh
 tools/website-sandbox up --hours 8                       # one VM, stops by itself
@@ -122,14 +126,53 @@ tools/website-sandbox down
 ```
 
 `tools/website-sandbox ci 42 WEB CMS TFC_SOURCE` does the whole cycle and leaves
-nothing. The website's CI runs it for every pull request. With
-`TERRACE_SANDBOX_TARGET=root@HOST` the same commands drive a real host that has
-`terrace.websiteEnvironments.sandboxes.enable`; there `ci` creates and checks the
-sandbox and leaves it running.
+nothing. The website's CI runs it for every pull request.
+
+### A hosted sandbox machine
+
+With `TERRACE_SANDBOX_TARGET=root@HOST[:PORT]` the same commands drive a real host
+that has `terrace.websiteEnvironments.sandboxes.enable`. There `ci` creates or
+updates the sandbox, checks it and leaves it running for reviewers.
+
+- Put CI's public key in `sandboxes.ciKeys`. That key can copy a build in and
+  create, check, list and destroy sandboxes. It chooses what a sandbox runs, so
+  treat it, and anyone who can change the website's workflow, as root on that
+  machine. The module refuses a CI key on a host that carries staging or
+  production.
+- In the website repository, set the variables `TERRACE_SANDBOX_TARGET` and
+  `TERRACE_SANDBOX_KNOWN_HOSTS` (the host's verified key line) and the secret
+  `TERRACE_SANDBOX_SSH_KEY`. Without them CI keeps using its own runner.
 
 On an environments host: `terrace-environment status`, `init prod`,
-`release NAME [--restore-database]` and `check-secrets`; `terrace-sandbox list`,
-`create`, `destroy` and `reap`.
+`release NAME [--restore-database]` and `check-secrets`; `terrace-certificates
+check` and `renew NAME`; `terrace-sandbox list`, `create`, `check`, `destroy` and
+`reap`.
+
+## Certificates
+
+By default the operator puts `cert.pem` and `key.pem` in place by hand. The host can
+instead obtain and renew them:
+
+```nix
+terrace.websiteEnvironments.certificates = {
+  automatic = true;
+  acceptTerms = true; # the owner accepts Let's Encrypt's agreement
+  contact = "ADDRESS";
+  # Only on the sandbox machine, for the wildcard:
+  dnsProvider = "NAME"; # a lego provider name
+  dnsEnvironmentFile = "/var/lib/terrace-dns.env"; # its API token, root-only
+};
+```
+
+- Production and staging use http-01, so port 80 opens for the challenge and a
+  redirect. The sandbox wildcard needs dns-01.
+- Renewal starts with a third of the lifetime left (about 30 days). The new
+  certificate is handed to its container, or to every running sandbox, and nginx
+  reloads without a restart. A failed order is retried three times a day.
+- In both modes `terrace-certificates-check` runs daily and fails when a served
+  certificate is untrusted, names the wrong host or has fewer than 14 days left.
+  Once `terrace.monitor` is enabled with a destination
+  ([monitoring](monitor-host.md)), that failure is an alert. It is off today.
 
 ## Adding an environment
 
@@ -153,6 +196,8 @@ python3 -B tests/platform/test_website_environments.py
 python3 -B tests/platform/test_website_promote.py
 nix eval --raw --impure --file platform/website-environments-eval-check.nix
 platform/website-environments-check WEB CMS TFC_SOURCE PREVIOUS_WEB PREVIOUS_CMS   # VM, on a builder
+platform/website-certificates-check WEB CMS TFC_SOURCE      # VM: issue, renewal, expiry alert
+platform/website-sandbox-hosted-check WEB CMS TFC_SOURCE    # hosted lifecycle, a VM as the host
 ```
 
 ## Relation to the production application role
@@ -162,6 +207,9 @@ secrets, ACME and the deploy and restore drills. It is built from the same
 modules and takes its names as options, so it can serve the `prod.` names on a
 dedicated machine. The environments module is for a host that carries several
 environments. Which one carries production is decided when hosting is bought;
-the names are the same in both. That role still builds
-`platform/website-release.json`, the staging pin. Point it at
-`website-release-prod.json` before it carries production.
+the names are the same in both. `infra/nixos/production-config.nix` builds that
+role from `platform/website-release-prod.json`, so `tools/website-promote prod`
+moves it too, and it refuses staging's archives until then.
+Both pins still share one realm contract (`platform/identity-contract.json`). If a
+staging release changes that contract, an older production release no longer
+builds (the hashes refuse it) until it is promoted too.

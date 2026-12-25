@@ -451,6 +451,7 @@ nix build --no-link --print-out-paths --impure --expr '
      role = "app"; localModule = /private/deployment/host-app.nix;
      hardwareModule = { imports = [infra.nixosModules.cloud-disk];
                         terrace.cloudDisk.device = "/dev/disk/by-id/REPLACE_WITH_VERIFIED_DISK"; };
+     # <rev> is the revision in platform/website-release-prod.json.
      webArchive = /protected/terrace-web-<rev>-linux-x64-gnu.tar.gz;
      cmsArchive = /protected/terrace-cms-<rev>-linux-x64-gnu.tar.gz;
      tfcSource = /source/tfc-at-<rev>;

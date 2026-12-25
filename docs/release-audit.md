@@ -2,7 +2,9 @@
 
 Run this on the Linux builder for every candidate pin, before promotion. Use
 a private directory outside the two repositories. Supply the reviewed TFC Git
-repository and the two archives bound by `platform/website-release.json`.
+repository and the two archives bound by `platform/website-release.json`. While production
+still runs an older release, audit that one too: add `--prod` and supply the
+archives of `platform/website-release-prod.json`.
 The TFC checkout can have a different HEAD. The audit reads the four package
 and lockfile blobs directly from the pinned commit.
 

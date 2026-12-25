@@ -501,7 +501,7 @@ def audit(args):
                 summary["results"][part] = scan(scanner, work, local, part, out / (part + ".json"), image)
                 (work / (part + ".tar")).unlink()
         else:
-            pin = json.loads((ROOT / "platform/website-release.json").read_bytes())
+            pin = json.loads((ROOT / ("platform/website-release-prod.json" if args.prod else "platform/website-release.json")).read_bytes())
             summary.update(revision=pin["revision"], archives={k: pin[k] for k in PARTS})
             sources(args.tfc_source, pin["revision"], work / "source")
             for part in PARTS:
@@ -532,6 +532,7 @@ def main():
     for flag in ("windmill-manifest-sha256", "windmill-source-version", "windmill-revision"):
         parser.add_argument("--" + flag)
     parser.add_argument("--windmill-candidate", action="store_true")
+    parser.add_argument("--prod", action="store_true", help="audit the website release production runs, not staging's")
     args = parser.parse_args()
     website = [args.web, args.cms, args.tfc_source]
     images = [args.documenso, args.windmill]

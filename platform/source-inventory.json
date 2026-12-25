@@ -120,6 +120,30 @@
       }
     },
     {
+      "id": "website-and-cms-production",
+      "kind": "ci-release",
+      "owner": "website",
+      "pin": {
+        "file": "platform/website-release-prod.json"
+      },
+      "bindings": {
+        "infra/nixos/production-config.nix": [
+          "../../platform/website-release-prod.json"
+        ],
+        "platform/production/app.nix": [
+          "../website-release-prod.json"
+        ],
+        "platform/website-pinned-releases.nix": [
+          "website-release-prod.json"
+        ]
+      },
+      "exception": {
+        "reason": "The reviewed website release bundles are hash-checked by Nix. A reproducible Nix source build of both applications remains to be proven.",
+        "reviewed": "2026-12-15",
+        "reviewBy": "2027-01-15"
+      }
+    },
+    {
       "id": "vaultwarden",
       "kind": "source-recipe",
       "owner": "platform",

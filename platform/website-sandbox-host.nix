@@ -7,6 +7,8 @@
   memory ? "12288",
   cores ? "4",
   sandboxDomain ? "sandbox.terracefclub.org",
+  # A stand-in for a hosted machine (website-sandbox-hosted-check): closures arrive over SSH.
+  hosted ? "false",
 }: let
   platform = builtins.getFlake (toString ./.);
   pkgs = import platform.inputs.nixpkgs {system = "x86_64-linux";};
@@ -26,10 +28,15 @@ in
           cores = builtins.fromJSON cores;
           diskSize = 24576;
           graphics = false;
-          # Sandbox systems are built on the builder while this machine runs.
-          mountHostNixStore = true;
-          writableStore = false;
+          # Sandbox systems are built on the builder while this machine runs. A hosted
+          # machine has its own store and gets them copied.
+          mountHostNixStore = !builtins.fromJSON hosted;
+          useNixStoreImage = builtins.fromJSON hosted;
+          writableStore = builtins.fromJSON hosted;
+          writableStoreUseTmpfs = false;
         };
+        # Short-lived, and otherwise the builder's store.
+        nix.gc.automatic = false;
         terrace.websiteEnvironments = {
           enable = true;
           inherit sandboxDomain;

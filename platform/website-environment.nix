@@ -207,6 +207,8 @@ in {
       certificateKeyFile = "${root}/tls/key.pem";
     };
     systemd.services = {
+      # `systemctl reload nginx` then serves a renewed certificate without a restart.
+      nginx.serviceConfig.RefreshOnReload = "credentials";
       terrace-environment-inputs = {
         description = "Private inputs of this website environment";
         requiredBy = ["terrace-website-inputs.service" "keycloak.service" "keycloakPostgreSQLInit.service" "nginx.service"];
