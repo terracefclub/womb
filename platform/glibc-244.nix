@@ -1,6 +1,8 @@
 {
   pkgs,
   expected,
+  # Other libraries the same rewrite must replace.
+  replacements ? [],
 }: let
   # Only the patch file comes from the staging PR. Keep its Nix expressions out.
   fixes = pkgs.fetchurl {
@@ -17,12 +19,14 @@
   patch = drv:
     pkgs.replaceDependencies {
       inherit drv;
-      replacements = [
-        {
-          oldDependency = pkgs.glibc;
-          newDependency = libc;
-        }
-      ];
+      replacements =
+        [
+          {
+            oldDependency = pkgs.glibc;
+            newDependency = libc;
+          }
+        ]
+        ++ replacements;
     };
 in {
   inherit libc patch;

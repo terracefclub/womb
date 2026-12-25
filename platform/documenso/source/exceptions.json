@@ -188,6 +188,40 @@
         "docs/documenso-source.md#release-gate-exceptions"
       ],
       "expires": "2027-02-05"
+    },
+    {
+      "advisory": "CVE-2026-154739",
+      "packageType": "nix",
+      "package": "sqlite",
+      "version": "3.55.0",
+      "severity": "HIGH",
+      "scopes": [
+        "closure",
+        "archive"
+      ],
+      "reason": "Patched: platform/documenso/source/graphics.nix applies the upstream FTS5 position-list and page-size fix. The version number is unchanged, so the scanner still matches it.",
+      "evidence": [
+        "https://github.com/sqlite/sqlite/commit/2f98790dd224",
+        "platform/security-fixes/patches/CVE-2026-154739.patch"
+      ],
+      "expires": "2027-02-01"
+    },
+    {
+      "advisory": "CVE-2026-154740",
+      "packageType": "nix",
+      "package": "sqlite",
+      "version": "3.55.0",
+      "severity": "HIGH",
+      "scopes": [
+        "closure",
+        "archive"
+      ],
+      "reason": "Patched: platform/documenso/source/graphics.nix applies the upstream FTS5 prefix merge fix. The version number is unchanged, so the scanner still matches it.",
+      "evidence": [
+        "https://github.com/sqlite/sqlite/commit/2e21a28e8d6f",
+        "platform/security-fixes/patches/CVE-2026-154740.patch"
+      ],
+      "expires": "2027-02-01"
     }
   ]
 }

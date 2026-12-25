@@ -6,7 +6,7 @@
 }: let
   cfg = config.terrace.relay;
 in {
-  imports = [./monitor.nix];
+  imports = [./monitor.nix ./security-fixes/module.nix];
 
   options.terrace.relay = {
     enable = lib.mkEnableOption "independent Terrace Headscale relay";
@@ -27,6 +27,7 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
+    system.terraceSecurityFixes.enable = true;
     assertions = [
       {
         assertion = builtins.match "[a-zA-Z0-9.-]+" cfg.hostname != null;

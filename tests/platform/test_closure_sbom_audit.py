@@ -403,6 +403,17 @@ class RewriteTests(unittest.TestCase):
         self.assertEqual(component["properties"], self.new["components"][0]["properties"])
         self.assertEqual(self.new["components"][0]["version"], "")
 
+    def test_reads_a_percent_encoded_versionless_purl(self):
+        paths = {path: path.replace("app-1.0", "app-1.0+k3s1") for path in (self.old_app, self.new_app)}
+        for document, old, versioned in ((self.old, self.old_app, True), (self.new, self.new_app, False)):
+            component, = document["components"]
+            component["properties"][0]["value"] = paths[old]
+            if not versioned:
+                component.update(name="app-1.0+k3s1", purl="pkg:nix/app-1.0%2Bk3s1")
+        self.old_app, self.new_app = paths.values()
+        component, = self.enrich()["components"]
+        self.assertEqual(component["purl"], "pkg:nix/app@1.0")
+
     def test_rejects_missing_or_conflicting_cpe(self):
         component = self.new["components"][0]
         component["cpe"] = "cpe:2.3:a:app:app:9.9:*:*:*:*:*:*:*"

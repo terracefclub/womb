@@ -38,6 +38,8 @@
   identityContract ? null,
   # The Womb commit being built (`git rev-parse HEAD`), recorded in each system manifest; informational.
   wombRevision ? null,
+  # Evaluation checks add modules here to stay free of builds.
+  extraModules ? [],
 }: let
   install = builtins.getFlake "path:${toString ./.}";
   platform = builtins.getFlake "path:${toString ../../platform}";
@@ -114,7 +116,7 @@
   };
   v0 = import ./production-config.nix {
     role = "app";
-    inherit hardwareModule localModule tfcSource identityContract wombRevision;
+    inherit hardwareModule localModule tfcSource identityContract wombRevision extraModules;
     release = first;
   };
   extend = system: modules: system.extendModules {inherit modules;};
