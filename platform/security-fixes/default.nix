@@ -75,6 +75,19 @@
     doCheck = false;
   });
 
+  # 8.24.0: CVE-2026-111483, -111484, -111878, -111950 to -111954, -115528,
+  # -115529, -124332, -124334, -124335, -125700 and -125701. nixpkgs has it on
+  # master and staging-next, not yet on the unstable channel; this is the same
+  # version and source hash.
+  updateCurl = package:
+    (at "8.23.0" package).overrideAttrs {
+      version = "8.24.0";
+      src = pkgs.fetchurl {
+        url = "https://curl.se/download/curl-8.24.0.tar.xz";
+        hash = "sha256-/CGGgXo5ZsyZVn2l1yhLzV7QU41lSmNPZm6+7uvksXQ=";
+      };
+    };
+
   replace = old: new:
     map (output: {
       oldDependency = old.${output};
@@ -82,6 +95,8 @@
     })
     old.outputs;
 in rec {
+  # Also for consumers that build their own curl (Windmill's image).
+  inherit updateCurl;
   # For Windmill's image, which takes none of the other fixes.
   sqliteReplacements = replace pkgs.sqlite sqlite;
   replacements =
@@ -89,7 +104,9 @@ in rec {
     ++ replace pkgs.unbound unbound
     ++ replace pkgs.speex speex
     ++ replace pkgs.cjson cjson
-    ++ replace pkgs.libsndfile libsndfile;
+    ++ replace pkgs.libsndfile libsndfile
+    ++ replace pkgs.curl (updateCurl pkgs.curl)
+    ++ replace pkgs.curlMinimal (updateCurl pkgs.curlMinimal);
   patch = drv: pkgs.replaceDependencies {inherit drv replacements;};
   # K3s keeps its server compressed inside its binary, where a rewrite cannot
   # reach the sqlite it names, so it is built against the patched one.
@@ -99,9 +116,10 @@ in rec {
   renamed = let
     name = drv: builtins.substring 33 (-1) (baseNameOf (builtins.unsafeDiscardStringContext (toString drv)));
   in
-    map (r: {
-      old = name r.oldDependency;
-      new = name r.newDependency;
-    })
-    (builtins.filter (r: name r.oldDependency != name r.newDependency) replacements);
+    # Two builds of one package share names; the audit takes each pair once.
+    lib.unique (map (r: {
+        old = name r.oldDependency;
+        new = name r.newDependency;
+      })
+      (builtins.filter (r: name r.oldDependency != name r.newDependency) replacements));
 }
