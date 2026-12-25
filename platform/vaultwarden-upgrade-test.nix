@@ -45,7 +45,9 @@ in {
 
     def serve(package):
         server.succeed("systemctl start nginx.service vaultwarden.service && systemctl start terrace-vaultwarden-bootstrap.service", timeout=180)
-        assert server.succeed("readlink /proc/$(systemctl show vaultwarden.service -p MainPID --value)/exe").startswith(package + "/")
+        exe = server.succeed("readlink /proc/$(systemctl show vaultwarden.service -p MainPID --value)/exe").strip()
+        # platform/security-fixes may rewrite the deployed path: same name and version, another hash.
+        assert exe.split("/")[3][32:] == package.split("/")[3][32:], (exe, package)
 
     def token():
         form = {"grant_type": "client_credentials", "scope": "api", "client_id": "user." + account, "client_secret": KEY,

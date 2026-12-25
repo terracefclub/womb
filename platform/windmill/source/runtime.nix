@@ -9,12 +9,12 @@
       };
     });
   python312 = pkgs.python312.override {inherit openssl;};
-  curl = pkgs.curl.override {
+  curl = (import ../../security-fixes {inherit pkgs;}).updateCurl (pkgs.curl.override {
     inherit openssl;
     scpSupport = false;
     gssSupport = false;
     ngtcp2 = pkgs.ngtcp2.override {inherit openssl;};
-  };
+  });
   gitMinimal = (pkgs.gitMinimal.override {inherit curl openssl;}).overrideAttrs (old: {
     # These two suites need distinct NFC and NFD filenames, even on normalized ZFS.
     preInstallCheck =

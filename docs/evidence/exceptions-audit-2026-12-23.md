@@ -118,3 +118,12 @@ K3s is built against the patched sqlite instead of being rewritten: its server
 is stored compressed inside `bin/k3s`, so a rewrite leaves the old library named
 in it. Review found this; check with `nix-store -qR` on the `k3s` service root,
 which must list one sqlite library path.
+
+## Added 2026-12-25: curl 8.24.0
+
+The database gained 15 curl 8.23.0 advisories, all fixed upstream in 8.24.0
+([curl advisories](https://curl.se/docs/security.html)). The unstable channel
+still ships 8.23.0, so `platform/security-fixes` rewrites both curl builds to
+8.24.0, with the version and source hash of nixpkgs master. The Windmill source
+image applies the same update to its own curl. No exception was added. Remove
+the update when the pinned nixpkgs carries 8.24.0.

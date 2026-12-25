@@ -31,16 +31,17 @@
     then drv: drv
     else (import ../platform/security-fixes {inherit pkgs;}).patch;
 in {
-  inherit (pkgs) keycloak nginx openssh restic tailscale;
+  inherit (pkgs) keycloak nginx openssh restic;
+  tailscale = fixed pkgs.tailscale;
   k3s =
     if beforeRewrite
     then pkgs.k3s
     else fixed (import ../platform/security-fixes {inherit pkgs;}).k3s;
   podman = fixed pkgs.podman;
-  postgresql = pkgs.postgresql_18;
+  postgresql = fixed pkgs.postgresql_18;
   node = fixed pkgs.nodejs_24;
   headscale = import ../platform/headscale-package.nix {inherit pkgs;};
-  vaultwarden = vaultwarden.server;
+  vaultwarden = fixed vaultwarden.server;
   # The package the unit runs, with the configured components' dependencies.
   home-assistant = fixed demos.home-assistant.finalPackage;
   # The Frigate module rebuilds nginx with extra modules.
