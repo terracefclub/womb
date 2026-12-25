@@ -3,9 +3,10 @@
 
   platform/website-sandbox-hosted-check WEB_ARCHIVE CMS_ARCHIVE TFC_SOURCE
 
-Drives tools/website-sandbox exactly as the website's CI does: over SSH with a restricted
-key. Proves create, update, the cap and its fallback, and that closing a pull request
-leaves nothing even when its CI run is killed half-way. Synthetic data only.
+Drives tools/website-sandbox exactly as the website's trusted workflow does: over SSH with CI's
+key. Proves that the key is confined, that create, update, the cap and destroy work, and that
+closing a pull request leaves nothing even when its run is killed half-way, without the reaper's
+help. Synthetic data only.
 """
 import json
 import os
@@ -17,7 +18,8 @@ import time
 from pathlib import Path
 
 TOOL = Path(__file__).resolve().parents[1] / "tools/website-sandbox"
-GATE = 'restrict,command="/run/current-system/sw/bin/terrace-sandbox ssh"'
+CI = "terrace-sandbox-ci"
+SHA = "a" * 40
 
 
 def main(archives):
@@ -41,28 +43,72 @@ def main(archives):
             record = json.loads((state / "machine.json").read_text())
             connection = ["-p", str(record["ssh"]), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={state}/known_hosts"]
 
-            def ssh(key, command, **options):
-                return subprocess.run(["ssh", "-F", "none", "-i", key, *connection, "root@127.0.0.1", command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120, **options)
+            def ssh(key, command, user="root", **options):
+                options = {"stdin": subprocess.DEVNULL, **options}
+                return subprocess.run(["ssh", "-F", "none", "-i", key, *connection, f"{user}@127.0.0.1", command],
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=not isinstance(options.get("input"), bytes), timeout=300,
+                                      **{name: value for name, value in options.items() if not (name == "stdin" and "input" in options)})
 
-            def admin(command):
+            def admin(command, code=0):
                 result = ssh(state / "client_key", command)
-                assert result.returncode == 0, result.stdout
+                assert code is None or result.returncode == code, result.stdout
                 return result.stdout.strip()
 
             key = base / "ci_key"
             subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "ci", "-f", key], check=True)
-            admin(f"echo '{GATE} {key.with_suffix('.pub').read_text().strip()}' >>/run/terrace-sandbox-host/authorized_keys")
-            hosted = {**plain, "TERRACE_SANDBOX_TARGET": f"root@127.0.0.1:{record['ssh']}", "TERRACE_SANDBOX_SSH_KEY": str(key),
+            # The module's own line for a CI key, with the key made here instead of the stand-in.
+            admin(f"sed 's|ssh-ed25519 AAAA stand-in|{key.with_suffix('.pub').read_text().strip()}|' /etc/ssh/authorized_keys.d/{CI}"
+                  f" >/run/terrace-sandbox-host/authorized_keys.{CI} && chmod 0644 /run/terrace-sandbox-host/authorized_keys.{CI}"
+                  f" && grep -q '^restrict,command=' /run/terrace-sandbox-host/authorized_keys.{CI}")
+            hosted = {**plain, "TERRACE_SANDBOX_TARGET": f"{CI}@127.0.0.1:{record['ssh']}", "TERRACE_SANDBOX_SSH_KEY": str(key),
                       "TERRACE_SANDBOX_KNOWN_HOSTS": str(state / "known_hosts"), "TERRACE_SANDBOX_CA": str(state / "shared/ca.pem"),
                       "TERRACE_SANDBOX_CONNECT": f"127.0.0.1:{record['https']}"}
 
-            step("the CI key can run nothing else")
-            for command in ("id", "terrace-sandbox reap", "cat /etc/shadow", "nix-store --serve --write; id", "bash"):
-                refused = ssh(key, command)
-                assert refused.returncode == 3 and "This key can only" in refused.stdout, command
-
             def listed():
-                return [json.loads(line)["name"] for line in tool("list", environment=hosted).split("\n") if line]
+                # The operator's view; the CI key cannot list.
+                return [json.loads(line)["name"] for line in admin("terrace-sandbox list").split("\n") if line]
+
+            def destroy(number, expected):
+                assert expected in tool("destroy", number, environment=hosted)
+
+            def refused(command, **options):
+                result = ssh(key, command, user=CI, **options)
+                output = result.stdout if isinstance(result.stdout, str) else result.stdout.decode(errors="replace")
+                assert result.returncode == 3 and "Refused: " in output and "root:" not in output, f"{command!r}: {result.returncode} {output}"
+
+            step("the CI key can send three requests and nothing else")
+            assert ssh(key, "terrace-sandbox-request destroy 7").returncode == 255, "the CI key must not log in as root"
+            for command in (
+                    "id", "bash", "sudo -n id", "cat /etc/shadow", "nix-store --serve --write", "scp -t /tmp", "internal-sftp", "terrace-sandbox list",
+                    "terrace-sandbox reap", f"terrace-sandbox create 7 /nix/store/{'a' * 32}-system", "terrace-sandbox-request", "terrace-sandbox-request list",
+                    "terrace-sandbox-request reap", "terrace-sandbox-request destroy", "terrace-sandbox-request destroy 7 8", "terrace-sandbox-request destroy pr-7",
+                    "terrace-sandbox-request destroy 07", "terrace-sandbox-request destroy -1", "terrace-sandbox-request destroy 1234567", "terrace-sandbox-request destroy ../7",
+                    "terrace-sandbox-request destroy 7; id", "terrace-sandbox-request destroy 7\nid", "terrace-sandbox-request destroy $(id)", "terrace-sandbox-request destroy \u0667",
+                    f"terrace-sandbox-request create 7 {SHA[:39]}", f"terrace-sandbox-request create 7 {SHA.upper()}", f"terrace-sandbox-request create 7/../8 {SHA}",
+                    "terrace-sandbox-request create 7 ../../../../etc/shadow", f"terrace-sandbox-request create 7 {SHA} --help", f"terrace-sandbox-request  create 7 {SHA}",
+                    f"env terrace-sandbox-request create 7 {SHA}"):
+                refused(command)
+            # `restrict`: no forwarding into the host's networks.
+            forward = subprocess.run(["ssh", "-F", "none", "-i", key, *connection, "-W", "127.0.0.1:22", f"{CI}@127.0.0.1"],
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
+            assert forward.returncode != 0 and b"SSH-2.0" not in forward.stdout
+            # Even with a shell the account could neither become root, nor read a sandbox, nor manage one.
+            as_ci = f"runuser -u {CI} -- /run/wrappers/bin/sudo -n "
+            for command in (as_ci + "id", as_ci + "/run/current-system/sw/bin/bash", as_ci + "/run/current-system/sw/bin/terrace-sandbox list",
+                            f"runuser -u {CI} -- cat /var/lib/terrace-environments/sandbox-tls/key.pem"):
+                assert ssh(state / "client_key", command).returncode != 0, command
+            assert admin(as_ci + "/run/current-system/sw/bin/terrace-sandbox-request list 2>&1", 3).startswith("Refused: ")
+
+            step("an upload cannot name paths, exceed its limits or carry another build")
+            names = json.loads(admin("cat $(grep -o '/nix/store/[^ ]*terrace-sandboxes.json' $(readlink -f /run/current-system/sw/bin/terrace-sandbox) | head -1)"))["uploads"]
+            assert "web.tar.gz" in names and "identity/tools/realm-config.ts" in names
+            sizes = {name: 1 for name in sorted(names)}
+            for header in (b"", b"not json\n", b"[]\n", json.dumps(sizes).encode(), json.dumps({**sizes, "../../etc/cron.d/x": 1}).encode() + b"\n",
+                           json.dumps({(name if name != "web.tar.gz" else "/etc/shadow"): 1 for name in sizes}).encode() + b"\n",
+                           json.dumps({**sizes, "web.tar.gz": 10**12}).encode() + b"\n", json.dumps({**sizes, "web.tar.gz": -1}).encode() + b"\n",
+                           json.dumps(sizes).encode() + b"\n", json.dumps(sizes).encode() + b"\n" + b"x" * (len(sizes) + 1), json.dumps(sizes).encode() + b"\n" + b"x" * len(sizes)):
+                refused(f"terrace-sandbox-request create 7 {SHA}", input=header)
+            assert listed() == [] and admin("ls -A /etc/cron.d 2>/dev/null || true") == ""
 
             def gone(name):
                 assert listed() == []
@@ -70,24 +116,56 @@ def main(archives):
                 assert found == "", found
                 assert admin(f"systemctl is-active container@{name}.service || true") in ("inactive", "failed", "unknown")
 
-            step("a pull request's CI run creates its sandbox and leaves it for reviewers")
-            tool("ci", "7", *archives, environment=hosted, where=base / "runner")
+            step("the trusted workflow creates a pull request's sandbox, built by the host itself")
+            tool("create", "7", *archives, environment=hosted)
+            tool("check", "7", environment=hosted)
             assert listed() == ["pr-7"]
+            private = "/var/lib/nixos-containers/pr-7/var/lib/terrace-environment/inputs/credentials.json"
+            admin(f"test -s {private}")
+            assert ssh(state / "client_key", f"runuser -u {CI} -- cat {private}").returncode != 0
+            revision = json.loads(admin("cat /var/lib/terrace-sandboxes/state/pr-7.json"))["revision"]
+            # The same archives under a revision they were not built from.
+            wrong = subprocess.Popen(["ssh", "-F", "none", "-i", key, *connection, f"{CI}@127.0.0.1", f"terrace-sandbox-request create 7 {SHA}"],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            files = {"web.tar.gz": archives[0], "cms.tar.gz": archives[1], **{name: Path(archives[2]) / name for name in names if not name.endswith(".gz")}}
+            wrong.stdin.write(json.dumps({name: Path(files[name]).stat().st_size for name in sorted(files)}).encode() + b"\n")
+            for name in sorted(files):
+                wrong.stdin.write(Path(files[name]).read_bytes())
+            output = wrong.communicate(timeout=600)[0].decode()
+            assert wrong.returncode == 3 and f"built from {revision}, not {SHA}" in output, output
+            # A refused update leaves the running sandbox alone; an accepted request only ever carries its own number.
+            tool("check", "7", environment=hosted)
+            refused("terrace-sandbox-request check 8")
+            system = admin("readlink /nix/var/nix/gcroots/terrace-sandboxes/pr-7")
+            assert json.loads(admin(f"cat {system}/terrace-sandbox.json"))["pullRequest"] == 7
 
-            step("a second pull request finds no slot, is checked in its own runner, and evicts nothing")
-            output = tool("ci", "8", *archives, environment=hosted, where=base / "runner")
-            assert "Every hosted sandbox is in use" in output and "its disk, keys and data are deleted" in output
-            assert listed() == ["pr-7"] and not (base / "runner").exists()
+            step("a second pull request finds no slot and evicts nothing; CI's own check needs no host")
+            tool("create", "8", *archives, environment=hosted, code=4)
+            assert listed() == ["pr-7"]
+            assert "managed elsewhere" in tool("ci", "8", *archives, environment=hosted, code=2)
 
+            # From here on the reaper cannot help: closing alone has to clean up.
+            admin("systemctl stop terrace-sandbox-reap.timer")
             step("the pull request closes while its update is being created")
-            run = subprocess.Popen([TOOL, "--state", base / "runner", "ci", "7", *archives], env=hosted, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-            deadline = time.monotonic() + 600
-            while '"creating"' not in tool("list", environment=hosted):
+            run = subprocess.Popen([TOOL, "--state", base / "runner", "create", "7", *archives], env=hosted, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            deadline = time.monotonic() + 900
+            while '"creating"' not in admin("cat /var/lib/terrace-sandboxes/state/pr-7.json 2>/dev/null || true"):
                 assert run.poll() is None and time.monotonic() < deadline, "the update never started"
                 time.sleep(1)
             os.killpg(run.pid, signal.SIGKILL)
             run.wait()
-            assert "Destroyed." in tool("destroy", "7", environment=hosted)
+            destroy("7", "Destroyed.")
+            gone("pr-7")
+
+            step("the pull request closes while the host is still building")
+            run = subprocess.Popen([TOOL, "--state", base / "runner", "create", "7", *archives], env=hosted, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            deadline = time.monotonic() + 300
+            while "terrace-sandbox compose 7" not in admin("ps -eo args"):
+                assert run.poll() is None and time.monotonic() < deadline, "the build never started"
+                time.sleep(0.2)
+            os.killpg(run.pid, signal.SIGKILL)
+            run.wait()
+            tool("destroy", "7", environment=hosted)
             gone("pr-7")
             time.sleep(20)
             gone("pr-7")
@@ -95,13 +173,18 @@ def main(archives):
             step("the freed slot serves the next pull request; closing twice is harmless")
             tool("create", "8", *archives, environment=hosted)
             assert listed() == ["pr-8"]
-            assert "Destroyed." in tool("destroy", "8", environment=hosted)
+            destroy("8", "Destroyed.")
             gone("pr-8")
-            assert "Nothing to destroy." in tool("destroy", "8", environment=hosted)
+            destroy("8", "Nothing to destroy.")
+
+            step("the reaper is the backstop for a close that never arrives")
+            tool("create", "9", *archives, environment=hosted)
+            admin("f=/var/lib/terrace-sandboxes/state/pr-9.json; sed -i 's/\"created\": [0-9.]*/\"created\": 1/' $f && systemctl start terrace-sandbox-reap.service")
+            gone("pr-9")
         finally:
             for where in (base / "runner", state):
                 tool("down", where=where)
-    print("Hosted sandbox checks passed: 5 steps.")
+    print("Hosted sandbox checks passed: 9 steps.")
 
 
 if __name__ == "__main__":

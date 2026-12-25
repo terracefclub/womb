@@ -3,8 +3,11 @@
 
 See docs/website-environments.md. Without TERRACE_SANDBOX_TARGET the sandboxes
 run in one virtual machine that this command starts, bounds and removes. With
-TERRACE_SANDBOX_TARGET=root@HOST[:PORT] the same commands drive that host;
-TERRACE_SANDBOX_SSH_KEY and TERRACE_SANDBOX_KNOWN_HOSTS name CI's key files.
+TERRACE_SANDBOX_TARGET=USER@HOST[:PORT] `create`, `check` and `destroy` drive that
+host, which builds the sandbox itself from the uploaded archives. CI logs in as
+terrace-sandbox-ci and can do nothing else; `list`, `reap` and `accounts` need
+the operator's root login. TERRACE_SANDBOX_SSH_KEY and
+TERRACE_SANDBOX_KNOWN_HOSTS name CI's key files.
 A host without public DNS or certificates needs TERRACE_SANDBOX_CONNECT=ADDRESS:PORT
 and TERRACE_SANDBOX_CA=FILE.
 """
@@ -21,59 +24,17 @@ import signal
 import socket
 import subprocess
 import sys
-import tarfile
 import time
 from pathlib import Path
 
 PLATFORM = Path(__file__).resolve().parents[1] / "platform"
-SANDBOX_DOMAIN = os.environ.get("TERRACE_SANDBOX_DOMAIN") or "sandbox.terracefclub.org"
+sys.path.insert(0, str(PLATFORM / "website-sandbox"))
+from sandbox_build import Failure, compute_pin, nix_build, run, system  # noqa: E402
 
-
-class Failure(Exception):
-    def __init__(self, message, status=None):
-        super().__init__(message)
-        self.status = status
-
-
-def run(*command, timeout=3600, **options):
-    result = subprocess.run([str(part) for part in command], stdout=subprocess.PIPE, text=True, timeout=timeout, **options)
-    if result.returncode:
-        raise Failure(f"{Path(str(command[0])).name} exited with status {result.returncode}.", result.returncode)
-    return result.stdout
-
-
-def nix_build(file, **arguments):
-    pairs = [part for name, value in arguments.items() for part in ("--argstr", name, str(value))]
-    # getFlake reads this checkout, so evaluation starts in it.
-    return run("nix", "--extra-experimental-features", "nix-command flakes", "build", "--impure", "--no-link", "--print-out-paths",
-               "--no-write-lock-file", "--file", file, *pairs, cwd=PLATFORM).strip()
-
-
-def manifest(archive, component):
-    """The archive's own release manifest, read without extracting anything."""
-    with tarfile.open(archive) as bundle:
-        for name in ("release.json", "./release.json"):
-            try:
-                member = bundle.getmember(name)
-            except KeyError:
-                continue
-            if member.isfile() and member.size < 64 * 1024 * 1024:
-                value = json.load(bundle.extractfile(member))
-                if value.get("component") != component or not re.fullmatch(r"[0-9a-f]{40}", value.get("revision", "")):
-                    break
-                return value
-    raise Failure(f"{archive} is not a {component} release archive.")
-
-
-def compute_pin(web, cms):
-    manifests = [manifest(web, "web"), manifest(cms, "cms")]
-    identities = {(value["revision"], value["runtime"]["node"]) for value in manifests}
-    if len(identities) != 1:
-        raise Failure("The two archives come from different builds.")
-    revision, node = identities.pop()
-    digest = {name: hashlib.sha256(Path(path).read_bytes()).hexdigest() for name, path in (("web", web), ("cms", cms))}
-    # Unknown migrations: a sandbox always starts from an empty database.
-    return {"revision": revision, "node": node, "migrations": None, **digest}
+# Its own registrable domain, never one below terracefclub.org (platform/website-hostnames.nix).
+SANDBOX_DOMAIN = os.environ.get("TERRACE_SANDBOX_DOMAIN") or "terrace-sandboxes.example"
+# The realm producer files that go with the archives, by website-relative path.
+SOURCES = json.loads((PLATFORM / "website-release.json").read_text())["identity"]
 
 
 def started(pid):
@@ -120,7 +81,7 @@ class Machine:
         self.down()
         if not os.access("/dev/kvm", os.R_OK | os.W_OK):
             raise Failure("This machine has no usable /dev/kvm.")
-        machine = nix_build("website-sandbox-host.nix", max=maximum, memory=memory, cores=cores, sandboxDomain=SANDBOX_DOMAIN, hosted=json.dumps(hosted))
+        machine = nix_build(PLATFORM, "website-sandbox-host.nix", max=maximum, memory=memory, cores=cores, sandboxDomain=SANDBOX_DOMAIN, hosted=json.dumps(hosted))
         self.directory.mkdir(parents=True, mode=0o700)
         self.marker.touch()
         try:
@@ -232,10 +193,23 @@ class Target:
     def ssh(self):
         return ["ssh", *self.options, self.address]
 
-    def copy(self, system):
-        # Port and key files go through NIX_SSHOPTS; the store URL carries only the address.
-        run("nix", "--extra-experimental-features", "nix-command flakes", "copy", "--no-check-sigs", "--to", f"ssh://{self.address}", system,
-            env={**os.environ, "NIX_SSHOPTS": shlex.join(self.options)})
+    def create(self, pull_request, revision, files):
+        """Send the files as data (terrace_sandbox.py `receive`); the host composes the system."""
+        header = json.dumps({name: path.stat().st_size for name, path in files.items()}).encode() + b"\n"
+        command = [*self.ssh(), shlex.join(["terrace-sandbox-request", "create", pull_request, revision])]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as process:
+            # A refusal may close the connection early; its status then says why.
+            with contextlib.suppress(BrokenPipeError):
+                process.stdin.write(header)
+                for path in files.values():
+                    with open(path, "rb") as file:
+                        shutil.copyfileobj(file, process.stdin, 1024 * 1024)
+            with contextlib.suppress(BrokenPipeError):
+                process.stdin.close()
+            output = process.stdout.read().decode()
+        if process.returncode:
+            raise Failure("Every sandbox slot is in use." if process.returncode == FULL else f"The sandbox host refused or failed (status {process.returncode}).", process.returncode)
+        return output
 
 
 class Tool:
@@ -246,17 +220,20 @@ class Tool:
     def ssh(self):
         return (self.target or self.machine).ssh()
 
+    def request(self, action, pull_request):
+        return self.remote("terrace-sandbox-request" if self.target else "terrace-sandbox", action, pull_request).strip()
+
     def remote(self, *command, timeout=1800):
         return run(*self.ssh(), shlex.join(str(part) for part in command), timeout=timeout)
 
     def create(self, pull_request, web, cms, source):
         web, cms, source = (Path(path).resolve(strict=True) for path in (web, cms, source))
-        private = self.target is None or self.target.authority is not None
-        system = nix_build("website-sandbox.nix", webArchive=web, cmsArchive=cms, tfcSource=source, pullRequest=pull_request,
-                           pin=json.dumps(compute_pin(web, cms)), privateCA=json.dumps(private), sandboxDomain=SANDBOX_DOMAIN)
         if self.target:
-            self.target.copy(system)
-        created = json.loads(self.remote("terrace-sandbox", "create", pull_request, system).splitlines()[-1])
+            files = dict(sorted({"web.tar.gz": web, "cms.tar.gz": cms, **{name: source / name for name in SOURCES}}.items()))
+            output = self.target.create(pull_request, compute_pin(web, cms)["revision"], files)
+        else:
+            output = self.remote("terrace-sandbox", "create", pull_request, system(PLATFORM, pull_request, web, cms, source, True, SANDBOX_DOMAIN))
+        created = json.loads(output.splitlines()[-1])
         print(f"{created['name']} runs {created['revision']} until {time.strftime('%F %T', time.localtime(created['expires']))} or later if it is used.")
         for host in created["hostnames"].values():
             print(f"  https://{host}/")
@@ -271,7 +248,7 @@ class Tool:
             host = f"{prefix}pr-{pull_request}.{SANDBOX_DOMAIN}"
             route = (["--cacert", authority] if authority else []) + (["--connect-to", f"{host}:443:{connect}"] if connect else [])
             run("curl", "--fail", "--silent", "--show-error", "--location", "--max-time", "30", "--output", "/dev/null", *route, f"https://{host}{path}")
-        print(f"pr-{pull_request}: three HTTPS names answer. {self.remote('terrace-sandbox', 'check', pull_request).strip()}")
+        print(f"pr-{pull_request}: three HTTPS names answer. {self.request('check', pull_request)}")
 
     def accounts(self, pull_request, output):
         """Synthetic sign-ins for a person testing the sandbox, written to a private file and never printed."""
@@ -293,26 +270,15 @@ class Tool:
               f"--ignore-certificate-errors-spki-list={fingerprint} https://pr-NUMBER.{SANDBOX_DOMAIN}/")
 
     def lifecycle(self, options):
-        """CI. On a hosted machine: create or update, check, and leave it for reviewers until the pull request closes.
-        Otherwise, or when every hosted slot is taken: the whole cycle in this runner, leaving nothing."""
+        """CI: the whole cycle in this runner, leaving nothing. It needs no key and no hosted machine."""
         archives = (options.web, options.cms, options.source)
-        if self.target:
-            try:
-                self.create(options.pull_request, *archives)
-                self.check(options.pull_request)
-                return
-            except Failure as error:
-                if error.status != FULL:
-                    raise
-            print("Every hosted sandbox is in use; checking this pull request in a disposable machine instead.")
-            self.target = None
         # Fails without touching a machine that somebody else started.
         self.machine.up(1, 1, options.memory, options.cores)
         try:
             for _ in ("create", "update"):
                 self.create(options.pull_request, *archives)
                 self.check(options.pull_request)
-            print(self.remote("terrace-sandbox", "destroy", options.pull_request).strip())
+            print(self.request("destroy", options.pull_request))
             if self.remote("terrace-sandbox", "list").strip():
                 raise Failure(f"pr-{options.pull_request} is still listed after destroy.")
         finally:
@@ -332,7 +298,7 @@ def parse(arguments):
     actions = parser.add_subparsers(dest="action", required=True)
     up = actions.add_parser("up", help="start the sandbox host virtual machine")
     up.add_argument("--hours", type=int, choices=range(1, 25), default=8, metavar="1-24", help="it stops by itself after this long (default 8)")
-    up.add_argument("--hosted", action="store_true", help="stand-in for a hosted machine: closures arrive over SSH")
+    up.add_argument("--hosted", action="store_true", help="stand-in for a hosted machine: it builds what CI uploads")
     up.add_argument("--max", type=int, choices=range(1, 6), default=2, metavar="1-5", help="sandbox cap (default 2)")
     lifecycle = actions.add_parser("ci", help="create, check, update, destroy and clean up in one run")
     for command, memory in ((up, 12288), (lifecycle, 8192)):
@@ -362,7 +328,7 @@ def main(arguments):
     except Failure as error:
         print(f"Failed: {error}", file=sys.stderr)
         return 2
-    if tool.target and options.action in ("up", "down", "browse"):
+    if tool.target and options.action in ("up", "down", "browse", "ci"):
         print("TERRACE_SANDBOX_TARGET is set: that host is managed elsewhere.", file=sys.stderr)
         return 2
     try:
@@ -383,11 +349,14 @@ def main(arguments):
             tool.check(options.pull_request)
         elif options.action == "browse":
             tool.browse()
+        elif options.action == "destroy":
+            print(tool.request("destroy", options.pull_request))
         else:
-            print(tool.remote("terrace-sandbox", options.action, *([options.pull_request] if options.action == "destroy" else [])).strip())
+            print(tool.remote("terrace-sandbox", options.action).strip())
     except (Failure, OSError, subprocess.SubprocessError) as error:
         print(f"Failed: {error}", file=sys.stderr)
-        return 1
+        # CI treats a full host as a notice, not a failure.
+        return FULL if tool.target and isinstance(error, Failure) and error.status == FULL else 1
     return 0
 
 

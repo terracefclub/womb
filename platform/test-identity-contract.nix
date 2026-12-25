@@ -14,8 +14,8 @@
         inherit path;
         name = builtins.baseNameOf relative;
       };
-  # The same pins as the production producer (identity-contract.nix).
-  pins = builtins.fromJSON (builtins.readFile ./identity-contract.json);
+  # The staging release's pins, as in identity-contract.nix.
+  pins = (builtins.fromJSON (builtins.readFile ./website-release.json)).identity;
   realm = checked "identity/tools/production-realm.ts" pins."identity/tools/production-realm.ts";
   clients = checked "identity/tools/realm-config.ts" pins."identity/tools/realm-config.ts";
   input = checked "cms/src/auth/production-input.ts" pins."cms/src/auth/production-input.ts";

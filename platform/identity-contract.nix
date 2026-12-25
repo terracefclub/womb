@@ -1,17 +1,17 @@
 {
   pkgs,
   tfcSource,
-  # A sandbox of an unmerged pull request passes that source's own hashes; everything else uses the reviewed pins.
-  pins ? builtins.fromJSON (builtins.readFile ./identity-contract.json),
+  # Each release pin names its own producer files (`identity`), so staging and production move apart.
+  # Production passes website-release-prod.json's, a sandbox its unmerged source's own hashes.
+  pins ? (builtins.fromJSON (builtins.readFile ./website-release.json)).identity,
 }: let
   # The reviewed, secret-free TFC realm producer: exactly the files pinned in
-  # identity-contract.json (shared with test-identity-contract.nix). Nothing
-  # else from the checkout, and no secret, enters the store.
+  # the release pin. Nothing else from the checkout, and no secret, enters the store.
   checked = relative: let
     path = tfcSource + "/" + relative;
   in
     if builtins.hashFile "sha256" path != pins.${relative}
-    then throw "The identity contract requires the reviewed TFC producer sources (identity-contract.json)."
+    then throw "The identity contract requires the reviewed TFC producer sources of that release (`identity` in its pin)."
     else
       builtins.path {
         inherit path;

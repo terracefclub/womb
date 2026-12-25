@@ -12,6 +12,8 @@
   address = instance: side: "10.231.${toString instance.index}.${toString side}";
   directory = name: "${cfg.stateDirectory}/${name}";
   names = lib.attrNames cfg.instances;
+  # Good enough for a refusal: for a suffix like co.uk it refuses too much, never too little.
+  site = name: lib.concatStringsSep "." (lib.takeEnd 2 (lib.splitString "." (lib.toLower name)));
   production = lib.filter (name: cfg.instances.${name}.kind == "production") names;
   withBackup = lib.filter (name: cfg.instances.${name}.backup != null) names;
   checkSecrets = "${pkgs.python3}/bin/python3 ${./website-environment/secrets_distinct.py} ${lib.escapeShellArgs (map directory names)}";
@@ -32,8 +34,7 @@
       ./website-environment.nix
       {
         terrace.websiteEnvironment = {
-          inherit (instance) kind release privateCA backup;
-          inherit (cfg) contract;
+          inherit (instance) kind release contract privateCA backup;
           label = name;
           hostnames = hostnames.environment name;
           gatewayNetwork = "${address instance 1}/32";
@@ -43,16 +44,16 @@
       instance.extraConfig
     ];
   };
-  inputsProgram = import ./website-environment/inputs-program.nix {
-    inherit pkgs;
-    inherit (cfg) contract;
-  };
   settings = pkgs.writeText "terrace-environments.json" (builtins.toJSON (lib.mapAttrs (name: instance: {
       inherit (instance) kind;
       inherit (instance.release) revision;
       web = "${instance.release.web}";
       cms = "${instance.release.cms}";
       hostnames = hostnames.environment name;
+      program = import ./website-environment/inputs-program.nix {
+        inherit pkgs;
+        inherit (instance) contract;
+      };
       inputs =
         {
           directory = "${directory name}/inputs";
@@ -93,7 +94,8 @@
       if [[ $action == init ]]; then
         [[ $# == 2 ]] || usage
         [[ $(jq -r --arg name "$name" '.[$name].kind' "$settings") == production ]] || { echo "Only production needs init; the others create their own inputs." >&2; exit 2; }
-        exec ${inputsProgram} "$(jq -c --arg name "$name" '.[$name].inputs' "$settings")"
+        read -ra program < <(jq -r --arg name "$name" '.[$name].program' "$settings")
+        exec "''${program[@]}" "$(jq -c --arg name "$name" '.[$name].inputs' "$settings")"
       fi
       [[ $# == 2 || ($# == 3 && $3 == --restore-database) ]] || usage
       ${checkSecrets}
@@ -118,18 +120,13 @@ in {
     };
     sandboxDomain = lib.mkOption {
       type = lib.types.str;
-      default = "sandbox.${cfg.domain}";
-      defaultText = lib.literalExpression ''"sandbox.''${domain}"'';
-      description = "Parent of the pull-request sandbox names.";
+      default = "terrace-sandboxes.example";
+      description = "Parent of the pull-request sandbox names: a separately registered domain, never one below `domain`. The default is a placeholder that can have no public DNS record or certificate.";
     };
     stateDirectory = lib.mkOption {
       type = lib.types.str;
       default = "/var/lib/terrace-environments";
       description = "Root-only directory with one private subdirectory (inputs, tls, backup) per environment.";
-    };
-    contract = lib.mkOption {
-      type = lib.types.package;
-      description = "TFC realm producer (identity-contract.nix).";
     };
     egressInterface = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
@@ -144,8 +141,14 @@ in {
     instances = lib.mkOption {
       default = {};
       description = "Long-lived environments. The name is the hostname label: prod gives prod.<domain>.";
-      type = lib.types.attrsOf (lib.types.submodule {
+      type = lib.types.attrsOf (lib.types.submodule ({config, ...}: {
         options = {
+          contract = lib.mkOption {
+            type = lib.types.package;
+            default = config.release.contract;
+            defaultText = lib.literalExpression "release.contract";
+            description = "TFC realm producer of this environment's own release (identity-contract.nix).";
+          };
           kind = lib.mkOption {
             type = lib.types.enum ["production" "staging"];
             description = "Staging is synthetic only; production never generates its own secrets.";
@@ -174,11 +177,15 @@ in {
             description = "Additional NixOS configuration for this environment's container.";
           };
         };
-      });
+      }));
     };
   };
   config = lib.mkIf cfg.enable {
     assertions = [
+      {
+        assertion = site cfg.domain != site cfg.sandboxDomain;
+        message = "Sandboxes run unmerged code and need their own registrable domain: below the environments' domain they could plant cookies in production and staging.";
+      }
       {
         assertion = config.networking.firewall.enable;
         message = "Website environments are kept apart by the firewall; keep networking.firewall.enable on.";

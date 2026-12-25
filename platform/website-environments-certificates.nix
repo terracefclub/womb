@@ -205,6 +205,10 @@ in {
           message = "The sandbox wildcard certificate needs dnsProvider and a dnsEnvironmentFile outside the store.";
         }
         {
+          assertion = !sandboxes.enable || !(lib.hasSuffix ".example" environments.sandboxDomain);
+          message = "Set sandboxDomain to the registered sandbox domain; the default is a placeholder.";
+        }
+        {
           assertion = lib.versions.major pkgs.lego.version == "5";
           message = "lego is no longer major version 5: review platform/acme-order.nix and re-run platform/website-certificates-check.";
         }

@@ -18,17 +18,23 @@ from pathlib import Path
 
 PLATFORM = Path(__file__).resolve().parents[1] / "platform"
 STAGING, PROD = "website-release.json", "website-release-prod.json"
+# The website's realm producer, pinned with the release so that each environment keeps its own.
+IDENTITY = ("identity/tools/production-realm.ts", "identity/tools/realm-config.ts", "cms/src/auth/production-input.ts")
 
 
 class Refused(Exception):
     pass
 
 
-def git(repository, *arguments):
-    result = subprocess.run(["git", "-C", str(repository), *arguments], capture_output=True, text=True)
+def git_bytes(repository, *arguments):
+    result = subprocess.run(["git", "-C", str(repository), *arguments], capture_output=True)
     if result.returncode:
         raise Refused(f"git {arguments[0]} failed: is the revision fetched in {repository}?")
-    return result.stdout.strip()
+    return result.stdout
+
+
+def git(repository, *arguments):
+    return git_bytes(repository, *arguments).decode().strip()
 
 
 def manifest(archive, component):
@@ -53,7 +59,8 @@ def staging_pin(web, cms, repository, merged):
     migrations = sorted(name[:-3] for name in names if re.match(r"\d{8}_\d{6}.*\.ts\Z", name))
     if not migrations:
         raise Refused("No migrations were found in that revision.")
-    return {"revision": revision, "node": node, "web": digest(web), "cms": digest(cms), "migrations": migrations}
+    identity = {name: hashlib.sha256(git_bytes(repository, "show", f"{revision}:{name}")).hexdigest() for name in IDENTITY}
+    return {"revision": revision, "node": node, "web": digest(web), "cms": digest(cms), "migrations": migrations, "identity": identity}
 
 
 def digest(path):
@@ -65,8 +72,14 @@ def earlier_prod(platform, revision):
     pins = []
     for commit in git(platform, "log", "--format=%H", "--", PROD).splitlines():
         shown = subprocess.run(["git", "-C", str(platform), "show", f"{commit}:./{PROD}"], capture_output=True, text=True)
-        if shown.returncode == 0 and shown.stdout not in pins:
-            pins.append(shown.stdout)
+        if shown.returncode:
+            continue
+        pin = shown.stdout
+        if "identity" not in json.loads(pin):
+            # Older pins shared one file for both environments. Take it as it was in that commit.
+            pin = json.dumps({**json.loads(pin), "identity": json.loads(git(platform, "show", f"{commit}:./identity-contract.json"))}, indent=2) + "\n"
+        if pin not in pins:
+            pins.append(pin)
     known = {json.loads(pin)["revision"]: pin for pin in reversed(pins)}
     matches = [name for name in known if name.startswith(revision)]
     if len(matches) != 1:

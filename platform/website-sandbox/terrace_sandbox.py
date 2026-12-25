@@ -9,12 +9,14 @@ import fcntl
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
+
+import sandbox_build
 
 NAME = re.compile(r"pr-[1-9][0-9]{0,5}\Z")
 RUN = "/run/current-system/sw/bin/"
@@ -136,11 +138,13 @@ class Sandboxes:
         return manifest
 
     def create(self, pull_request, system):
-        """Create, or replace from scratch, the sandbox of one pull request."""
+        """Create, or replace from scratch, the sandbox of one pull request. `system` may be a function that builds it."""
         name = f"pr-{pull_request}"
-        manifest = self.manifest(pull_request, system)
-        # Held from the start: a destroy that arrives while this runs waits, then removes the result.
+        # Held from the start, the build included: a destroy that arrives while this runs waits, then removes the result.
         with self.lock(name):
+            if callable(system):
+                system = system()
+            manifest = self.manifest(pull_request, system)
             try:
                 self.reap()
             except RuntimeError as error:
@@ -321,25 +325,107 @@ class Sandboxes:
                 "expires": int(min(record["created"] + self.settings["maxAgeSeconds"], activity + self.settings["idleSeconds"]))}
 
 
+# The whole vocabulary of a CI key. No path, build or option can be named.
+REQUEST = re.compile(r"(?:(create) ([1-9][0-9]{0,5}) ([0-9a-f]{40})|(check|destroy) ([1-9][0-9]{0,5}))\Z")
+
+
+def request(text):
+    match = REQUEST.match(text)
+    if not match:
+        raise Refused("This key can only `create PULL_REQUEST REVISION`, `check PULL_REQUEST` and `destroy PULL_REQUEST`.")
+    return [word for word in match.groups() if word]
+
+
 def gate(command):
-    """The only commands a CI key may run (sandboxes.ciKeys)."""
-    words = shlex.split(command or "")
-    if words == ["nix-store", "--serve", "--write"]:
-        # `nix copy` delivers the sandbox's closure.
-        os.execv(RUN + "nix-store", words)
-    if words[:1] == ["terrace-sandbox"] and words[1:2] in (["create"], ["check"], ["destroy"], ["list"]):
-        return words[1:]
-    raise Refused("This key can only copy, create, check, list and destroy sandboxes.")
+    """The forced command of a CI key, as an unprivileged account. Returns the one privileged program it may start."""
+    prefix = "terrace-sandbox-request "
+    if not (command or "").startswith(prefix):
+        raise Refused("This key can only send terrace-sandbox-request.")
+    return ["/run/wrappers/bin/sudo", "-n", "--", RUN + "terrace-sandbox-request", *request(command[len(prefix):])]
+
+
+def receive(stream, directory, limits):
+    """Write an upload's files: one JSON line with every expected name and its size, then the contents in that order."""
+    header = stream.readline(4097)
+    try:
+        sizes = json.loads(header) if header.endswith(b"\n") else None
+    except ValueError:
+        sizes = None
+    if not isinstance(sizes, dict) or list(sizes) != list(limits):
+        raise Refused("The upload does not have exactly the expected files.")
+    for name, limit in limits.items():
+        if type(sizes[name]) is not int or not 0 < sizes[name] <= limit:
+            raise Refused(f"{name} is empty or larger than {limit} bytes.")
+    # The names are this host's own (sandboxes.nix), so no uploaded text ever becomes a path.
+    for name in limits:
+        path = Path(directory) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "xb") as file:
+            left = sizes[name]
+            while left:
+                block = stream.read(min(left, 1024 * 1024))
+                if not block:
+                    raise Refused("The upload ended early.")
+                file.write(block)
+                left -= len(block)
+    if stream.read(1):
+        raise Refused("The upload is longer than announced.")
+
+
+def compose(settings, pull_request, revision, private_ca, stream):
+    """Build one pull request's system from an upload. Runs without privileges, in a transient unit (build)."""
+    with tempfile.TemporaryDirectory() as directory:
+        receive(stream, directory, settings["uploads"])
+        web, cms = (Path(directory) / name for name in ("web.tar.gz", "cms.tar.gz"))
+        pin = sandbox_build.compute_pin(web, cms)
+        if pin["revision"] != revision:
+            raise Refused(f"These archives were built from {pin['revision']}, not {revision}.")
+        return sandbox_build.system(settings["platform"], pull_request, web, cms, directory, private_ca, settings["sandboxDomain"],
+                                    pin, nixpkgs=settings["nixpkgs"])
+
+
+def build(sandboxes, pull_request, revision):
+    """Compose in a throwaway account that can reach nothing but its own temporary files and the Nix daemon."""
+    private_ca = (Path(sandboxes.settings["tlsDirectory"]) / "ca.pem").exists()
+    properties = {"DynamicUser": "yes", "PrivateTmp": "yes", "ProtectHome": "yes", "ProtectSystem": "strict", "PrivateDevices": "yes",
+                  "NoNewPrivileges": "yes", "CapabilityBoundingSet": "", "RestrictAddressFamilies": "AF_UNIX AF_INET AF_INET6",
+                  "InaccessiblePaths": "-/var/lib/terrace-sandboxes -/var/lib/nixos-containers", "MemoryMax": "6G", "RuntimeMaxSec": "2400"}
+    # One at a time: evaluation is the most memory this host ever needs.
+    with sandboxes.lock("compose"):
+        result = subprocess.run(["systemd-run", "--quiet", "--pipe", "--wait", "--collect", "--setenv=HOME=/tmp",
+                                 *(f"--property={name}={value}" for name, value in properties.items()), "--",
+                                 RUN + "terrace-sandbox", "compose", str(pull_request), revision, json.dumps(private_ca)],
+                                stdout=subprocess.PIPE, text=True, timeout=2700)
+    if result.returncode == Refused.status:
+        raise Refused("The upload was not accepted.")
+    if result.returncode:
+        raise RuntimeError(f"building the sandbox failed with status {result.returncode}")
+    return result.stdout.strip()
 
 
 def main(arguments):
-    if arguments == ["ssh"]:
-        try:
-            arguments = gate(os.environ.get("SSH_ORIGINAL_COMMAND"))
-        except (Refused, ValueError) as refusal:
-            print(f"Refused: {refusal}", file=sys.stderr)
-            return 3
-    sandboxes = Sandboxes(json.loads(Path(os.environ["TERRACE_SANDBOX_SETTINGS"]).read_text()))
+    settings = json.loads(Path(os.environ["TERRACE_SANDBOX_SETTINGS"]).read_text())
+    sandboxes = Sandboxes(settings)
+    revision = None
+    try:
+        if arguments == ["gate"]:
+            command = gate(os.environ.get("SSH_ORIGINAL_COMMAND"))
+            os.execv(command[0], command)
+        if arguments[:1] == ["compose"] and len(arguments) == 4:
+            request(" ".join(["create", *arguments[1:3]]))
+            print(compose(settings, int(arguments[1]), arguments[2], json.loads(arguments[3]), sys.stdin.buffer))
+            return 0
+        if arguments[:1] == ["request"]:
+            arguments = request(" ".join(arguments[1:]))
+            if arguments[0] == "create":
+                revision = arguments.pop()
+                arguments.append(lambda: build(sandboxes, arguments[1], revision))
+    except Refused as refusal:
+        print(f"Refused: {refusal}", file=sys.stderr)
+        return refusal.status
+    except (sandbox_build.Failure, OSError, subprocess.SubprocessError) as error:
+        print(f"Failed: {error}", file=sys.stderr)
+        return Refused.status if isinstance(error, sandbox_build.Failure) and error.status is None else 1
     action, values = (arguments[0] if arguments else ""), arguments[1:]
     counts = {"create": 2, "check": 1, "destroy": 1, "reap": 0, "certificates": 0, "list": 0}
     if len(values) != counts.get(action, -1) or (values and not re.fullmatch(r"[1-9][0-9]{0,5}", values[0])):

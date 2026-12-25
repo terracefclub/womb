@@ -1,7 +1,9 @@
 # The one place that turns an environment into public names (docs/website-environments.md).
 {
   domain,
-  sandboxDomain ? "sandbox.${domain}",
+  # A placeholder. Unmerged code gets its own registrable domain, never a name below `domain`:
+  # a page may set cookies for its parent domains, and so for every environment beside it.
+  sandboxDomain ? "terrace-sandboxes.example",
 }: {
   environment = name: {
     web = "${name}.${domain}";

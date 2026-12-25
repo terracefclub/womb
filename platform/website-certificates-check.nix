@@ -8,6 +8,5 @@
 in
   pkgs.testers.runNixOSTest (import ./website-certificates-test.nix {
     inherit pkgs;
-    release = import ./website-release.nix {inherit pkgs webArchive cmsArchive;};
-    contract = import ./identity-contract.nix {inherit pkgs tfcSource;};
+    release = import ./website-release.nix {inherit pkgs webArchive cmsArchive;} // {contract = import ./identity-contract.nix {inherit pkgs tfcSource;};};
   })
