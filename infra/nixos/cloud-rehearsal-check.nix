@@ -10,12 +10,15 @@ let
     terrace.hetzner.authorizedKeys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEoUtCnNlZBsJyHCk+HjpH1L4sIv9N4G3mFVL/+UuUYQ test-only"];
   };
   stub = pkgs.writeText "rehearsal-eval-only" "";
+  # The library rewrite (platform/security-fixes) reads the built system.
+  unrewritten = {system.replaceDependencies.replacements = lib.mkForce [];};
   gatewayWith = extra:
     (lib.nixosSystem {
       inherit system;
       modules = [
         install.nixosModules.cloud-disk
         localModule
+        unrewritten
         (import ../../platform/cloud-rehearsal/gateway.nix {
           release = {
             web = stub;
@@ -35,10 +38,10 @@ let
   bootSockets = bootUnits "sockets";
   bootPaths = bootUnits "paths";
   relayFor = privateIPv4:
-    (import ./rehearsal-config.nix {
+    ((import ./rehearsal-config.nix {
       inherit localModule privateIPv4;
       role = "relay";
-    }).config;
+    }).extendModules {modules = [unrewritten];}).config;
   relay = relayFor "10.71.0.8";
   errors = cfg: map (a: a.message) (builtins.filter (a: !a.assertion) cfg.assertions);
   check = cfg:

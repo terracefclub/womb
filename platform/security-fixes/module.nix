@@ -10,5 +10,6 @@
 
   config = lib.mkIf config.system.terraceSecurityFixes.enable {
     system.replaceDependencies.replacements = (import ./. {inherit pkgs;}).replacements;
+    services.k3s.package = (import ./. {inherit pkgs;}).k3s;
   };
 }

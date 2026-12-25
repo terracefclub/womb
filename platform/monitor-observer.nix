@@ -16,6 +16,8 @@
     '') ["https_probe" "monitor_capacity" "monitor_deliver" "monitor_incidents" "monitor_receive" "monitor_sink"]}
   '';
 in {
+  imports = [./security-fixes/module.nix];
+
   options.terrace.monitorObserver = {
     enable = lib.mkEnableOption "the Terrace monitoring observer";
     source = lib.mkOption {
@@ -51,6 +53,7 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
+    system.terraceSecurityFixes.enable = true;
     assertions = [
       {
         assertion = present;

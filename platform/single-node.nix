@@ -6,13 +6,14 @@
   cfg = config.terrace.singleNode;
 in {
   # Optional encrypted off-site backups (terrace.backup.enable, default off).
-  imports = [./backup.nix ./monitor.nix];
+  imports = [./backup.nix ./monitor.nix ./security-fixes/module.nix];
 
   options.terrace.singleNode = {
     enable = lib.mkEnableOption "Terrace single-node Kubernetes platform";
   };
 
   config = lib.mkIf cfg.enable {
+    system.terraceSecurityFixes.enable = true;
     services.k3s = {
       enable = true;
       role = "server";

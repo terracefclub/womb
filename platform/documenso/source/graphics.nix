@@ -15,8 +15,12 @@ final: prev: let
         url = "https://sqlite.org/2026/sqlite-doc-3550000.zip";
         hash = "sha256-9FwzSyqjdXdpQg1qAUTNysuEo9MK/PsRsR/0TGqHuFg=";
       };
-      # The nixpkgs patches are 3.54 backports that 3.55.0 includes.
-      patches = [];
+      # The nixpkgs patches are 3.54 backports that 3.55.0 includes. 3.55.0
+      # still has CVE-2026-154739 and CVE-2026-154740.
+      patches = [
+        ../../security-fixes/patches/CVE-2026-154739.patch
+        ../../security-fixes/patches/CVE-2026-154740.patch
+      ];
     });
 in {
   documenso = prev.documenso.override {sqlite = sqliteRuntime;};
