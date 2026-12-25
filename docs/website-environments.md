@@ -115,8 +115,10 @@ ask for it explicitly. Uploads and invitation files are never removed.
 - Closing or merging the pull request ends it. The close cancels a CI run in
   progress together with its machine. On a hosted machine the website's trusted
   workflow then calls `destroy`, which waits for a build or creation still running
-  there and removes the result. The close event is one that GitHub also sends for
-  pull requests with a merge conflict and for Dependabot's.
+  there and removes the result. After every close, and every half hour, it does so
+  for all pull requests closed in the last two days. GitHub sends no usable event
+  when a pull request with a merge conflict closes, so the half-hourly run is what
+  catches those.
 - As a backstop, a timer on the host destroys any sandbox that is idle (12 hours),
   too old (72 hours), half-created or unknown.
 - There is a hard cap on concurrent sandboxes. Above it, creation is refused;
