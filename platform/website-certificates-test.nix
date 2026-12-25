@@ -72,7 +72,7 @@ in {
         # Answers the server's lookups: every name is the environments host.
         challtestsrv = {
           wantedBy = ["multi-user.target"];
-          serviceConfig.ExecStart = "${pkgs.pebble}/bin/pebble-challtestsrv -defaultIPv4 ${nodes.host.networking.primaryIPAddress} -defaultIPv6 '' -http01 '' -https01 '' -tlsalpn01 '' -doh '' -dns01 :8053 -management :8055";
+          serviceConfig.ExecStart = "${pkgs.pebble}/bin/pebble-challtestsrv -defaultIPv4 ${nodes.host.networking.primaryIPAddress} -defaultIPv6 '' -http01 '' -https01 '' -tlsalpn01 '' -doh '' -dnsserver :8053 -management :8055";
         };
       };
     };
