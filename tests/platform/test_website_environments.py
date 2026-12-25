@@ -272,7 +272,7 @@ class Sandboxes(unittest.TestCase):
             file.unlink()
         tls.rmdir()
         tls.symlink_to(outside)
-        with self.assertRaisesRegex(RuntimeError, "replaced its certificate directory"):
+        with self.assertRaises(RuntimeError):
             self.sandboxes.certificates()
         self.assertEqual(list(outside.iterdir()), [])
 

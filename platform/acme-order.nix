@@ -44,6 +44,8 @@
       done
     '';
   };
+  # Certificates of one account may be ordered at the same time; only one may repair or register it.
+  prepare = pkgs.writeShellScript "terrace-acme-prepare-account" "${unregistered}/bin/terrace-acme-unregistered-account && ${register}";
 in {
   requires = lib.mkForce [];
   unitConfig = {
@@ -54,6 +56,6 @@ in {
     Restart = lib.mkForce "on-failure";
     RestartSec = lib.mkForce (toString retrySeconds);
     LimitCORE = 0;
-    ExecStartPre = ["${unregistered}/bin/terrace-acme-unregistered-account" "${register}"];
+    ExecStartPre = ["${pkgs.util-linux}/bin/flock ${prepare} ${prepare}"];
   };
 }

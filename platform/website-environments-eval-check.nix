@@ -103,6 +103,11 @@ in
       contact = "tls@example.net";
     };
   };
+  assert rejects "must carry no other environment" {
+    instances = {inherit staging;};
+    sandboxes.enable = true;
+    sandboxes.ciKeys = ["ssh-ed25519 AAAA ci"];
+  };
   # Nothing opens port 80 or watches the host until it is asked to.
   assert lib.assertMsg (!(host both).terrace.monitor.enable && !(builtins.elem 80 (host both).networking.firewall.allowedTCPPorts)) "monitoring and ACME must be off by default";
   assert lib.assertMsg (lib.all (lib.hasPrefix "restrict,command=\"/run/current-system/sw/bin/terrace-sandbox ssh\" ")
@@ -111,4 +116,4 @@ in
       sandboxes.ciKeys = ["ssh-ed25519 AAAA ci"];
     }).users.users.root.openssh.authorizedKeys.keys) "CI keys must be restricted";
   # The sandbox machine of tools/website-sandbox evaluates.
-  assert lib.hasSuffix ".drv" (import ./website-sandbox-host.nix {}).drvPath; "Website environment evaluation checks passed: 14.\n"
+  assert lib.hasSuffix ".drv" (import ./website-sandbox-host.nix {}).drvPath; "Website environment evaluation checks passed: 15.\n"

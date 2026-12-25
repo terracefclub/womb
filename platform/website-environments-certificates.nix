@@ -49,9 +49,11 @@
         if name == "sandbox"
         then "/run/current-system/sw/bin/terrace-sandbox certificates"
         else ''
-          if ${pkgs.systemd}/bin/systemctl is-active --quiet container@${name}.service; then
-            ${pkgs.nixos-container}/bin/nixos-container run ${name} -- /run/current-system/sw/bin/systemctl try-reload-or-restart nginx.service
-          fi
+          # A container that is still starting may already hold the old pair: try, and let a failure retry.
+          case $(${pkgs.systemd}/bin/systemctl show --property=ActiveState --value container@${name}.service) in
+            inactive | failed) ;;
+            *) ${pkgs.nixos-container}/bin/nixos-container run ${name} -- /run/current-system/sw/bin/systemctl try-reload-or-restart nginx.service ;;
+          esac
         ''
       }
     '';

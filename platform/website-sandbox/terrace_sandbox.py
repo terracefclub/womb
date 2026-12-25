@@ -165,18 +165,25 @@ class Sandboxes:
         return self.describe(name)
 
     def copy_certificate(self, name):
-        tls = self.files(name)["container"] / "var/lib/terrace-environment/tls"
-        tls.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if tls.resolve() != self.files(name)["container"].resolve() / "var/lib/terrace-environment/tls":
-            raise RuntimeError(f"{name} replaced its certificate directory.")
-        for source in sorted(Path(self.settings["tlsDirectory"]).glob("*.pem")):
-            # Never opened through a name the sandbox controls: its root may have planted a link.
-            temporary = tls / f".{source.name}.new"
-            temporary.unlink(missing_ok=True)
-            descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400)
-            with os.fdopen(descriptor, "wb") as target:
-                target.write(source.read_bytes())
-            temporary.replace(tls / source.name)
+        """Every step is relative to an open directory and follows no link: a sandbox's root may have planted one."""
+        directory = os.open(self.files(name)["container"], os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            for part in ("var", "lib", "terrace-environment", "tls"):
+                with contextlib.suppress(FileExistsError):
+                    os.mkdir(part, 0o700 if part in ("terrace-environment", "tls") else 0o755, dir_fd=directory)
+                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+                os.close(directory)
+                directory = child
+            for source in sorted(Path(self.settings["tlsDirectory"]).glob("*.pem")):
+                temporary = f".{source.name}.new"
+                with contextlib.suppress(FileNotFoundError):
+                    os.unlink(temporary, dir_fd=directory)
+                descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400, dir_fd=directory)
+                with os.fdopen(descriptor, "wb") as target:
+                    target.write(source.read_bytes())
+                os.replace(temporary, source.name, src_dir_fd=directory, dst_dir_fd=directory)
+        finally:
+            os.close(directory)
 
     def certificates(self):
         """Give every running sandbox the renewed wildcard certificate. One failure does not stop the others."""
@@ -196,9 +203,8 @@ class Sandboxes:
     def start(self, name, slot, system, hostnames):
         files = self.files(name)
         network = f"10.231.{100 + slot}"
+        files["container"].mkdir(parents=True, mode=0o755)
         self.copy_certificate(name)
-        for parent in (files["container"] / "var/lib/terrace-environment", files["container"]):
-            parent.chmod(0o700 if parent.name == "terrace-environment" else 0o755)
         files["root"].parent.mkdir(parents=True, exist_ok=True)
         files["root"].symlink_to(system)
         files["configuration"].parent.mkdir(parents=True, exist_ok=True)

@@ -134,8 +134,10 @@ that has `terrace.websiteEnvironments.sandboxes.enable`. There `ci` creates or
 updates the sandbox, checks it and leaves it running for reviewers.
 
 - Put CI's public key in `sandboxes.ciKeys`. That key can copy a build in and
-  create, check, list and destroy sandboxes, and nothing else. Keep it off any
-  host that matters: whoever can change the website's workflow can use it.
+  create, check, list and destroy sandboxes. It chooses what a sandbox runs, so
+  treat it, and anyone who can change the website's workflow, as root on that
+  machine. The module refuses a CI key on a host that carries staging or
+  production.
 - In the website repository, set the variables `TERRACE_SANDBOX_TARGET` and
   `TERRACE_SANDBOX_KNOWN_HOSTS` (the host's verified key line) and the secret
   `TERRACE_SANDBOX_SSH_KEY`. Without them CI keeps using its own runner.

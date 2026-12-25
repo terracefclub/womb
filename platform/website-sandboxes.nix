@@ -55,7 +55,7 @@ in {
     ciKeys = lib.mkOption {
       type = lib.types.listOf (lib.types.strMatching "(ssh|ecdsa)-[a-z0-9-]+ [A-Za-z0-9+/=]+( [^\n\"]*)?");
       default = [];
-      description = "Public keys of the website's CI. They log in as root but can run nothing except the sandbox copy, create, check, list and destroy commands.";
+      description = "Public keys of the website's CI. They log in as root and are limited to the sandbox copy, create, check, list and destroy commands. Since they choose what a sandbox runs, treat them as root on this machine.";
     };
     allowBesideProduction = lib.mkOption {
       type = lib.types.bool;
@@ -69,6 +69,10 @@ in {
       {
         assertion = cfg.allowBesideProduction || lib.all (instance: instance.kind != "production") (lib.attrValues environments.instances);
         message = "Pull-request sandboxes run unmerged code and must not share a host with production.";
+      }
+      {
+        assertion = cfg.ciKeys == [] || environments.instances == {};
+        message = "A CI key is as good as root on the sandbox machine, so that machine must carry no other environment.";
       }
     ];
     environment.systemPackages = [command];
