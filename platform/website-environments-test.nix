@@ -41,6 +41,35 @@
       '')
       (environments // {sandboxes = {web = "*.sandbox.${domain}";};}))}
   '';
+  # tools/website-promote itself moves production's pin, in a disposable repository, and each
+  # production system below is built from the files it leaves. The real pins are not touched.
+  pins = pkgs.runCommand "terrace-website-promotion" {nativeBuildInputs = [pkgs.python3 pkgs.gitMinimal];} ''
+    export HOME=$TMPDIR
+    mkdir -p $out womb/tools womb/platform && cd womb
+    cp ${../tools/website-promote} tools/website-promote
+    git init -q -b trunk . && git config user.name test && git config user.email test@terrace.invalid
+    record() {
+      git add -A && git commit -q -m "$1"
+      mkdir $out/$1 && cp platform/website-release.json platform/website-release-prod.json $out/$1/
+    }
+    cp --no-preserve=mode ${./website-release.json} platform/website-release.json
+    cp --no-preserve=mode ${./production/deploy-previous-release.json} platform/website-release-prod.json
+    record staged
+    python3 -B tools/website-promote prod
+    cmp platform/website-release.json platform/website-release-prod.json
+    record promoted
+    python3 -B tools/website-promote rollback ${builtins.substring 0 12 previous.revision}
+    record rolledback
+    cmp $out/staged/website-release-prod.json $out/rolledback/website-release-prod.json
+  '';
+  releases = lib.genAttrs ["staged" "promoted" "rolledback"] (step:
+    import ./website-pinned-releases.nix {
+      inherit pkgs;
+      pins = "${pins}/${step}";
+      archives = "/unused";
+      # The pin alone selects the build; both were verified against their pins by the caller.
+      build = {pin, ...}: lib.findFirst (known: known.revision == pin.revision) (throw "The pin names an unknown release.") [release previous];
+    });
   # Test-only accounts for the production instance, written after its normal `init`.
   accounts = pkgs.writeText "accounts.ts" ''
     import { randomBytes } from 'node:crypto'
@@ -56,7 +85,6 @@ in {
   name = "terrace-website-environments";
   nodes = {
     host = {
-      config,
       lib,
       nodes,
       ...
@@ -90,19 +118,20 @@ in {
           prod = {
             kind = "production";
             index = 1;
-            release = previous;
+            release = releases.staged.prod;
             extraConfig.terrace.websiteEnvironment.syntheticForTest = true;
           };
           staging = {
             kind = "staging";
             index = 2;
-            inherit release;
+            release = releases.staged.staging;
           };
         };
       };
-      # Promotion is a configuration change: production takes staging's exact release value.
-      specialisation.promoted.configuration.terrace.websiteEnvironments.instances.prod.release =
-        lib.mkForce config.terrace.websiteEnvironments.instances.staging.release;
+      # The host as deployed after each reviewed pin change.
+      specialisation = lib.genAttrs ["promoted" "rolledback"] (step: {
+        configuration.terrace.websiteEnvironments.instances.prod.release = lib.mkForce releases.${step}.prod;
+      });
       systemd.services.environment-test-inputs = {
         requiredBy = ["container@prod.service" "container@staging.service"];
         before = ["container@prod.service" "container@staging.service" "terrace-environments-distinct.service"];
@@ -331,7 +360,7 @@ in {
         assert sandbox("destroy 8").strip() == "Nothing to destroy."
         assert sandbox("list") == ""
 
-    with subtest("promotion gives production staging's identical build"):
+    with subtest("tools/website-promote prod gives production staging's identical build"):
         before = status()
         host.succeed("/run/booted-system/specialisation/promoted/bin/switch-to-configuration test", timeout=900)
         host.wait_for_unit("container@prod.service", timeout=900)
@@ -348,13 +377,14 @@ in {
         print("prod after promotion", protocol("prod", "test", "-promoted"))
         protocol("prod", "publish synthetic-after-promotion")
 
-    with subtest("rollback needs the saved database and restores it"):
-        host.succeed("/run/booted-system/bin/switch-to-configuration test", timeout=900)
+    with subtest("tools/website-promote rollback needs the saved database and restores it"):
+        host.succeed("/run/booted-system/specialisation/rolledback/bin/switch-to-configuration test", timeout=900)
         host.wait_for_unit("container@prod.service", timeout=900)
         refused = host.fail("terrace-environment release prod 2>&1", timeout=300)
         assert "Refused: the database has 1 migration(s)" in refused, refused
         release("prod", "--restore-database")
-        assert status()["prod"]["released"] == OLD
+        rolled = status()["prod"]
+        assert rolled["released"] == OLD and [rolled["web"], rolled["cms"]] == [before["prod"]["web"], before["prod"]["cms"]], rolled
         assert [event("prod", "synthetic-only-prod"), event("prod", "synthetic-after-promotion")] == ["200", "404"]
         replaced = database("prod", "select datname from pg_database where datname like 'terrace_cms_replaced_%'", "postgres")
         assert database("prod", "select count(*) from events where slug = 'synthetic-after-promotion'", replaced) == "1"

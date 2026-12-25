@@ -45,7 +45,7 @@ try:
             enter("local-member")
             page.get_by_role("heading", name="Pull up a chair.", exact=True).wait_for()
             assert page.url == WEB + "/members/"
-            assert any(cookie["name"] == "terrace_member" and cookie["secure"] and cookie["httpOnly"] for cookie in context.cookies())
+            assert any(cookie["name"].removeprefix("__Host-") == "terrace_member" and cookie["secure"] and cookie["httpOnly"] for cookie in context.cookies())
             print("Real Chromium denied-to-switch-to-approved checks passed: HTTPS trust, native POST Origin, approved page and secure cookie.")
         finally:
             browser.close()

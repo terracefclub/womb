@@ -13,7 +13,7 @@ let
   # The library rewrite (platform/security-fixes) reads the built system, which
   # would make these checks build stand-ins. They still require it enabled.
   extraModules = [{system.replaceDependencies.replacements = lib.mkForce [];}];
-  pin = builtins.fromJSON (builtins.readFile ../../platform/website-release.json);
+  pin = builtins.fromJSON (builtins.readFile ../../platform/website-release-prod.json);
   release = {
     web = stub;
     cms = stub;

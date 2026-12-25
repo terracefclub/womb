@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""The hosted sandbox lifecycle, with a virtual machine on this builder standing in for the host.
+
+  platform/website-sandbox-hosted-check WEB_ARCHIVE CMS_ARCHIVE TFC_SOURCE
+
+Drives tools/website-sandbox exactly as the website's CI does: over SSH with a restricted
+key. Proves create, update, the cap and its fallback, and that closing a pull request
+leaves nothing even when its CI run is killed half-way. Synthetic data only.
+"""
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+TOOL = Path(__file__).resolve().parents[1] / "tools/website-sandbox"
+GATE = 'restrict,command="/run/current-system/sw/bin/terrace-sandbox ssh"'
+
+
+def main(archives):
+    with tempfile.TemporaryDirectory(prefix="terrace-hosted-") as directory:
+        base = Path(directory)
+        state = base / "host"
+        plain = {name: value for name, value in os.environ.items() if not name.startswith("TERRACE_SANDBOX_")}
+
+        def tool(*arguments, environment=plain, where=state, code=0):
+            result = subprocess.run([TOOL, "--state", where, *arguments], env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=3600)
+            print(result.stdout, end="", flush=True)
+            assert result.returncode == code, f"{arguments[0]} exited with status {result.returncode}"
+            return result.stdout
+
+        def step(text):
+            print(f"== {text}", flush=True)
+
+        try:
+            step("start the stand-in host with one slot")
+            tool("up", "--hosted", "--hours", "3", "--max", "1", "--memory", "8192")
+            record = json.loads((state / "machine.json").read_text())
+            connection = ["-p", str(record["ssh"]), "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={state}/known_hosts"]
+
+            def ssh(key, command, **options):
+                return subprocess.run(["ssh", "-F", "none", "-i", key, *connection, "root@127.0.0.1", command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120, **options)
+
+            def admin(command):
+                result = ssh(state / "client_key", command)
+                assert result.returncode == 0, result.stdout
+                return result.stdout.strip()
+
+            key = base / "ci_key"
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "ci", "-f", key], check=True)
+            admin(f"echo '{GATE} {key.with_suffix('.pub').read_text().strip()}' >>/run/terrace-sandbox-host/authorized_keys")
+            hosted = {**plain, "TERRACE_SANDBOX_TARGET": f"root@127.0.0.1:{record['ssh']}", "TERRACE_SANDBOX_SSH_KEY": str(key),
+                      "TERRACE_SANDBOX_KNOWN_HOSTS": str(state / "known_hosts"), "TERRACE_SANDBOX_CA": str(state / "shared/ca.pem"),
+                      "TERRACE_SANDBOX_CONNECT": f"127.0.0.1:{record['https']}"}
+
+            step("the CI key can run nothing else")
+            for command in ("id", "terrace-sandbox reap", "cat /etc/shadow", "nix-store --serve --write; id", "bash"):
+                refused = ssh(key, command)
+                assert refused.returncode == 3 and "This key can only" in refused.stdout, command
+
+            def listed():
+                return [json.loads(line)["name"] for line in tool("list", environment=hosted).splitlines()]
+
+            def gone(name):
+                assert listed() == []
+                found = admin(f"find / -xdev \\( -path /nix/store -o -path /nix/.rw-store -o -path /proc -o -path /sys \\) -prune -o -name '*{name}*' -print | grep -v '/[.]{name}[.]lock$' || true")
+                assert found == "", found
+                assert admin(f"systemctl is-active container@{name}.service || true") in ("inactive", "failed", "unknown")
+
+            step("a pull request's CI run creates its sandbox and leaves it for reviewers")
+            tool("ci", "7", *archives, environment=hosted, where=base / "runner")
+            assert listed() == ["pr-7"]
+
+            step("a second pull request finds no slot, is checked in its own runner, and evicts nothing")
+            output = tool("ci", "8", *archives, environment=hosted, where=base / "runner")
+            assert "Every hosted sandbox is in use" in output and "its disk, keys and data are deleted" in output
+            assert listed() == ["pr-7"] and not (base / "runner").exists()
+
+            step("the pull request closes while its update is being created")
+            run = subprocess.Popen([TOOL, "--state", base / "runner", "ci", "7", *archives], env=hosted, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            deadline = time.monotonic() + 600
+            while '"creating"' not in tool("list", environment=hosted):
+                assert run.poll() is None and time.monotonic() < deadline, "the update never started"
+                time.sleep(1)
+            os.killpg(run.pid, signal.SIGKILL)
+            run.wait()
+            assert "Destroyed." in tool("destroy", "7", environment=hosted)
+            gone("pr-7")
+            time.sleep(20)
+            gone("pr-7")
+
+            step("the freed slot serves the next pull request; closing twice is harmless")
+            tool("create", "8", *archives, environment=hosted)
+            assert listed() == ["pr-8"]
+            assert "Destroyed." in tool("destroy", "8", environment=hosted)
+            gone("pr-8")
+            assert "Nothing to destroy." in tool("destroy", "8", environment=hosted)
+        finally:
+            for where in (base / "runner", state):
+                tool("down", where=where)
+    print("Hosted sandbox checks passed: 5 steps.")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 4 or not (Path(sys.argv[1]).is_file() and Path(sys.argv[2]).is_file() and Path(sys.argv[3]).is_dir()):
+        sys.exit(__doc__.split("\n\n")[1].strip())
+    main([str(Path(argument).resolve()) for argument in sys.argv[1:]])

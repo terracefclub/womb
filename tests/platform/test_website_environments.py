@@ -233,6 +233,57 @@ class Sandboxes(unittest.TestCase):
         self.sandboxes.destroy(7)
         self.assertEqual([path.name for path in logs.iterdir()], ["sandbox-pr-77.log.1.gz"])
 
+    def test_a_destroy_during_creation_wins(self):
+        # The name is locked before anything else, so a close event waits for the creation and then removes it.
+        seen = []
+        self.sandboxes.reap = lambda: seen.append(self.locked("pr-7"))
+        self.sandboxes.create(7, self.system(7))
+        self.assertEqual(seen, [True])
+        self.sandboxes.destroy(7)
+        self.assertGone("pr-7")
+
+    def locked(self, name):
+        with self.sandboxes.lock(name, wait=False) as held:
+            return not held
+
+    def test_a_renewed_certificate_reaches_running_sandboxes_only(self):
+        self.sandboxes.create(7, self.system(7))
+        self.sandboxes.create(8, self.system(8))
+        self.sandboxes.write("pr-8", {**self.sandboxes.read("pr-8"), "status": "creating"})
+        for name in ("cert.pem", "key.pem"):
+            (self.root / "tls" / name).write_text("renewed")
+        self.host.commands.clear()
+        self.sandboxes.certificates()
+        held = {name: (self.sandboxes.containers / name / "var/lib/terrace-environment/tls/key.pem") for name in self.names()}
+        self.assertEqual({name: path.read_text() for name, path in held.items()}, {"pr-7": "renewed", "pr-8": "key.pem"})
+        self.assertEqual(held["pr-7"].stat().st_mode & 0o777, 0o400)
+        self.assertEqual([command[2] for command in self.host.commands], ["pr-7"])
+
+    def test_a_certificate_is_never_written_through_a_planted_link(self):
+        self.sandboxes.create(7, self.system(7))
+        outside = self.root / "outside"
+        outside.mkdir()
+        tls = self.sandboxes.containers / "pr-7/var/lib/terrace-environment/tls"
+        (tls / "key.pem").unlink()
+        (tls / "key.pem").symlink_to(outside / "key.pem")
+        self.sandboxes.certificates()
+        self.assertEqual(list(outside.iterdir()), [])
+        for file in tls.iterdir():
+            file.unlink()
+        tls.rmdir()
+        tls.symlink_to(outside)
+        with self.assertRaisesRegex(RuntimeError, "replaced its certificate directory"):
+            self.sandboxes.certificates()
+        self.assertEqual(list(outside.iterdir()), [])
+
+    def test_a_ci_key_runs_only_sandbox_commands(self):
+        self.assertEqual(terrace_sandbox.gate("terrace-sandbox create 7 /nix/store/x"), ["create", "7", "/nix/store/x"])
+        self.assertEqual(terrace_sandbox.gate("terrace-sandbox destroy 7"), ["destroy", "7"])
+        for command in (None, "", "bash", "nix-store --serve", "nix-store --serve --write; id", "terrace-sandbox", "terrace-sandbox reap",
+                        "terrace-sandbox certificates", "terrace-sandbox ssh", "terrace-environment status", "env terrace-sandbox list"):
+            with self.subTest(command=command), self.assertRaises(terrace_sandbox.Refused):
+                terrace_sandbox.gate(command)
+
     def test_only_sandbox_names_can_be_removed(self):
         for name in ("prod", "staging", "pr-0", "pr-7/../prod", "pr-7\n"):
             with self.subTest(name=name), self.assertRaises(terrace_sandbox.Refused):

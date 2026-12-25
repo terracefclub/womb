@@ -21,7 +21,7 @@ FIELDS = {
 }
 KINDS = {*FIELDS, "nixpkgs"}
 # Runtime scope includes optional platform modules and operator backup tooling.
-REQUIRED = {"postgresql", "nginx", "headscale", "keycloak", "node", "website-and-cms",
+REQUIRED = {"postgresql", "nginx", "headscale", "keycloak", "node", "website-and-cms", "website-and-cms-production",
             "vaultwarden", "webvault", "windmill", "documenso", "k3s", "podman", "restic", "openssh"}
 PROVENANCE = {"fromSource", "binaryBytecode", "binaryNativeCode", "binaryFirmware", "obfuscatedCode"}
 
@@ -136,7 +136,7 @@ def validate_coverage(root, rows):
     pins = {row["pin"]["file"] for row in rows if row.get("kind") != "nixpkgs" and "file" in row.get("pin", {})}
     discovered = {p.relative_to(root).as_posix() for pattern in ("platform/**/image.json", "platform/**/release.json")
                   for p in root.glob(pattern)}
-    discovered.add("platform/website-release.json")
+    discovered |= {"platform/website-release.json", "platform/website-release-prod.json"}
     if pins != discovered:
         errors.append("release pin coverage differs: " + ", ".join(sorted(pins ^ discovered)))
     return errors

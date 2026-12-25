@@ -84,6 +84,15 @@ class LoginForm(HTMLParser):
             self.inside = False
 
 
+def session_cookie(client, prefix):
+    """The one session cookie of a signed-in client. Releases before the `__Host-` prefix still pass."""
+    found = [cookie for cookie in client.cookies if cookie.name.removeprefix("__Host-").startswith(prefix) and not cookie.name.endswith("_login")]
+    check(len(found) == 1 and found[0].secure and "HttpOnly" in found[0]._rest)
+    # A browser drops a `__Host-` cookie unless both hold.
+    check(found[0].path == "/" and not found[0].domain_specified)
+    return found[0]
+
+
 def private(headers):
     value = headers.get("Cache-Control", "").lower()
     check("private" in value and "no-store" in value and "public" not in value)
@@ -193,9 +202,7 @@ def test():
     status, headers, me = editor.api(CMS + "/api/users/me")
     check(status == 200 and me["user"]["role"] == "editor" and not me.get("token"))
     private(headers)
-    sessions = [cookie for cookie in editor.cookies if cookie.name.startswith("terrace_cms_") and not cookie.name.endswith("_login")]
-    check(len(sessions) == 1 and sessions[0].secure and "HttpOnly" in sessions[0]._rest)
-    check(sessions[0]._rest.get("SameSite") == "Lax")
+    check(session_cookie(editor, "terrace_cms_")._rest.get("SameSite") == "Lax")
     anonymous = Client()
     check(anonymous.api(CMS + "/api/users/me")[2].get("user") is None)
     for username in ["local-member", "local-unapproved"]:
@@ -245,7 +252,7 @@ def test():
     status, headers, body = member.request(WEB + "/members/")
     check(status == 200 and b"Pull up a chair" in body)
     private(headers)
-    check(any(cookie.name == "terrace_member" and cookie.secure and "HttpOnly" in cookie._rest for cookie in member.cookies))
+    session_cookie(member, "terrace_member")
     check(member.request(WEB + "/auth/logout", "POST", headers={"Origin": "https://attacker.invalid"})[0] == 403)
     check(member.request(WEB + "/auth/logout", "POST", headers={"Origin": WEB})[0] == 303)
     check(member.request(WEB + "/members/")[0] == 303)

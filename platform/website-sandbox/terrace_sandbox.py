@@ -139,12 +139,13 @@ class Sandboxes:
         """Create, or replace from scratch, the sandbox of one pull request."""
         name = f"pr-{pull_request}"
         manifest = self.manifest(pull_request, system)
-        try:
-            self.reap()
-        except RuntimeError as error:
-            # A stuck sandbox keeps its slot; it must not block the others.
-            print(f"Warning: {error}", file=sys.stderr)
+        # Held from the start: a destroy that arrives while this runs waits, then removes the result.
         with self.lock(name):
+            try:
+                self.reap()
+            except RuntimeError as error:
+                # A stuck sandbox keeps its slot; it must not block the others.
+                print(f"Warning: {error}", file=sys.stderr)
             if name in self.known():
                 self.remove(name)
             with self.lock("slots"):
