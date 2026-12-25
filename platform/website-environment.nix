@@ -10,7 +10,6 @@
   cfg = config.terrace.websiteEnvironment;
   root = "/var/lib/terrace-environment";
   inputs = "${root}/inputs";
-  work = "/run/terrace-environment-inputs";
   synthetic = cfg.kind != "production" || cfg.syntheticForTest;
   names = [cfg.hostnames.web cfg.hostnames.cms cfg.hostnames.identity];
   program = import ./website-environment/inputs-program.nix {
@@ -18,7 +17,7 @@
     inherit (cfg) contract;
   };
   generate = "${program} ${lib.escapeShellArg (builtins.toJSON {
-    directory = "${work}/inputs";
+    directory = inputs;
     inherit synthetic;
     inherit (cfg.hostnames) web cms identity;
   })}";
@@ -228,23 +227,7 @@ in {
               exit 1
             ''
             else ''
-              # In a sandbox the realm producer is unmerged code: run it without privileges and take only the expected plain files.
-              install -d -m 0700 -o nobody -g nogroup ${work}
-              cd ${work}
-              setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs --inh-caps=-all --bounding-set=-all env -i ${generate}
-              rm -rf ${inputs}.new
-              install -d -m 0700 ${inputs}.new
-              for file in cms.env web.env db-password terrace-realm.json credentials.json keycloak.env; do
-                # Read without privileges too: a planted link then reaches nothing that only root may read.
-                if test -L ${work}/inputs || test -L ${work}/inputs/$file || ! test -f ${work}/inputs/$file; then
-                  echo "The realm producer did not write a plain $file." >&2
-                  exit 1
-                fi
-                setpriv --reuid=nobody --regid=nogroup --clear-groups cat ${work}/inputs/$file >${inputs}.new/$file
-                chmod 0400 ${inputs}.new/$file
-              done
-              rm -rf ${work}
-              mv ${inputs}.new ${inputs}
+              ${generate}
             ''
           }
           fi

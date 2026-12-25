@@ -41,18 +41,7 @@
   '';
   # The previous release's realm producer (website 680ad56), so the host first imports a realm WITHOUT the
   # admin-events keys and the proof then reconciles it to this release's real artifact, which declares them.
-  # Between the two releases the three pinned producer files differ only in realm-config.ts, by those two keys
-  # and their comment line. Removing exactly that must give back the file Womb pinned for 680ad56, byte for
-  # byte (its hash below), so this is that release's producer, not an edited artifact. A later re-pin that
-  # changes realm-config.ts again fails here: then replace this with the then-previous producer.
-  previousContract = pkgs.runCommand "terrace-identity-contract-680ad56" {} ''
-    cp -r ${contract}/. $out
-    chmod -R u+w $out
-    f=$out/identity/tools/realm-config.ts
-    sed -i -e '/^\/\/ Admin events audit administrator changes to site accounts; details stay off/d' \
-      -e 's/, adminEventsEnabled: true, adminEventsDetailsEnabled: false }$/ }/' $f
-    echo "0df304749356778154387550267dfea1dcd232be0682eeb4e07a5b52016810d3  $f" | sha256sum --check --status
-  '';
+  previousContract = import ./deploy-previous-contract.nix {inherit pkgs contract;};
   extension = pkgs.writeText "terrace-identity-admin-leaf.ext" ''
     basicConstraints=critical,CA:FALSE
     keyUsage=critical,digitalSignature,keyEncipherment

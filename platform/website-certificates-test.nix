@@ -3,14 +3,19 @@
 {
   pkgs,
   release,
-  contract,
 }: let
   inherit (pkgs) lib;
-  hostnames = import ./website-hostnames.nix {domain = "terracefclub.org";};
+  # Not the placeholder, for which ACME is refused.
+  sandboxDomain = "terrace-sandboxes.test";
+  hostnames = import ./website-hostnames.nix {
+    domain = "terracefclub.org";
+    inherit sandboxDomain;
+  };
   staging = hostnames.environment "staging";
   sandbox = hostnames.sandbox 7;
   system = import ./website-sandbox-system.nix {
-    inherit pkgs release contract;
+    inherit pkgs release sandboxDomain;
+    inherit (release) contract;
     pullRequest = 7;
     privateCA = true;
   };
@@ -87,7 +92,6 @@ in {
       environment.systemPackages = [pkgs.openssl pkgs.sqlite pkgs.jq];
       terrace.websiteEnvironments = {
         enable = true;
-        inherit contract;
         instances.staging = {
           kind = "staging";
           index = 2;
@@ -95,6 +99,7 @@ in {
           privateCA = true;
         };
         sandboxes.enable = true;
+        inherit sandboxDomain;
         certificates = {
           automatic = true;
           directory = "https://acme:14000/dir";

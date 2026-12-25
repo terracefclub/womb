@@ -7,7 +7,7 @@
   pullRequest,
   privateCA ? false,
   domain ? "terracefclub.org",
-  sandboxDomain ? "sandbox.${domain}",
+  sandboxDomain ? "terrace-sandboxes.example",
 }: let
   hostnames = (import ./website-hostnames.nix {inherit domain sandboxDomain;}).sandbox pullRequest;
   manifest = pkgs.writeText "terrace-sandbox.json" (builtins.toJSON {

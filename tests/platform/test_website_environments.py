@@ -14,7 +14,7 @@ sys.path[:0] = [str(PLATFORM / "website-environment"), str(PLATFORM / "website-s
 import secrets_distinct  # noqa: E402
 import terrace_sandbox  # noqa: E402
 
-DOMAIN = "sandbox.terracefclub.org"
+DOMAIN = "terrace-sandboxes.example"
 HOUR = 3600
 
 
@@ -113,7 +113,7 @@ class Sandboxes(unittest.TestCase):
         self.assertEqual(result["status"], "ready")
         order = [command[:2] for command in self.host.commands]
         self.assertLess(order.index(("nixos-container", "run")), order.index(("systemctl", "reload")))
-        self.assertIn("pr-7.sandbox.terracefclub.org 10.231.101.2:443;", (self.sandboxes.routes / "pr-7.conf").read_text())
+        self.assertIn("pr-7.terrace-sandboxes.example 10.231.101.2:443;", (self.sandboxes.routes / "pr-7.conf").read_text())
         key = self.sandboxes.containers / "pr-7/var/lib/terrace-environment/tls/key.pem"
         self.assertEqual(key.stat().st_mode & 0o777, 0o400)
         self.assertTrue(self.sandboxes.destroy(7))
@@ -276,13 +276,47 @@ class Sandboxes(unittest.TestCase):
             self.sandboxes.certificates()
         self.assertEqual(list(outside.iterdir()), [])
 
-    def test_a_ci_key_runs_only_sandbox_commands(self):
-        self.assertEqual(terrace_sandbox.gate("terrace-sandbox create 7 /nix/store/x"), ["create", "7", "/nix/store/x"])
-        self.assertEqual(terrace_sandbox.gate("terrace-sandbox destroy 7"), ["destroy", "7"])
-        for command in (None, "", "bash", "nix-store --serve", "nix-store --serve --write; id", "terrace-sandbox", "terrace-sandbox reap",
-                        "terrace-sandbox certificates", "terrace-sandbox ssh", "terrace-environment status", "env terrace-sandbox list"):
+    def test_a_ci_key_can_only_name_a_pull_request_and_a_revision(self):
+        sha = "a" * 40
+        program = ["/run/wrappers/bin/sudo", "-n", "--", "/run/current-system/sw/bin/terrace-sandbox-request"]
+        self.assertEqual(terrace_sandbox.gate(f"terrace-sandbox-request create 7 {sha}"), [*program, "create", "7", sha])
+        for action in ("check", "destroy"):
+            self.assertEqual(terrace_sandbox.gate(f"terrace-sandbox-request {action} 7"), [*program, action, "7"])
+        for command in (None, "", "bash", "nix-store --serve --write", "terrace-sandbox list", "terrace-sandbox create 7 /nix/store/x", "terrace-sandbox-request",
+                        "terrace-sandbox-request list", "terrace-sandbox-request destroy 7\n", "terrace-sandbox-request destroy 7\nid", "terrace-sandbox-request destroy 7;id",
+                        "terrace-sandbox-request destroy \u0667", "terrace-sandbox-request destroy 07", "terrace-sandbox-request destroy ../7", "terrace-sandbox-request create 7",
+                        f"terrace-sandbox-request create 7 {sha}0", f"terrace-sandbox-request create 7 {sha} x", f"terrace-sandbox-request create 7/../8 {sha}",
+                        f"terrace-sandbox-request create pr-7 {sha}", "terrace-sandbox-request create 7 /nix/store/x"):
             with self.subTest(command=command), self.assertRaises(terrace_sandbox.Refused):
                 terrace_sandbox.gate(command)
+
+    def test_an_upload_has_exactly_the_expected_files(self):
+        limits = {"a/b.ts": 4, "web.tar.gz": 8}
+        def receive(data):
+            directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+            terrace_sandbox.receive(io.BytesIO(data), directory, limits)
+            return {str(path.relative_to(directory)): path.read_bytes() for path in directory.rglob("*") if path.is_file()}
+        self.assertEqual(receive(b'{"a/b.ts": 2, "web.tar.gz": 3}\nhiyou'), {"a/b.ts": b"hi", "web.tar.gz": b"you"})
+        for data in (b"", b"{}\n", b"[1]\n", b"x\n", b'{"a/b.ts": 2, "web.tar.gz": 3}', b'{"web.tar.gz": 3, "a/b.ts": 2}\nyouhi', b'{"a/b.ts": 2, "web.tar.gz": 3}\nhiyo',
+                     b'{"a/b.ts": 2, "web.tar.gz": 3}\nhiyou!', b'{"a/b.ts": 5, "web.tar.gz": 3}\nhellohey', b'{"a/b.ts": true, "web.tar.gz": 3}\nxyou',
+                     b'{"a/b.ts": 0, "web.tar.gz": 3}\nyou', b'{"a/b.ts": 2, "../x": 3}\nhiyou', b'{"a/b.ts": 2, "web.tar.gz": 3, "../x": 1}\nhiyou1'):
+            with self.subTest(data=data), self.assertRaises(terrace_sandbox.Refused):
+                receive(data)
+
+    def test_the_host_builds_while_it_holds_the_pull_request(self):
+        def build():
+            self.assertTrue(self.locked("pr-7"))
+            return self.system(7)
+        self.assertEqual(self.sandboxes.create(7, build)["status"], "ready")
+        def failing():
+            raise terrace_sandbox.Refused("The upload was not accepted.")
+        with self.assertRaises(terrace_sandbox.Refused):
+            self.sandboxes.create(7, failing)
+        # A full host refuses before it builds anything.
+        self.sandboxes.create(8, self.system(8))
+        with self.assertRaises(terrace_sandbox.Full):
+            self.sandboxes.create(9, lambda: self.fail("built"))
+        self.assertEqual(self.sandboxes.read("pr-7")["status"], "ready")
 
     def test_only_sandbox_names_can_be_removed(self):
         for name in ("prod", "staging", "pr-0", "pr-7/../prod", "pr-7\n"):

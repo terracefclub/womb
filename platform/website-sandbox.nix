@@ -8,12 +8,13 @@
   pullRequest,
   pin,
   privateCA ? "false",
+  # The sandbox host passes the source it was itself built from.
+  nixpkgs ? (builtins.getFlake (toString ./.)).inputs.nixpkgs,
   domain ? "terracefclub.org",
-  sandboxDomain ? "sandbox.${domain}",
+  sandboxDomain ? "terrace-sandboxes.example",
 }: let
-  platform = builtins.getFlake (toString ./.);
-  pkgs = import platform.inputs.nixpkgs {system = "x86_64-linux";};
-  sources = builtins.attrNames (builtins.fromJSON (builtins.readFile ./identity-contract.json));
+  pkgs = import nixpkgs {system = "x86_64-linux";};
+  sources = builtins.attrNames (builtins.fromJSON (builtins.readFile ./website-release.json)).identity;
 in
   import ./website-sandbox-system.nix {
     inherit pkgs domain sandboxDomain;

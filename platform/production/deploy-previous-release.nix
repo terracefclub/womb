@@ -1,6 +1,6 @@
 # The PREVIOUS website release for the deploy VM proof (deploy-test.nix): the pin Womb carried before
-# 5a3cfbc (website 680ad56, eleven migrations; deploy-previous-release.json is that pin, copied unchanged from
-# Womb history). Verified like platform/website-release.nix, except that this release predates the operator
+# 5a3cfbc (website 680ad56, eleven migrations; deploy-previous-release.json is that pin, copied from Womb
+# history, plus `identity`, the producer files Womb then pinned in identity-contract.json). Verified like platform/website-release.nix, except that this release predates the operator
 # tools (bin/roster-invite, bin/wp-import), so it is not checked for them. Proof input only; never a host's pin.
 {
   pkgs,

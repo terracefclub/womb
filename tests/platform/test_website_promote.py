@@ -1,5 +1,6 @@
 """Unit tests of tools/website-promote with a disposable Git repository."""
 import contextlib
+import hashlib
 import importlib.machinery
 import importlib.util
 import io
@@ -24,13 +25,18 @@ class Promotion(unittest.TestCase):
         migrations.mkdir(parents=True)
         for name in ("20260101_000000.ts", "20260102_000000_more.ts", "20260102_000000_more.json", "index.ts"):
             (migrations / name).write_text("")
+        for name in promote.IDENTITY:
+            (self.repository / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.repository / name).write_text("first " + name)
         self.base = self.commit("base")
         # The pull request branch, then a squash merge: another commit with the same tree.
         self.git("checkout", "-q", "-b", "feature")
         (self.repository / "page").write_text("new")
+        (self.repository / promote.IDENTITY[1]).write_text("changed")
         self.pull_request = self.commit("feature")
         self.git("checkout", "-q", "dev")
         (self.repository / "page").write_text("new")
+        (self.repository / promote.IDENTITY[1]).write_text("changed")
         self.merged = self.commit("feature (#1)")
         self.git("checkout", "-q", "-b", "other")
         (self.repository / "page").write_text("unmerged")
@@ -38,6 +44,10 @@ class Promotion(unittest.TestCase):
         self.platform = self.root / "infra/platform"
         self.platform.mkdir(parents=True)
         self.git("init", "-q", str(self.root / "infra"), at=self.root)
+        # The first pins are from before each pin named its own realm producer.
+        self.shared = {name: "shared" for name in promote.IDENTITY}
+        self.first = json.dumps({"revision": "first", "identity": self.shared}, indent=2) + "\n"
+        (self.platform / "identity-contract.json").write_text(json.dumps(self.shared))
         for name in (promote.STAGING, promote.PROD):
             (self.platform / name).write_text('{"revision": "first"}\n')
         self.commit("first", self.root / "infra")
@@ -76,6 +86,10 @@ class Promotion(unittest.TestCase):
         pin = json.loads(staged)
         self.assertEqual(pin["revision"], self.pull_request)
         self.assertEqual(pin["migrations"], ["20260101_000000", "20260102_000000_more"])
+        self.assertEqual(pin["identity"][promote.IDENTITY[1]], hashlib.sha256(b"changed").hexdigest())
+        self.assertEqual(set(pin["identity"]), set(promote.IDENTITY))
+        # Staging moved alone: production still names its own build and realm producer.
+        self.assertEqual((self.platform / promote.PROD).read_text(), '{"revision": "first"}\n')
         self.assertEqual(self.promote("prod")[0], 0)
         self.assertEqual((self.platform / promote.PROD).read_bytes(), staged)
         self.assertIn("already names", self.promote("prod")[1])
@@ -90,18 +104,26 @@ class Promotion(unittest.TestCase):
         self.assertIn("first", (self.platform / promote.STAGING).read_text())
 
     def test_rollback_returns_the_previous_production_pin(self):
+        (self.platform / promote.PROD).write_text(self.first)
         self.assertIn("already names", self.promote("rollback", "first")[1])
+        (self.platform / promote.PROD).write_text('{"revision": "first"}\n')
         self.staging(self.merged)
         self.promote("prod")
+        # The shared file is gone from here on; rolling back restores the producer the old release had.
+        (self.platform / "identity-contract.json").unlink()
         self.commit("promote", self.root / "infra")
         self.assertIn("newest first: " + self.merged[:12] + ", first", self.promote("rollback", "unknown")[1])
         self.assertEqual(self.promote("rollback", "first")[0], 0)
-        self.assertEqual((self.platform / promote.PROD).read_text(), '{"revision": "first"}\n')
+        self.assertEqual((self.platform / promote.PROD).read_text(), self.first)
         self.assertIn(self.merged, (self.platform / promote.STAGING).read_text())
         # Naming the release again never swings back to the bad one.
         self.commit("rollback", self.root / "infra")
         self.assertEqual(self.promote("rollback", "first")[0], 1)
-        self.assertEqual((self.platform / promote.PROD).read_text(), '{"revision": "first"}\n')
+        self.assertEqual((self.platform / promote.PROD).read_text(), self.first)
+
+    def test_the_committed_pins_name_every_producer_file(self):
+        for name in (promote.STAGING, promote.PROD, "production/deploy-previous-release.json"):
+            self.assertEqual(set(json.loads((promote.PLATFORM / name).read_text())["identity"]), set(promote.IDENTITY))
 
     def test_usage(self):
         for arguments in ([], ["production"], ["staging", "a", "b"], ["prod", "x"], ["rollback"]):

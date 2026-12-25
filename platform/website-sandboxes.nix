@@ -9,19 +9,52 @@
 }: let
   environments = config.terrace.websiteEnvironments;
   cfg = environments.sandboxes;
+  withCI = cfg.ciKeys != [];
   command = pkgs.writeShellApplication {
     name = "terrace-sandbox";
-    runtimeInputs = [pkgs.python3 pkgs.coreutils pkgs.curl pkgs.e2fsprogs pkgs.iproute2 pkgs.systemd pkgs.nixos-container];
+    runtimeInputs = [config.nix.package pkgs.python3 pkgs.coreutils pkgs.curl pkgs.e2fsprogs pkgs.iproute2 pkgs.systemd pkgs.nixos-container];
     text = ''
       export TERRACE_SANDBOX_SETTINGS=${pkgs.writeText "terrace-sandboxes.json" (builtins.toJSON {
         inherit (environments) sandboxDomain;
         inherit (cfg) max tlsDirectory;
         idleSeconds = cfg.idleHours * 3600;
         maxAgeSeconds = cfg.maxAgeHours * 3600;
-        createSeconds = 1800;
+        # Building an upload counts too.
+        createSeconds = 5400;
+        # CI sends data; this host composes the system from its own copy of this repository.
+        platform = "${./.}";
+        nixpkgs = "${pkgs.path}";
+        uploads =
+          {
+            "web.tar.gz" = 1024 * 1024 * 1024;
+            "cms.tar.gz" = 1024 * 1024 * 1024;
+          }
+          // lib.mapAttrs (_: _: 1024 * 1024) (lib.importJSON ./website-release.json).identity;
       })}
-      exec python3 -B ${./website-sandbox/terrace_sandbox.py} "$@"
+      exec python3 -B ${./website-sandbox}/terrace_sandbox.py "$@"
     '';
+  };
+  # The one privileged program of a CI key. It accepts exactly what `request` in terrace_sandbox.py matches.
+  request = pkgs.writeShellApplication {
+    name = "terrace-sandbox-request";
+    text = ''exec /run/current-system/sw/bin/terrace-sandbox request "$@"'';
+  };
+  ciUser = "terrace-sandbox-ci";
+  # A sandbox with nothing in it. Its closure keeps every shared package on this host, so that
+  # creating one only unpacks that pull request's archives.
+  empty = pkgs.runCommand "terrace-sandbox-empty" {} "mkdir $out";
+  shared = import ./website-sandbox-system.nix {
+    inherit pkgs;
+    inherit (environments) domain sandboxDomain;
+    pullRequest = 1;
+    contract = empty;
+    release = {
+      web = empty;
+      cms = empty;
+      revision = lib.concatStrings (lib.genList (_: "0") 40);
+      node = (lib.importJSON ./website-release.json).node;
+      migrations = null;
+    };
   };
 in {
   options.terrace.websiteEnvironments.sandboxes = {
@@ -55,7 +88,7 @@ in {
     ciKeys = lib.mkOption {
       type = lib.types.listOf (lib.types.strMatching "(ssh|ecdsa)-[a-z0-9-]+ [A-Za-z0-9+/=]+( [^\n\"]*)?");
       default = [];
-      description = "Public keys of the website's CI. They log in as root and are limited to the sandbox copy, create, check, list and destroy commands. Since they choose what a sandbox runs, treat them as root on this machine.";
+      description = "Public keys of the website's CI. They log in as the unprivileged terrace-sandbox-ci and can only create (from uploaded release archives), check and destroy the sandbox of a pull request number.";
     };
     allowBesideProduction = lib.mkOption {
       type = lib.types.bool;
@@ -72,14 +105,42 @@ in {
       }
       {
         assertion = cfg.ciKeys == [] || environments.instances == {};
-        message = "A CI key is as good as root on the sandbox machine, so that machine must carry no other environment.";
+        message = "A machine that takes builds from CI runs unmerged code on demand, so it must carry no other environment.";
       }
     ];
-    environment.systemPackages = [command];
-    services.openssh.enable = lib.mkIf (cfg.ciKeys != []) true;
-    users.users.root.openssh.authorizedKeys.keys = map (key: ''restrict,command="/run/current-system/sw/bin/terrace-sandbox ssh" ${key}'') cfg.ciKeys;
+    environment.systemPackages = [command] ++ lib.optional withCI request;
+    services.openssh.enable = lib.mkIf withCI true;
+    users.users = lib.mkIf withCI {
+      ${ciUser} = {
+        isSystemUser = true;
+        group = ciUser;
+        description = "Website CI, limited to terrace-sandbox-request";
+        # sshd starts the forced command with it.
+        shell = pkgs.bashInteractive;
+        openssh.authorizedKeys.keys = map (key: ''restrict,command="/run/current-system/sw/bin/terrace-sandbox gate" ${key}'') cfg.ciKeys;
+      };
+    };
+    users.groups = lib.mkIf withCI {${ciUser} = {};};
+    security.sudo = lib.mkIf withCI {
+      enable = true;
+      extraRules = [
+        {
+          users = [ciUser];
+          runAs = "root:root";
+          commands = [
+            {
+              command = "/run/current-system/sw/bin/terrace-sandbox-request";
+              options = ["NOPASSWD"];
+            }
+          ];
+        }
+      ];
+    };
+    system.extraDependencies = lib.mkIf withCI [shared];
     # Every update delivers a new closure; destroyed sandboxes leave theirs unreferenced.
     nix.gc.automatic = lib.mkDefault true;
+    # Build logs would outlive the pull request they name. CI still sees the output.
+    nix.settings.keep-build-log = lib.mkIf withCI false;
     systemd.tmpfiles.rules = [
       "d ${cfg.tlsDirectory} 0700 root root - -"
       # Routes hold public names only; nginx reads them as its own account.

@@ -6,8 +6,8 @@
   max ? "2",
   memory ? "12288",
   cores ? "4",
-  sandboxDomain ? "sandbox.terracefclub.org",
-  # A stand-in for a hosted machine (website-sandbox-hosted-check): closures arrive over SSH.
+  sandboxDomain ? "terrace-sandboxes.example",
+  # A stand-in for a hosted machine (website-sandbox-hosted-check): it builds what CI uploads.
   hosted ? "false",
 }: let
   platform = builtins.getFlake (toString ./.);
@@ -29,11 +29,24 @@ in
           diskSize = 24576;
           graphics = false;
           # Sandbox systems are built on the builder while this machine runs. A hosted
-          # machine has its own store and gets them copied.
+          # machine has its own store and builds them itself.
           mountHostNixStore = !builtins.fromJSON hosted;
           useNixStoreImage = builtins.fromJSON hosted;
           writableStore = builtins.fromJSON hosted;
           writableStoreUseTmpfs = false;
+          # Files in a Nix store are dated 1; this image dates them 0, and Keycloak refuses to start
+          # when the date of a provider differs from the one it was built with.
+          host.pkgs = pkgs.lib.mkForce (pkgs
+            // {
+              erofs-utils = pkgs.writeShellScriptBin "mkfs.erofs" ''
+                previous= arguments=()
+                for argument; do
+                  if [[ $previous == -T && $argument == 0 ]]; then argument=1; fi
+                  arguments+=("$argument") previous=$argument
+                done
+                exec ${pkgs.erofs-utils}/bin/mkfs.erofs "''${arguments[@]}"
+              '';
+            });
         };
         # Short-lived, and otherwise the builder's store.
         nix.gc.automatic = false;
@@ -43,6 +56,8 @@ in
           sandboxes = {
             enable = true;
             max = builtins.fromJSON max;
+            # The check replaces this stand-in with the key it makes.
+            ciKeys = pkgs.lib.optional (builtins.fromJSON hosted) "ssh-ed25519 AAAA stand-in";
           };
         };
         services.openssh = {
@@ -51,7 +66,7 @@ in
           extraConfig = "HostKey /run/terrace-sandbox-host/host_key";
           settings.PasswordAuthentication = false;
           settings.PermitRootLogin = "prohibit-password";
-          authorizedKeysFiles = ["/run/terrace-sandbox-host/authorized_keys"];
+          authorizedKeysFiles = ["/run/terrace-sandbox-host/authorized_keys.%u"];
         };
         systemd.services.terrace-sandbox-host-inputs = {
           requiredBy = ["sshd.service"];
@@ -65,7 +80,8 @@ in
             RuntimeDirectory = "terrace-sandbox-host";
           };
           script = ''
-            install -m 0600 /tmp/shared/host_key /tmp/shared/authorized_keys /run/terrace-sandbox-host/
+            install -m 0600 /tmp/shared/host_key /run/terrace-sandbox-host/
+            install -m 0600 /tmp/shared/authorized_keys /run/terrace-sandbox-host/authorized_keys.root
             install -d -m 0700 /var/lib/terrace-environments/sandbox-tls
             install -m 0400 /tmp/shared/{ca,cert,key}.pem /var/lib/terrace-environments/sandbox-tls/
           '';

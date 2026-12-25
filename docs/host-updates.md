@@ -83,7 +83,7 @@ Terms, each defined once:
 - **Revision**: a Womb commit. **Pin**: the website release Womb names in
   `platform/website-release-prod.json` (`revision`, the two archive hashes, the
   migration ledger) and the realm producer it names in
-  `platform/identity-contract.json`. A **re-pin** changes them.
+  `identity` in `platform/website-release.json` (staging) and `platform/website-release-prod.json` (production). A **re-pin** changes them.
 - **System closure** (or **toplevel**): the store path
   `config.system.build.toplevel` built for one host from one revision, one private
   host module and, for the app role, the two kept release archives and the TFC
@@ -636,7 +636,7 @@ revision the host runs:
 
 ```sh
 git diff --stat <running revision> <new revision> -- platform/ infra/nixos/
-git diff <running revision> <new revision> -- platform/website-release-prod.json platform/identity-contract.json platform/production/inventory.json platform/flake.lock
+git diff <running revision> <new revision> -- platform/website-release-prod.json platform/production/inventory.json platform/flake.lock
 ```
 
 What each file means for the procedure (READ):
@@ -644,7 +644,7 @@ What each file means for the procedure (READ):
 - `platform/website-release-prod.json` `revision` changed: the migration gate closes at
   activation (steps 7 and 10). Same revision: the gate stays open and step 10 does
   not apply.
-- `platform/identity-contract.json` changed: the realm definition changes; Keycloak's
+- its `identity` hashes changed: the realm definition changes; Keycloak's
   startup import skips an existing realm ([identity host](identity-host.md)), so
   step 9 reconciles it. Run step 9's `plan` after every app update anyway; it says
   `Converged` when nothing changed.

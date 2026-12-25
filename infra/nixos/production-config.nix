@@ -22,19 +22,20 @@
   system = "x86_64-linux";
   pkgs = import platform.inputs.nixpkgs {inherit system;};
   lib = pkgs.lib;
+  # Production's own pin, moved only by `tools/website-promote prod` in a reviewed change.
+  pin = builtins.fromJSON (builtins.readFile ../../platform/website-release-prod.json);
   bundles =
     if release != null
     then release
-    else
-      # Production's own pin, moved only by `tools/website-promote prod` in a reviewed change.
-      import ../../platform/website-release.nix {
-        inherit pkgs webArchive cmsArchive;
-        pin = builtins.fromJSON (builtins.readFile ../../platform/website-release-prod.json);
-      };
+    else import ../../platform/website-release.nix {inherit pkgs webArchive cmsArchive pin;};
   contract =
     if identityContract != null
     then identityContract
-    else import ../../platform/identity-contract.nix {inherit pkgs tfcSource;};
+    else
+      import ../../platform/identity-contract.nix {
+        inherit pkgs tfcSource;
+        pins = pin.identity;
+      };
   roles = {
     app = [
       platform.nixosModules.production-app

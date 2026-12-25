@@ -9,9 +9,10 @@ if [[ -e $inputs/keycloak.env ]]; then
   # The one-use administrator is gone; drop its credential too.
   rm "$inputs/keycloak.env"
 fi
+# As the CMS's own account: it may already have put a link at either name.
 for name in public private; do
-  base64 -d <<<'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPgUbL4DwACCgFmeGgpMwAAAABJRU5ErkJggg==' >"$media/$name.png"
-  chown terrace_cms:terrace_cms "$media/$name.png"
+  runuser -u terrace_cms -- rm -f "$media/$name.png"
+  base64 -d <<<'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPgUbL4DwACCgFmeGgpMwAAAABJRU5ErkJggg==' | runuser -u terrace_cms -- tee "$media/$name.png" >/dev/null
 done
 if [[ $(sql -c "select count(*) from posts where slug = 'synthetic-imported-post'") == 0 ]]; then
   {
