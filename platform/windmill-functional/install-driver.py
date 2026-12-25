@@ -156,6 +156,9 @@ try:
         host.succeed("chmod 0600 " + DIRECTORY + "/keycloak.env && truncate -s 0 " + DIRECTORY + "/keycloak.env && chmod 0400 " + DIRECTORY + "/keycloak.env")
         host.succeed("systemctl start terrace-windmill-migrate.service", timeout=960)
         seeded = int(sql(host, "SELECT count(*) FROM password"))
+        # A new instance records the Python its scripts resolve for. The image has only this one.
+        python = sql(host, "SELECT value #>> '{}' FROM global_settings WHERE name = 'instance_python_version'")
+        assert python == "3.12", "instance_python_version is " + repr(python)
         host.succeed("touch /run/windmill-test-release")
         hostile_audit_table(host)
         refused_start(host, NO_BINDINGS)

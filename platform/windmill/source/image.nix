@@ -42,6 +42,8 @@ in {
       ExposedPorts."8000/tcp" = {};
       Env = [
         "PATH=${pkgs.lib.makeBinPath commands}"
+        # Upstream gives a new instance Python 3.13; the image carries only this one.
+        "INSTANCE_PYTHON_VERSION=${runtime.python312.pythonVersion}"
         "HOME=/tmp"
         "TZ=Etc/UTC"
         "TZDIR=${pkgs.tzdata}/share/zoneinfo"
