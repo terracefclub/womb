@@ -161,6 +161,8 @@ jobs:
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: Run the build runner and build farm tests
         run: python3 -B platform/test-run-check.py -v
+      - name: Run the vulnerability gate tests
+        run: python3 -B tools/test_service_scan.py -v
       - name: Run the secrets tool tests
         run: >-
           nix shell --inputs-from ./platform nixpkgs#sops nixpkgs#age nixpkgs#ssh-to-age nixpkgs#restic
@@ -169,13 +171,25 @@ jobs:
   scan:
     name: vulnerability-scan
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # A cold runner takes over an hour, and a red pull request scans its base too.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
           persist-credentials: false
+          # A pull request's merge commit and both its parents.
+          fetch-depth: 2
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: Free runner disk space
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+      # A pull request fails only for findings it introduces, compared with its
+      # base under the same database. trunk-scan.yml reports the rest.
       - name: Scan every deployed service closure
-        run: tools/service-scan-ci "$RUNNER_TEMP/service-scan"
+        run: |
+          compare=()
+          if [[ $GITHUB_EVENT_NAME == pull_request ]]; then
+            git rev-parse --verify -q HEAD^2 >/dev/null
+            git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
+            compare=(--base "$RUNNER_TEMP/base")
+          fi
+          tools/service-scan-ci "$RUNNER_TEMP/service-scan" "${compare[@]}"
