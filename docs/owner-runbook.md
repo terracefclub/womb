@@ -96,7 +96,7 @@ Hidden (moderated) content, reports, the record that someone was erased, and aud
 | 1.13 Old contact and donation forms | Not rebuilt. The only new form is the membership application |
 | 1.15, 1.26 Server size and budget | The existing plan, under US$80 a month (`docs/access-relay.md`); the size is picked when the first server is created |
 | 1.16 The old Hetzner server | Left exactly as it is |
-| 1.19 Web addresses | The new website lives on a `prod.` address, not the bare domain, with a staging copy and a test copy for each proposed change (your decision; this change does not build them) |
+| 1.19 Web addresses | The new website lives on a `prod.` address, not the bare domain, with a staging copy and a test copy for each proposed change (your decision). Built and tested, not hosted anywhere yet: how to use them is 6.36, what is left is 6.37 |
 | 1.21 Previewing drafts | Editors use the admin screens; the staging copy is where a draft can be looked at once published there |
 | 1.22 Build machine disk space | Handled by the existing cleanup rule |
 | 1.23, 1.24 Documents, automation and password apps; Kubernetes | Left out of the first production setup |
@@ -1033,9 +1033,9 @@ Everything in this subsection is PROVEN IN VM REHEARSAL on synthetic data (Womb 
         operatorKeys = ["ssh-ed25519 AAAA... operator"];
         escrowRecipient = "age1...";
         app = {
-          webHostname = "www.terracefclub.org";
-          cmsHostname = "cms.terracefclub.org";
-          identityHostname = "id.terracefclub.org";
+          webHostname = "prod.terracefclub.org";
+          cmsHostname = "cms.prod.terracefclub.org";
+          identityHostname = "id.prod.terracefclub.org";
           backup.primary = {
             repository = "sftp:uNNNNNN@uNNNNNN.your-storagebox.de:terrace-app";
             port = 23;
@@ -1156,6 +1156,42 @@ Everything in this subsection is PROVEN IN VM REHEARSAL on synthetic data (Womb 
     - Worked if: every host's file is encrypted to its own key and the new escrow only, the new recipient is pinned in every host module, each host verifies after the push, and the new key is stored offline.
 
 ---
+
+### 6E. Website environments: production, staging and pull-request sandboxes
+
+- [ ] **6.36 Know the three environments and try them.** Design, commands and isolation rules: `docs/website-environments.md`. The VM test `platform/website-environments-check` covers them on synthetic data. No host, DNS record or certificate exists.
+
+    | Environment | Use it to | Address (once hosted) | Data |
+    | --- | --- | --- | --- |
+    | Sandbox | look at one pull request before it merges | `https://pr-N.sandbox.terracefclub.org` | synthetic, deleted with the pull request |
+    | Staging | try the merged site as a team, editors included | `https://staging.terracefclub.org` | synthetic only |
+    | Production | the real site, after the team decides to launch | `https://prod.terracefclub.org` | real |
+
+    - Try a pull request: website pull requests run their own sandbox in CI (the `sandbox` check). To click around one, ask Claude to start it on a builder with `tools/website-sandbox` (`up`, `create`, `accounts`, `browse`, `down`).
+    - Promote: `tools/website-promote staging ...`, merge, deploy, `terrace-environment release staging`. The team tries staging. Then `tools/website-promote prod`, merge, deploy, `terrace-environment release prod`. Production receives the same build, not a new one.
+    - Go back: `tools/website-promote rollback REVISION`, merge, deploy, `terrace-environment release prod`. If it refuses because of migrations, read its message before adding `--restore-database`: changes made since the saved copy stay only in the replaced database.
+- [ ] **6.37 Real-world steps that remain, when you decide to host this.** None has been done. HOST-A is the machine with staging (and later production). HOST-B is the sandbox machine and must not be the production machine.
+    1. DNS at the provider of `terracefclub.org`. Leave the existing records of `terracefclub.org`, `www` and `princetonterraceclub.org` alone.
+
+        | Name | Type | Value |
+        | --- | --- | --- |
+        | `staging`, `cms.staging`, `id.staging` | A | HOST-A |
+        | `prod`, `cms.prod`, `id.prod` | A | HOST-A |
+        | `*.sandbox` | A | HOST-B |
+
+        Add no AAAA records: the environments listen on IPv4 only. Put no CDN proxy in front of these names.
+    2. Certificates, as `cert.pem` (full chain) and `key.pem`, root-owned, key mode 0400:
+        - one for `staging`, `cms.staging`, `id.staging` in `/var/lib/terrace-environments/staging/tls/`
+        - one for `prod`, `cms.prod`, `id.prod` in `/var/lib/terrace-environments/prod/tls/`
+        - one wildcard for `*.sandbox.terracefclub.org` in `/var/lib/terrace-environments/sandbox-tls/`. A public wildcard needs the DNS-01 method: a DNS API credential, or a TXT record by hand at each renewal.
+        - After replacing a certificate, restart that environment (`systemctl restart container@prod`); a sandbox takes the new one at its next update.
+        - Renewal is not automated on the environments host. `docs/tls.md` automates it only for the dedicated production role.
+    3. `terrace-environment init prod` once on HOST-A, then escrow the created `inputs` directory as in Part 7.
+    4. Two off-site backup repositories, each with its own account, SSH key and password: one for production, one for staging (1.14).
+    5. The first production identity administrator and editors (1.9, Part 5). The environments host does not carry the `terrace-identity-admin` tool; the dedicated production role does.
+    6. Before sandboxes are public: a separate domain for them, or `__Host-` session cookies on the website.
+    7. A deploy key for the website's CI, so opening and closing a pull request creates and destroys its hosted sandbox (`TERRACE_SANDBOX_TARGET`).
+    8. The public launch itself (moving visitors from the current site) stays in Part 8 and needs its own decision.
 
 ## Part 7. Backups and recovery
 
@@ -1687,7 +1723,7 @@ Since 2026-12-24 a row here blocks nothing by being open: [Part 1](#part-1-thing
 | D-16 | Event and menu source of truth; Google Calendar and Drive | Sample events labelled fictional; official events page linked |
 | D-17 | Donations: Stripe account, links, wording; live switch | Unset `DONATIONS_MODE` behaves as `disabled` (`web/src/lib/server/donations.ts`); old donation page remains; no tax-deductibility claim |
 | D-18 | Backups: the Storage Box and B2 accounts, escrow custody, provider image backups, quiet window | Plan is both targets (none exist yet); you own every dataset; keep 7 days of every run, then 30 daily, 12 weekly, 12 monthly (1A) |
-| D-19 | Public hostnames and certificate method | `headscale.terracefclub.org` and `vaultwarden.terracefclub.org` only; manual certificate mode is the default (port 80 closed on the app host); ACME mode is built (D-35 to D-38) |
+| D-19 | Public hostnames and certificate method | `headscale.terracefclub.org` and `vaultwarden.terracefclub.org` only; manual certificate mode is the default (port 80 closed on the app host); ACME mode is built (D-35 to D-38). Website names: 6.36 |
 | D-20 | CDN provider and timing | None; after origin acceptance; all responses currently `private, no-store` |
 | D-21 | Content freeze and cutover date | None |
 | D-22 | When to retire WordPress | Keep until parity and rollback pass |
