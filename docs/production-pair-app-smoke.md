@@ -2,7 +2,7 @@
 
 Run this on the configured Linux builder with its shared build lock. Use the
 verified release archives and checkout matching `platform/website-release.json`
-and `platform/identity-contract.json`. The test reads the pinned files directly.
+(archives and, under `identity`, the realm producer files). The test reads the pinned files directly.
 It does not use a provider token, an existing secret store, or a running server.
 
 ```sh

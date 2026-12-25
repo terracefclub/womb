@@ -1163,7 +1163,7 @@ Everything in this subsection is PROVEN IN VM REHEARSAL on synthetic data (Womb 
 
     | Environment | Use it to | Address (once hosted) | Data |
     | --- | --- | --- | --- |
-    | Sandbox | look at one pull request before it merges | `https://pr-N.sandbox.terracefclub.org` | synthetic, deleted with the pull request |
+    | Sandbox | look at one pull request before it merges | `https://pr-N.SANDBOX-DOMAIN` | synthetic, deleted with the pull request |
     | Staging | try the merged site as a team, editors included | `https://staging.terracefclub.org` | synthetic only |
     | Production | the real site, after the team decides to launch | `https://prod.terracefclub.org` | real |
 
@@ -1177,20 +1177,20 @@ Everything in this subsection is PROVEN IN VM REHEARSAL on synthetic data (Womb 
         | --- | --- | --- |
         | `staging`, `cms.staging`, `id.staging` | A | HOST-A |
         | `prod`, `cms.prod`, `id.prod` | A | HOST-A |
-        | `*.sandbox` | A | HOST-B |
+        | `*` on the sandbox domain (step 6) | A | HOST-B |
 
         Add no AAAA records: the environments listen on IPv4 only. Put no CDN proxy in front of these names.
     2. Certificates, as `cert.pem` (full chain) and `key.pem`, root-owned, key mode 0400:
         - one for `staging`, `cms.staging`, `id.staging` in `/var/lib/terrace-environments/staging/tls/`
         - one for `prod`, `cms.prod`, `id.prod` in `/var/lib/terrace-environments/prod/tls/`
-        - one wildcard for `*.sandbox.terracefclub.org` in `/var/lib/terrace-environments/sandbox-tls/`. A public wildcard needs the DNS-01 method: a DNS API credential, or a TXT record by hand at each renewal.
+        - one wildcard for the sandbox domain (step 6) in `/var/lib/terrace-environments/sandbox-tls/`. A public wildcard needs the DNS-01 method: a DNS API credential, or a TXT record by hand at each renewal.
         - Or let the host obtain and renew them: `terrace.websiteEnvironments.certificates` (`docs/website-environments.md`, "Certificates"). You accept Let's Encrypt's terms, give a contact address and, for the wildcard only, a DNS API token.
         - After replacing a certificate by hand, reload it: `nixos-container run prod -- systemctl reload nginx`, or `terrace-sandbox certificates` for the sandboxes. `terrace-certificates check` confirms it.
     3. `terrace-environment init prod` once on HOST-A, then escrow the created `inputs` directory as in Part 7.
     4. Two off-site backup repositories, each with its own account, SSH key and password: one for production, one for staging (1.14).
     5. The first production identity administrator and editors (1.9, Part 5). The environments host does not carry the `terrace-identity-admin` tool; the dedicated production role does.
-    6. Decide whether sandboxes get a separate domain. The website's own session cookies are already closed to them (`__Host-`); a separate domain also protects the Keycloak sign-in page's cookies.
-    7. To keep a sandbox running for each pull request: a key pair for the website's CI, its public half in `sandboxes.ciKeys` on HOST-B, and the two variables and one secret in `docs/website-environments.md`, "A hosted sandbox machine". Until then each pull request is checked inside CI.
+    6. Register a separate, cheap domain for sandboxes and set it as `sandboxDomain`. They run unmerged code, and below `terracefclub.org` they could disturb the real sign-in page, so the configuration refuses that. No name is chosen yet.
+    7. To keep a sandbox running for each pull request: follow `docs/website-environments.md`, "A hosted sandbox machine" (a key pair for the website's CI, a protected GitHub environment that holds it, three repository variables). Until then each pull request is checked inside CI.
     8. The public launch itself (moving visitors from the current site) stays in Part 8 and needs its own decision.
 
 ## Part 7. Backups and recovery
