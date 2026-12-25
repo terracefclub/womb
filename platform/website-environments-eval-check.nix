@@ -1,0 +1,93 @@
+# Evaluation checks of the website environments: refusals that need no VM.
+# nix eval --raw --impure --file platform/website-environments-eval-check.nix
+let
+  platform = builtins.getFlake "path:${toString ./.}";
+  pkgs = import platform.inputs.nixpkgs {system = "x86_64-linux";};
+  inherit (pkgs) lib;
+  bundle = pkgs.runCommand "stand-in" {} "mkdir $out";
+  release = {
+    web = bundle;
+    cms = bundle;
+    revision = lib.concatStrings (lib.genList (_: "a") 40);
+    node = pkgs.nodejs_24.version;
+    migrations = [];
+  };
+  production = {
+    kind = "production";
+    index = 1;
+    inherit release;
+  };
+  staging = {
+    kind = "staging";
+    index = 2;
+    inherit release;
+  };
+  host = settings:
+    (import "${pkgs.path}/nixos/lib/eval-config.nix" {
+      system = null;
+      modules = [
+        ./website-environments.nix
+        {
+          nixpkgs.pkgs = pkgs;
+          system.stateVersion = "26.05";
+          boot.loader.grub.enable = false;
+          fileSystems."/" = {
+            device = "/dev/null";
+            fsType = "ext4";
+          };
+          terrace.websiteEnvironments = lib.mkMerge [
+            {
+              enable = true;
+              contract = bundle;
+            }
+            settings
+          ];
+        }
+      ];
+    })
+    .config;
+  failures = settings: map (item: item.message) (lib.filter (item: !item.assertion) (host settings).assertions);
+  rejects = text: settings: lib.assertMsg (lib.any (lib.hasInfix text) (failures settings)) "not refused: ${text}";
+  both.instances = {
+    prod = production;
+    inherit staging;
+  };
+  guest = (host both).containers.prod.config;
+  backup = repository: {
+    inherit repository;
+    knownHosts = "host key";
+  };
+in
+  assert lib.assertMsg (failures both == []) "production and staging were refused: ${toString (failures both)}";
+  assert lib.assertMsg (guest.terrace.websiteGateway.webHostname == "prod.terracefclub.org" && !(guest.terrace.websiteGateway.extraHeaders ? X-Robots-Tag)) "production must be prod.terracefclub.org and indexable";
+  assert rejects "must not share a host with production" (lib.recursiveUpdate both {sandboxes.enable = true;});
+  assert lib.assertMsg (failures {
+      instances = {inherit staging;};
+      sandboxes.enable = true;
+    }
+    == []) "staging with sandboxes was refused";
+  assert rejects "own network index" {
+    instances = {
+      inherit production;
+      staging = staging // {index = 1;};
+    };
+  };
+  assert rejects "Only one website environment can be production" {
+    instances = {
+      inherit production;
+      other = production // {index = 3;};
+    };
+  };
+  assert rejects "short hostname labels" {instances.www = production;};
+  assert rejects "need egressInterface" {instances.staging = staging // {backup = backup "sftp:a@b:c";};};
+  assert rejects "needs nameservers" {
+    egressInterface = "eth0";
+    instances.staging = staging // {backup = backup "sftp:a@b:c";};
+  };
+  assert rejects "own backup repository" {
+    egressInterface = "eth0";
+    instances = {
+      production = production // {backup = backup "sftp:a@b:c";};
+      staging = staging // {backup = backup "sftp:a@b:c";};
+    };
+  }; "Website environment evaluation checks passed: 9.\n"

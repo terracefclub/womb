@@ -12,10 +12,10 @@ import urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
 
-WEB = "https://web.terrace.invalid"
-CMS = "https://cms.terrace.invalid"
-ID = "https://identity.terrace.invalid"
-PRIVATE = Path("/var/lib/terrace-gateway-test")
+# The website environments run the same checks on their own names and inputs.
+HOSTS = json.loads(os.environ.get("TERRACE_PROTOCOL_HOSTS", '["web.terrace.invalid", "cms.terrace.invalid", "identity.terrace.invalid"]'))
+WEB, CMS, ID = ("https://" + host for host in HOSTS)
+PRIVATE = Path(os.environ.get("TERRACE_PROTOCOL_PRIVATE", "/var/lib/terrace-gateway-test"))
 stage = "start"
 count = 0
 
@@ -43,9 +43,7 @@ class Client:
 
     def request(self, url, method="GET", data=None, headers=None):
         # All redirects/actions are checked before use; no arbitrary URL fetch.
-        check(urllib.parse.urlsplit(url).netloc in [
-            "web.terrace.invalid", "cms.terrace.invalid", "identity.terrace.invalid", "127.0.0.1:8088", "127.0.0.1:14294"
-        ])
+        check(urllib.parse.urlsplit(url).netloc in [*HOSTS, "127.0.0.1:8088", "127.0.0.1:14294"])
         request = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
         try:
             response = self.opener.open(request, timeout=15)
@@ -112,7 +110,8 @@ def seed():
             "email": user["username"] + "@terrace.invalid", "firstName": "Synthetic", "lastName": "Fixture",
             "credentials": [{"type": "password", "value": user["password"], "temporary": False}],
         }, admin_headers)
-        check(status == 201)
+        # 409: created by an earlier, interrupted seed.
+        check(status in (201, 409))
         status, _, users = client.api(base + "users?" + urllib.parse.urlencode({"username": user["username"], "exact": "true"}), headers=admin_headers)
         check(status == 200 and len(users) == 1)
         for role in user["roles"]:
@@ -156,7 +155,7 @@ def sign_in(username, component="cms", tamper=False):
     authorization = headers["Location"]
     parsed = urllib.parse.urlsplit(authorization)
     query = urllib.parse.parse_qs(parsed.query)
-    check(parsed.scheme == "https" and parsed.netloc == "identity.terrace.invalid")
+    check(parsed.scheme == "https" and parsed.netloc == HOSTS[2])
     check(query["redirect_uri"] == [callback] and query["code_challenge_method"] == ["S256"])
     check(bool(query.get("state")) and bool(query.get("nonce")))
     for _ in range(8):
@@ -207,7 +206,7 @@ def test():
 
     stage = "publication and cross-origin mutation"
     suffix = os.environ.get("TERRACE_SYNTHETIC_PHASE", "")
-    check(suffix in ["", "-restored"])
+    check(re.fullmatch(r"(-[a-z0-9]{1,16})?", suffix))
     event = {"slug": "gateway-synthetic-event" + suffix, "title": "Synthetic gateway event", "summary": "Disposable fixture",
              "startsAt": "2030-01-18T23:00:00.000Z", "category": "music", "locationName": "Test only", "_status": "draft"}
     check(editor.api(CMS + "/api/events", "POST", event, {"Origin": "https://attacker.invalid"})[0] == 403)
@@ -257,6 +256,21 @@ def test():
     print(f"Native HTTPS protocol checks passed: {count} bounded assertions; SSO, roles, state, CSRF, cookies, publication, private cache and logout.")
 
 
+def publish(*slugs):
+    """An editor signs in and publishes one labelled synthetic event per slug (website environments)."""
+    global stage
+    stage = "synthetic event publication"
+    check(slugs and all(re.fullmatch(r"synthetic-[a-z0-9-]{1,40}", slug) for slug in slugs))
+    editor, status = sign_in("local-editorial-editor")
+    check(status == 303)
+    for slug in slugs:
+        event = {"slug": slug, "title": slug.replace("-", " ").capitalize(), "summary": "Synthetic sample, not a real event.",
+                 "startsAt": f"2030-02-{10 + len(slug) % 18}T23:00:00.000Z", "category": "music", "locationName": "Sample location", "_status": "published"}
+        check(editor.api(CMS + "/api/events", "POST", event, {"Origin": CMS})[0] == 201)
+        check(Client().request(WEB + "/events/" + slug + "/")[0] == 200)
+    print(f"Publication checks passed: {count} bounded assertions.")
+
+
 OUTBOX = Path("/var/lib/terrace-cms-outbox")
 POST_SLUG = "synthetic-imported-post"
 APPLICANT = "local-alumni"
@@ -283,7 +297,7 @@ def content():
     status, headers, body = anonymous.request(WEB + "/news/" + POST_SLUG + "/")
     check(status == 200 and b"Synthetic imported post" in body and b"Synthetic imported body." in body)
     # CMS_PUBLIC_ORIGIN keeps only body images served by the public CMS origin.
-    check(b'src="https://cms.terrace.invalid/api/media/file/public.png"' in body and b"elsewhere.invalid" not in body)
+    check(b'src="' + CMS.encode() + b'/api/media/file/public.png"' in body and b"elsewhere.invalid" not in body)
     private(headers)
     status, _, image = anonymous.request(CMS + "/api/media/file/public.png")
     check(status == 200 and len(image) > 0)
@@ -489,9 +503,9 @@ def erase(username=APPLICANT):
 
 
 ACTIONS = {"seed": seed, "test": test, "content": content, "apply-burst": apply_burst, "apply-other": apply_other,
-           "approve": approve, "redeem": redeem, "sign-in": member_sign_in, "link": link, "erase": erase}
-# Only these take synthetic applicant usernames (checked against APPLICANTS).
-WITH_APPLICANTS = {"approve": 2, "redeem": 1, "sign-in": 1, "link": 1, "erase": 1}
+           "publish": publish, "approve": approve, "redeem": redeem, "sign-in": member_sign_in, "link": link, "erase": erase}
+# Only these take arguments: synthetic applicant usernames (checked against APPLICANTS) or event slugs.
+WITH_APPLICANTS = {"publish": 8, "approve": 2, "redeem": 1, "sign-in": 1, "link": 1, "erase": 1}
 
 try:
     if len(sys.argv) < 2 or sys.argv[1] not in ACTIONS or len(sys.argv) - 2 > WITH_APPLICANTS.get(sys.argv[1], 0):
