@@ -3,7 +3,10 @@
 
 See docs/website-environments.md. Without TERRACE_SANDBOX_TARGET the sandboxes
 run in one virtual machine that this command starts, bounds and removes. With
-TERRACE_SANDBOX_TARGET=root@HOST the same commands drive that host.
+TERRACE_SANDBOX_TARGET=root@HOST[:PORT] the same commands drive that host;
+TERRACE_SANDBOX_SSH_KEY and TERRACE_SANDBOX_KNOWN_HOSTS name CI's key files.
+A host without public DNS or certificates needs TERRACE_SANDBOX_CONNECT=ADDRESS:PORT
+and TERRACE_SANDBOX_CA=FILE.
 """
 import argparse
 import contextlib
@@ -27,13 +30,15 @@ SANDBOX_DOMAIN = os.environ.get("TERRACE_SANDBOX_DOMAIN") or "sandbox.terracefcl
 
 
 class Failure(Exception):
-    pass
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
 
 
 def run(*command, timeout=3600, **options):
     result = subprocess.run([str(part) for part in command], stdout=subprocess.PIPE, text=True, timeout=timeout, **options)
     if result.returncode:
-        raise Failure(f"{Path(str(command[0])).name} exited with status {result.returncode}.")
+        raise Failure(f"{Path(str(command[0])).name} exited with status {result.returncode}.", result.returncode)
     return result.stdout
 
 
@@ -109,13 +114,13 @@ class Machine:
     def alive(self, record):
         return record is not None and started(record["pid"]) == record["started"]
 
-    def up(self, hours, maximum, memory, cores):
+    def up(self, hours, maximum, memory, cores, hosted=False):
         if self.alive(self.read()):
             raise Failure("The sandbox host is already running. Use `down` first, or just `create`.")
         self.down()
         if not os.access("/dev/kvm", os.R_OK | os.W_OK):
             raise Failure("This machine has no usable /dev/kvm.")
-        machine = nix_build("website-sandbox-host.nix", max=maximum, memory=memory, cores=cores, sandboxDomain=SANDBOX_DOMAIN)
+        machine = nix_build("website-sandbox-host.nix", max=maximum, memory=memory, cores=cores, sandboxDomain=SANDBOX_DOMAIN, hosted=json.dumps(hosted))
         self.directory.mkdir(parents=True, mode=0o700)
         self.marker.touch()
         try:
@@ -201,23 +206,55 @@ class Machine:
         print("Sandbox host stopped; its disk, keys and data are deleted.")
 
 
+# terrace_sandbox.py: every slot is taken.
+FULL = 4
+
+
+class Target:
+    """A hosted sandbox machine, managed elsewhere and reached over SSH."""
+
+    def __init__(self, address, environment):
+        match = re.fullmatch(r"([a-z_][a-z0-9_-]*@[A-Za-z0-9.-]+)(?::([0-9]{1,5}))?", address)
+        if not match:
+            raise Failure("TERRACE_SANDBOX_TARGET must be USER@HOST or USER@HOST:PORT.")
+        self.address, port = match.groups()
+        self.options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=30"]
+        if port:
+            self.options += ["-p", port]
+        if environment.get("TERRACE_SANDBOX_SSH_KEY"):
+            self.options += ["-i", environment["TERRACE_SANDBOX_SSH_KEY"], "-o", "IdentitiesOnly=yes"]
+        if environment.get("TERRACE_SANDBOX_KNOWN_HOSTS"):
+            self.options += ["-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={environment['TERRACE_SANDBOX_KNOWN_HOSTS']}"]
+        self.authority = environment.get("TERRACE_SANDBOX_CA")
+        self.connect = environment.get("TERRACE_SANDBOX_CONNECT")
+
+    def ssh(self):
+        return ["ssh", *self.options, self.address]
+
+    def copy(self, system):
+        # Port and key files go through NIX_SSHOPTS; the store URL carries only the address.
+        run("nix", "--extra-experimental-features", "nix-command flakes", "copy", "--no-check-sigs", "--to", f"ssh://{self.address}", system,
+            env={**os.environ, "NIX_SSHOPTS": shlex.join(self.options)})
+
+
 class Tool:
     def __init__(self, directory, target):
         self.machine = Machine(directory)
         self.target = target
 
     def ssh(self):
-        return ["ssh", "-o", "BatchMode=yes", self.target] if self.target else self.machine.ssh()
+        return (self.target or self.machine).ssh()
 
     def remote(self, *command, timeout=1800):
         return run(*self.ssh(), shlex.join(str(part) for part in command), timeout=timeout)
 
     def create(self, pull_request, web, cms, source):
         web, cms, source = (Path(path).resolve(strict=True) for path in (web, cms, source))
+        private = self.target is None or self.target.authority is not None
         system = nix_build("website-sandbox.nix", webArchive=web, cmsArchive=cms, tfcSource=source, pullRequest=pull_request,
-                           pin=json.dumps(compute_pin(web, cms)), privateCA=json.dumps(self.target is None), sandboxDomain=SANDBOX_DOMAIN)
+                           pin=json.dumps(compute_pin(web, cms)), privateCA=json.dumps(private), sandboxDomain=SANDBOX_DOMAIN)
         if self.target:
-            run("nix", "--extra-experimental-features", "nix-command flakes", "copy", "--to", f"ssh://{self.target}", system)
+            self.target.copy(system)
         created = json.loads(self.remote("terrace-sandbox", "create", pull_request, system).splitlines()[-1])
         print(f"{created['name']} runs {created['revision']} until {time.strftime('%F %T', time.localtime(created['expires']))} or later if it is used.")
         for host in created["hostnames"].values():
@@ -225,13 +262,15 @@ class Tool:
 
     def check(self, pull_request):
         """Outside: trusted TLS and the label on all three names. Inside: sign-in, roles, publication."""
+        if self.target:
+            authority, connect = self.target.authority, self.target.connect
+        else:
+            authority, connect = self.machine.directory / "shared/ca.pem", f"127.0.0.1:{self.machine.read()['https']}"
         for prefix, path in (("", "/events/synthetic-lawn-concert/"), ("cms-", "/admin"), ("id-", "/realms/terrace/.well-known/openid-configuration")):
             host = f"{prefix}pr-{pull_request}.{SANDBOX_DOMAIN}"
-            route = [] if self.target else ["--cacert", self.machine.directory / "shared/ca.pem", "--connect-to", f"{host}:443:127.0.0.1:{self.machine.read()['https']}"]
+            route = (["--cacert", authority] if authority else []) + (["--connect-to", f"{host}:443:{connect}"] if connect else [])
             run("curl", "--fail", "--silent", "--show-error", "--location", "--max-time", "30", "--output", "/dev/null", *route, f"https://{host}{path}")
-        result = self.remote("nixos-container", "run", f"pr-{pull_request}", "--", "/run/current-system/sw/bin/env",
-                             f"TERRACE_SYNTHETIC_PHASE=-{int(time.time())}", "/run/current-system/sw/bin/terrace-environment-protocol", "test")
-        print(f"pr-{pull_request}: three HTTPS names answer. {result.strip()}")
+        print(f"pr-{pull_request}: three HTTPS names answer. {self.remote('terrace-sandbox', 'check', pull_request).strip()}")
 
     def accounts(self, pull_request, output):
         """Synthetic sign-ins for a person testing the sandbox, written to a private file and never printed."""
@@ -253,24 +292,30 @@ class Tool:
               f"--ignore-certificate-errors-spki-list={fingerprint} https://pr-NUMBER.{SANDBOX_DOMAIN}/")
 
     def lifecycle(self, options):
-        """CI: create, check, recreate as an update, destroy, and prove nothing is left."""
-        name = f"pr-{options.pull_request}"
+        """CI. On a hosted machine: create or update, check, and leave it for reviewers until the pull request closes.
+        Otherwise, or when every hosted slot is taken: the whole cycle in this runner, leaving nothing."""
         archives = (options.web, options.cms, options.source)
-        if not self.target:
-            # Fails without touching a machine that somebody else started.
-            self.machine.up(1, 1, options.memory, options.cores)
-        try:
-            self.create(options.pull_request, *archives)
-            self.check(options.pull_request)
-            if not self.target:
+        if self.target:
+            try:
                 self.create(options.pull_request, *archives)
                 self.check(options.pull_request)
-                print(self.remote("terrace-sandbox", "destroy", options.pull_request).strip())
-                if self.remote("terrace-sandbox", "list").strip():
-                    raise Failure(f"{name} is still listed after destroy.")
+                return
+            except Failure as error:
+                if error.status != FULL:
+                    raise
+            print("Every hosted sandbox is in use; checking this pull request in a disposable machine instead.")
+            self.target = None
+        # Fails without touching a machine that somebody else started.
+        self.machine.up(1, 1, options.memory, options.cores)
+        try:
+            for _ in ("create", "update"):
+                self.create(options.pull_request, *archives)
+                self.check(options.pull_request)
+            print(self.remote("terrace-sandbox", "destroy", options.pull_request).strip())
+            if self.remote("terrace-sandbox", "list").strip():
+                raise Failure(f"pr-{options.pull_request} is still listed after destroy.")
         finally:
-            if not self.target:
-                self.machine.down()
+            self.machine.down()
 
 
 def number(value):
@@ -286,6 +331,7 @@ def parse(arguments):
     actions = parser.add_subparsers(dest="action", required=True)
     up = actions.add_parser("up", help="start the sandbox host virtual machine")
     up.add_argument("--hours", type=int, choices=range(1, 25), default=8, metavar="1-24", help="it stops by itself after this long (default 8)")
+    up.add_argument("--hosted", action="store_true", help="stand-in for a hosted machine: closures arrive over SSH")
     up.add_argument("--max", type=int, choices=range(1, 6), default=2, metavar="1-5", help="sandbox cap (default 2)")
     lifecycle = actions.add_parser("ci", help="create, check, update, destroy and clean up in one run")
     for command, memory in ((up, 12288), (lifecycle, 8192)):
@@ -309,14 +355,19 @@ def parse(arguments):
 
 def main(arguments):
     options = parse(arguments)
-    tool = Tool(options.state, os.environ.get("TERRACE_SANDBOX_TARGET") or None)
+    address = os.environ.get("TERRACE_SANDBOX_TARGET")
+    try:
+        tool = Tool(options.state, Target(address, os.environ) if address else None)
+    except Failure as error:
+        print(f"Failed: {error}", file=sys.stderr)
+        return 2
     if tool.target and options.action in ("up", "down", "browse"):
         print("TERRACE_SANDBOX_TARGET is set: that host is managed elsewhere.", file=sys.stderr)
         return 2
     try:
         if options.action == "up":
             with tool.machine.lock():
-                tool.machine.up(options.hours, options.max, options.memory, options.cores)
+                tool.machine.up(options.hours, options.max, options.memory, options.cores, options.hosted)
         elif options.action == "down":
             with tool.machine.lock():
                 tool.machine.down()

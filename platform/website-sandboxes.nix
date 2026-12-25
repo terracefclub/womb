@@ -52,6 +52,11 @@ in {
       defaultText = lib.literalExpression ''"''${stateDirectory}/sandbox-tls"'';
       description = "Root-only directory with cert.pem and key.pem for *.<sandboxDomain> (and ca.pem for a private CA).";
     };
+    ciKeys = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "(ssh|ecdsa)-[a-z0-9-]+ [A-Za-z0-9+/=]+( [^\n\"]*)?");
+      default = [];
+      description = "Public keys of the website's CI. They log in as root but can run nothing except the sandbox copy, create, check, list and destroy commands.";
+    };
     allowBesideProduction = lib.mkOption {
       type = lib.types.bool;
       default = false;
@@ -67,6 +72,10 @@ in {
       }
     ];
     environment.systemPackages = [command];
+    services.openssh.enable = lib.mkIf (cfg.ciKeys != []) true;
+    users.users.root.openssh.authorizedKeys.keys = map (key: ''restrict,command="/run/current-system/sw/bin/terrace-sandbox ssh" ${key}'') cfg.ciKeys;
+    # Every update delivers a new closure; destroyed sandboxes leave theirs unreferenced.
+    nix.gc.automatic = lib.mkDefault true;
     systemd.tmpfiles.rules = [
       "d ${cfg.tlsDirectory} 0700 root root - -"
       # Routes hold public names only; nginx reads them as its own account.
