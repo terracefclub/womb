@@ -26,13 +26,13 @@ def exception(key):
             "evidence": ["synthetic evidence"], "expires": "2027-01-20"}
 
 
-def judge(found, excepted=()):
+def judge(found, excepted=(), root="root"):
     """The real gate over these findings and an exception file."""
     gate = SCAN["GATE"]["judge"].__globals__
     real = dict(gate["audit"])
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory)
-        (path / "summary.json").write_text(json.dumps({"closure": {"rootId": "root"}, "databaseArchiveSha256": "db"}))
+        (path / "summary.json").write_text(json.dumps({"closure": {"rootId": root}, "databaseArchiveSha256": "db"}))
         (path / "exceptions.json").write_text(json.dumps(
             {"schemaVersion": 1, "exceptions": [exception(key) for key in excepted]}))
         gate["audit"]["audited_findings"] = lambda _: (None, {"closure": {key: ("HIGH", True) for key in found}}, None)
@@ -72,6 +72,11 @@ class CompareTests(unittest.TestCase):
     def test_upgrade_of_an_already_blocked_package_passes(self):
         self.assertEqual(new(judge([(*CURL[:3], "8.0.1")]), judge([CURL])), {})
 
+    def test_another_blocked_version_beside_the_old_one_fails(self):
+        other = (*CURL[:3], "7.0.0")
+        self.assertTrue(new(judge([CURL, other]), judge([CURL])))
+        self.assertTrue(new(judge([CURL, other]), judge([CURL, other], excepted=[other])))
+
     def test_fix_passes(self):
         self.assertEqual(new(judge([]), judge([CURL])), {})
 
@@ -82,6 +87,7 @@ class CompareTests(unittest.TestCase):
         odd = ("CVE-2026-0003", "nix", "odd name", "1")
         self.assertTrue(new(judge([odd]), judge([])))
         self.assertEqual(new(judge([odd]), judge([odd])), {})
+        self.assertTrue(new(judge([odd], root="changed"), judge([odd])))
 
 
 class IssueTests(unittest.TestCase):
@@ -90,6 +96,9 @@ class IssueTests(unittest.TestCase):
 
         def run(*arguments):
             calls.append(arguments)
+            # gh matches a bot's issues only by this spelling of --author.
+            if arguments[1] == "list":
+                self.assertEqual(arguments[arguments.index("--author") + 1], "github-actions[bot]")
             return json.dumps(issues) if arguments[1] == "list" else ""
 
         with tempfile.TemporaryDirectory() as directory:

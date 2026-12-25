@@ -13,7 +13,7 @@ import subprocess
 
 SCAN = runpy.run_path(str(Path(__file__).resolve().parent / "service-scan.py"))
 TITLE = "Trunk vulnerability scan is failing"
-BOT = "app/github-actions"
+BOT = "github-actions[bot]"
 
 
 def findings(status, report):
