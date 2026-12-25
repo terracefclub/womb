@@ -62,7 +62,7 @@ def main(archives):
                 assert refused.returncode == 3 and "This key can only" in refused.stdout, command
 
             def listed():
-                return [json.loads(line)["name"] for line in tool("list", environment=hosted).splitlines()]
+                return [json.loads(line)["name"] for line in tool("list", environment=hosted).split("\n") if line]
 
             def gone(name):
                 assert listed() == []
