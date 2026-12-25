@@ -124,12 +124,12 @@ class Machine:
         self.directory.mkdir(parents=True, mode=0o700)
         self.marker.touch()
         try:
-            self.boot(machine, hours)
+            self.boot(machine, hours, hosted)
         except BaseException:
             self.down()
             raise
 
-    def boot(self, machine, hours):
+    def boot(self, machine, hours, hosted):
         shared, temporary = self.directory / "shared", self.directory / "tmp"
         shared.mkdir(mode=0o700)
         temporary.mkdir(mode=0o700)
@@ -148,7 +148,8 @@ class Machine:
             process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=environment, start_new_session=True)
         record = {"pid": process.pid, "started": started(process.pid), "https": ports[0], "ssh": ports[1], "ends": int(time.time() + hours * 3600)}
         self.record.write_text(json.dumps(record))
-        deadline = time.monotonic() + 300
+        # A stand-in for a hosted machine writes its own store image before it boots.
+        deadline = time.monotonic() + (900 if hosted else 300)
         while subprocess.run([*self.ssh(), "systemctl", "is-active", "--quiet", "nginx.service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
             if process.poll() is not None or time.monotonic() > deadline:
                 tail = (self.directory / "console.log").read_text(errors="replace")[-2000:]
