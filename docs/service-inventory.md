@@ -108,9 +108,18 @@ its checks always report) and on `trunk` pushes that change `platform/`,
 `infra/nixos/` or `tools/`: the VM tests that need no private input
 (`single-node`, `relay`, `backup`, `demos`, `identity`, `identity-restore` and
 the host monitor), the production profile evaluation and the build tool tests.
-It scans every deployed service closure on those pull requests and pushes,
-weekly and on demand. A newly published Critical or High advisory therefore
-fails the next run until it is fixed or triaged. Windmill and Documenso keep
+It scans every deployed service closure on every pull request, on pushes to
+`trunk`, weekly and on demand.
+
+A pull request fails only for what it introduces: services that fail are scanned
+again at its base with the same database, and a Critical or High finding (or an
+exception that no longer matches) that blocks the base too is left to trunk.
+Findings are matched by advisory and package, so another version of an already
+blocked package is not new, while a version that outgrows its exception is. Every
+day `.github/workflows/trunk-scan.yml` scans `trunk` itself; when it fails, the
+run fails and opens or updates the one issue titled "Trunk vulnerability scan is
+failing", and a passing run closes it. A newly published advisory therefore turns
+that red until it is fixed or triaged, without blocking unrelated work. Windmill and Documenso keep
 their own source audits.
 
 `tools/service-closures.nix` names one root per service from the platform lock
@@ -127,6 +136,9 @@ On an x86-64 Linux machine with Nix, from a clean checkout:
 
 ```sh
 tools/service-scan-ci /absolute/new/private/directory [service...]
+# As CI judges a pull request, against a checkout of its base:
+tools/service-scan-ci /absolute/new/private/directory --base /path/to/base-checkout
+python3 -B tools/test_service_scan.py
 ```
 
 ### Findings by service, 2026-12-22

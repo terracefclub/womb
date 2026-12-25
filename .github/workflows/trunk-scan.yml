@@ -1,0 +1,44 @@
+name: Trunk vulnerability scan
+# Pull requests fail only for findings they introduce (services.yml), so this is
+# what notices that a database update has made trunk itself fail.
+on:
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency:
+  group: trunk-scan
+jobs:
+  scan:
+    name: trunk-vulnerability-scan
+    if: github.ref == 'refs/heads/trunk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Free runner disk space
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+      - name: Scan every deployed service closure
+        id: scan
+        run: |
+          status=0
+          tools/service-scan-ci "$RUNNER_TEMP/service-scan" || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+      - name: Open, update or close the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATUS: ${{ steps.scan.outputs.status }}
+        run: >-
+          python3 -B tools/service-scan-issue.py --status "$STATUS"
+          --report "$RUNNER_TEMP/service-scan/report/services.json"
+          --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+      - name: Fail when trunk is red
+        if: steps.scan.outputs.status != '0'
+        run: |
+          echo '::error::The vulnerability scan fails on trunk; see the tracking issue.'
+          exit 1

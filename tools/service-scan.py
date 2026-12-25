@@ -5,6 +5,10 @@ Each closure audit is judged by tools/closure-release-gate.py against that
 service's file in platform/vulnerability-exceptions/: every Critical or High
 finding needs its own unexpired exception, and an entry that no longer matches
 anything fails too. Lower severities are reported in the audit and do not block.
+
+With --base, services that fail are scanned again in that checkout with the same
+tools and database, and the run fails only for what the change introduced. What
+blocks the base as well is left to the scan of trunk (docs/service-inventory.md).
 """
 import argparse
 import datetime
@@ -41,6 +45,51 @@ def describe(service, verdict):
                         ("stale", verdict["stale"])):
         lines += [f"  {label}: {row['advisory']} {row['package']} {row['version']}" for row in rows]
     return "\n".join(lines)
+
+
+def blockers(verdict):
+    """What blocks one service, comparable between two scans, and how many rows are unlisted."""
+    scope = verdict["scopes"]["closure"]
+    rows = scope["unexcepted"] + scope["expired"]
+    # A finding carries no version: another build of a package that the advisory
+    # already blocks is not new. An exception that stops matching its version is.
+    keys = {("finding", row["advisory"], row["packageType"], row["package"], "") for row in rows}
+    keys |= {("stale exception", row["advisory"], "", row["package"], row["version"]) for row in verdict["stale"]}
+    return keys, scope["unexceptedCount"] - len(rows)
+
+
+def introduced(head, base):
+    """Per service, what blocks head and not base. A service that base lacks introduces all it has."""
+    result = {}
+    for service, verdict in head.items():
+        if verdict["passed"]:
+            continue
+        keys, unlisted = blockers(verdict)
+        before, unlisted_before = blockers(base[service]) if service in base else (set(), 0)
+        new = sorted(keys - before)
+        if unlisted > unlisted_before:
+            new.append(("finding", "unlisted", "", "unlisted", ""))
+        if new:
+            result[service] = new
+    return result
+
+
+def scan_base(base, services, args):
+    """Run base's own scan of these services with the head's tools and database."""
+    script = base / "tools/service-scan.py"
+    present = [name for name in services if name in runpy.run_path(str(script))["service_names"]()]
+    if not present:
+        return {}
+    output = args.output / "base"
+    code = subprocess.run([sys.executable, "-B", str(script), "--tools", str(args.tools),
+                           "--db-archive", str(args.db_archive), "--db-sha256", args.db_sha256,
+                           "--output", str(output), *present], stdout=subprocess.DEVNULL).returncode
+    if code not in (0, 1):
+        raise RuntimeError("the scan of the base is incomplete")
+    summary = json.loads((output / "services.json").read_text())
+    if set(summary) != set(present):
+        raise RuntimeError("the scan of the base is incomplete")
+    return summary
 
 
 def service_names():
@@ -95,6 +144,7 @@ def main():
     parser.add_argument("--db-archive", type=Path, required=True)
     parser.add_argument("--db-sha256", required=True)
     parser.add_argument("--output", type=Path, required=True, help="new private directory")
+    parser.add_argument("--base", type=Path, help="checkout to compare with; fail only for what is new")
     parser.add_argument("services", nargs="*", help="default: every service")
     args = parser.parse_args()
     every = service_names()
@@ -120,7 +170,22 @@ def main():
         failed |= not verdict["passed"]
         print(describe(service, verdict), flush=True)
     (args.output / "services.json").write_text(json.dumps(summary, indent=2) + "\n")
-    return 2 if incomplete else int(failed)
+    if incomplete:
+        return 2
+    if not failed or not args.base:
+        return int(failed)
+    try:
+        before = scan_base(args.base.absolute(), [name for name in summary if not summary[name]["passed"]], args)
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+        print(f"base: INCOMPLETE ({type(error).__name__})", flush=True)
+        return 2
+    new = introduced(summary, before)
+    for service, rows in new.items():
+        for kind, advisory, _, package, version in rows:
+            print(f"new in this change: {service}: {kind} {advisory} {package} {version}".rstrip())
+    if not new:
+        print("::warning::Blocking findings remain that the base has too; see the trunk scan.")
+    return int(bool(new))
 
 
 if __name__ == "__main__":
