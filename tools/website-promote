@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Move one built website release from a pull request or `dev` to staging, then to production.
+
+  tools/website-promote staging WEB_ARCHIVE CMS_ARCHIVE TFC_REPOSITORY [--merged REF]
+  tools/website-promote prod
+  tools/website-promote rollback REVISION
+
+These only edit the two pin files (docs/website-environments.md); a reviewed pull
+request and `terrace-environment release` on the host do the rest.
+"""
+import hashlib
+import json
+import re
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+PLATFORM = Path(__file__).resolve().parents[1] / "platform"
+STAGING, PROD = "website-release.json", "website-release-prod.json"
+
+
+class Refused(Exception):
+    pass
+
+
+def git(repository, *arguments):
+    result = subprocess.run(["git", "-C", str(repository), *arguments], capture_output=True, text=True)
+    if result.returncode:
+        raise Refused(f"git {arguments[0]} failed: is the revision fetched in {repository}?")
+    return result.stdout.strip()
+
+
+def manifest(archive, component):
+    with tarfile.open(archive) as bundle:
+        member = next((entry for entry in bundle if entry.name.removeprefix("./") == "release.json" and entry.isfile()), None)
+        value = json.load(bundle.extractfile(member)) if member else {}
+    if value.get("component") != component or not re.fullmatch(r"[0-9a-f]{40}", value.get("revision", "")):
+        raise Refused(f"{archive} is not a {component} release archive.")
+    return value
+
+
+def staging_pin(web, cms, repository, merged):
+    manifests = [manifest(web, "web"), manifest(cms, "cms")]
+    builds = {(value["revision"], value["runtime"]["node"]) for value in manifests}
+    if len(builds) != 1:
+        raise Refused("The two archives come from different builds.")
+    revision, node = builds.pop()
+    # A pull request's build has its own commit. Its files must be exactly what was merged.
+    if git(repository, "rev-parse", f"{revision}^{{tree}}") not in git(repository, "log", "--format=%T", merged).splitlines():
+        raise Refused(f"The source tree of {revision[:12]} was never merged to {merged}. Use the archives of a merged build.")
+    names = git(repository, "ls-tree", "--name-only", f"{revision}:cms/migrations").splitlines()
+    migrations = sorted(name[:-3] for name in names if re.match(r"\d{8}_\d{6}.*\.ts\Z", name))
+    if not migrations:
+        raise Refused("No migrations were found in that revision.")
+    return {"revision": revision, "node": node, "web": digest(web), "cms": digest(cms), "migrations": migrations}
+
+
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def earlier_prod(platform, revision):
+    """The committed production pin of an earlier release, by revision or an unambiguous prefix."""
+    pins = []
+    for commit in git(platform, "log", "--format=%H", "--", PROD).splitlines():
+        shown = subprocess.run(["git", "-C", str(platform), "show", f"{commit}:./{PROD}"], capture_output=True, text=True)
+        if shown.returncode == 0 and shown.stdout not in pins:
+            pins.append(shown.stdout)
+    known = {json.loads(pin)["revision"]: pin for pin in reversed(pins)}
+    matches = [name for name in known if name.startswith(revision)]
+    if len(matches) != 1:
+        raise Refused("Name one of production's releases, newest first: " + ", ".join(json.loads(pin)["revision"][:12] for pin in pins) + ".")
+    return known[matches[0]]
+
+
+def main(arguments, platform=PLATFORM):
+    try:
+        if arguments[:1] == ["staging"] and (len(arguments) == 4 or (len(arguments) == 6 and arguments[4] == "--merged")):
+            pin = staging_pin(*arguments[1:4], arguments[5] if len(arguments) == 6 else "origin/dev")
+            target, content = STAGING, json.dumps(pin, indent=2) + "\n"
+        elif arguments == ["prod"]:
+            # Byte for byte: production gets the build staging runs, or nothing.
+            target, content = PROD, (platform / STAGING).read_text()
+        elif len(arguments) == 2 and arguments[0] == "rollback":
+            target, content = PROD, earlier_prod(platform, arguments[1])
+        else:
+            print(__doc__.strip(), file=sys.stderr)
+            return 2
+        if (platform / target).read_text() == content:
+            raise Refused(f"{target} already names that release.")
+    except (Refused, OSError, tarfile.TarError, ValueError) as error:
+        print(f"Refused: {error}", file=sys.stderr)
+        return 1
+    (platform / target).write_text(content)
+    print(f"{target} now names {json.loads(content)['revision']}. Review and commit it.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
