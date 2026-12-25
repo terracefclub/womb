@@ -241,8 +241,8 @@ in {
         acme.succeed("iptables -I INPUT -p tcp --dport 14000 -j REJECT")
         set_clocks(days=78)
         host.wait_until_succeeds("systemctl is-failed terrace-certificates-check.service", timeout=300)
-        log = host.succeed("journalctl -u terrace-certificates-check.service -o cat --no-pager -n 20")
-        assert "fewer than 14 days left" in log and "sandbox wildcard: FAIL" in log, log
+        report = host.succeed("journalctl -u terrace-certificates-check.service -o cat --no-pager -n 20")
+        assert "fewer than 14 days left" in report and "sandbox wildcard: FAIL" in report, report
         with host.nested("await the alert"):
             retry(lambda _: ("opened", "unit/failed-units") in events(), timeout_seconds=120)
 
