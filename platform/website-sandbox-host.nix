@@ -28,12 +28,14 @@ in
           cores = builtins.fromJSON cores;
           diskSize = 24576;
           graphics = false;
-          # Sandbox systems are built on the builder while this machine runs.
-          mountHostNixStore = true;
+          # Sandbox systems are built on the builder while this machine runs. A hosted
+          # machine has its own store and gets them copied.
+          mountHostNixStore = !builtins.fromJSON hosted;
+          useNixStoreImage = builtins.fromJSON hosted;
           writableStore = builtins.fromJSON hosted;
           writableStoreUseTmpfs = false;
         };
-        # The store is the builder's.
+        # Short-lived, and otherwise the builder's store.
         nix.gc.automatic = false;
         terrace.websiteEnvironments = {
           enable = true;

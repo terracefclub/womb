@@ -112,7 +112,8 @@ real host.
 
 ## Commands
 
-On a Linux builder, from this repository:
+On a Linux builder, from this repository (needs `openssl` on the PATH, for
+example from `nix shell nixpkgs#openssl`):
 
 ```sh
 tools/website-sandbox up --hours 8                       # one VM, stops by itself
