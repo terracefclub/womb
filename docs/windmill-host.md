@@ -731,6 +731,13 @@ actual encrypted restore and old-node-off combined recovery are follow-ups.
 Stop the worker then server before taking a consistent database/input snapshot.
 Worker `/tmp` and dependency caches are disposable and intentionally excluded.
 
+Before promoting an existing instance to the source image, which carries only
+Python 3.12, read what it already records, without changing anything:
+`SELECT value FROM global_settings WHERE name = 'instance_python_version'`, and
+look for script locks starting `# py: 3.13`. Upstream gives new instances 3.13,
+and a stored value outranks the image's `INSTANCE_PYTHON_VERSION`. If either
+shows 3.13, set the instance to 3.12 and lock those scripts again first.
+
 ### Managed Python runtime
 
 The worker exposes the pinned official image's managed interpreter directory at
