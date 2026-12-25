@@ -61,13 +61,13 @@ let
     PRISMA_QUERY_ENGINE_BINARY = lib.getExe' package "query-engine";
     PRISMA_SCHEMA_ENGINE_BINARY = lib.getExe' package "schema-engine";
   };
-  lockPatches = pkgs.documenso.patches ++ [./npm-security.patch ./npm-compat-security.patch ./npm-papaparse.patch ./npm-parser-axios-security.patch];
+  lockPatches = pkgs.documenso.patches ++ [./npm-security.patch ./npm-compat-security.patch ./npm-papaparse.patch ./npm-parser-axios-security.patch ./npm-bullmq.patch];
   npmDeps = pkgs.fetchNpmDeps {
     name = "terrace-documenso-${version}-npm-deps";
     inherit src;
     patches = lockPatches;
     fetcherVersion = 2;
-    hash = "sha256-z6y1XkaqxjbQjEhn7t/VZRGvk8B2hZyLbm4gLTmyluc=";
+    hash = "sha256-kuOdn0i4+H58nn/WIV7NKdZm40qDsgOEghPudwh9I3M=";
   };
   built = assert pkgs.documenso.version == version && pin.version == "v" + version;
     (pkgs.documenso.override {prisma-engines_6 = prismaEngines;}).overrideAttrs (old: {
@@ -214,7 +214,7 @@ let
   };
   contract =
     pkgs.runCommand "terrace-documenso-source-contract-${version}" {
-      nativeBuildInputs = [pkgs.openssl];
+      nativeBuildInputs = [pkgs.openssl pkgs.valkey];
       inherit (engines) PRISMA_QUERY_ENGINE_LIBRARY PRISMA_QUERY_ENGINE_BINARY PRISMA_SCHEMA_ENGINE_BINARY;
     } ''
       paths=${closure}/store-paths
@@ -234,6 +234,15 @@ let
       ln -s ${app}/node_modules mail/node_modules
       timeout 15 ${node} mail/check.mjs
       ${node} ${../../../tests/platform/test_documenso_zod_bounds.cjs} ${app}
+      # The local job provider is Terrace's default. Still run the optional queue.
+      mkdir queue
+      cp ${./check-bullmq.mjs} queue/check.mjs
+      ln -s ${app}/node_modules queue/node_modules
+      socket=$(mktemp -u /tmp/queue-XXXXXX)
+      valkey-server --port 0 --unixsocket "$socket" --save "" --daemonize yes \
+        --pidfile "$TMPDIR/valkey.pid" --logfile "$TMPDIR/valkey.log"
+      timeout 30 ${node} queue/check.mjs "$socket"
+      kill "$(cat "$TMPDIR/valkey.pid")"
       cd ${app}/apps/remix
       # Check the packaged CLI's migration entry without contacting a database.
       export CHECKPOINT_DISABLE=1 PRISMA_HIDE_UPDATE_MESSAGE=1

@@ -317,6 +317,16 @@ in {
         documents.fail("systemctl is-active --quiet keycloak.service")
         assert documents.succeed("python /etc/documenso-recovery.py").strip() == "Native loopback recovery administrator authenticated without identity."
         assert client.succeed(CURL + "--silent --max-time 5 -X POST -o /dev/null -w '%{http_code}' https://documents.terrace.invalid/api/auth/email-password/authorize").strip() == "403"
+    ${withCandidate ''
+      with subtest("local scheduler creates and completes a due cron job"):
+          completed = "SELECT count(*) FROM \"BackgroundJob\" WHERE starts_with(id, 'cron_') AND status='COMPLETED'"
+          before_cron = int(sql(completed))
+          # Cleanup jobs are due every quarter hour. Jump to just before the next one.
+          documents.succeed("date -s @$(( ($(date +%s) / 900 + 1) * 900 - 5 ))")
+          documents.wait_until_succeeds(
+              "test $(runuser -u postgres -- psql -w -XAt -d terrace_documenso -c " + shlex.quote(completed)
+              + " 2>/dev/null) -gt " + str(before_cron), timeout=180)
+    ''}
     ${withUpgrade upgrade.script}
     ${withUpgrade "upgrade_and_rollback()"}
     stop()
