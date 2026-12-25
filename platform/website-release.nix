@@ -2,8 +2,8 @@
   pkgs,
   webArchive,
   cmsArchive,
+  pin ? builtins.fromJSON (builtins.readFile ./website-release.json),
 }: let
-  pin = builtins.fromJSON (builtins.readFile ./website-release.json);
   bundle = component: archive:
     pkgs.runCommand "terrace-${component}-${builtins.substring 0 12 pin.revision}" {
       nativeBuildInputs = [pkgs.coreutils pkgs.gnutar pkgs.gzip pkgs.jq];

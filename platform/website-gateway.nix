@@ -14,6 +14,8 @@
     && builtins.match ".*[a-z].*" (lib.last (lib.splitString "." value)) != null
     && !(lib.hasSuffix ".localhost" value);
   runtimeFile = value: lib.hasPrefix "/" value && !(lib.hasPrefix "/nix/store" value) && !(lib.hasInfix "\n" value);
+  # nginx does not inherit add_header into a block that sets its own, so both levels carry these.
+  extraHeaders = lib.concatStrings (lib.mapAttrsToList (name: value: "add_header ${name} \"${value}\" always;\n") cfg.extraHeaders);
   proxy = host: port: {
     proxyPass = "http://127.0.0.1:${toString port}";
     recommendedProxySettings = false;
@@ -37,6 +39,7 @@
       proxy_hide_header Surrogate-Control;
       add_header Cache-Control "private, no-store" always;
       add_header X-Content-Type-Options "nosniff" always;
+      ${extraHeaders}
       proxy_connect_timeout 5s;
       proxy_read_timeout 30s;
       proxy_send_timeout 30s;
@@ -51,6 +54,7 @@
       client_max_body_size 16m;
       add_header Cache-Control "private, no-store" always;
       add_header X-Content-Type-Options "nosniff" always;
+      ${extraHeaders}
       if ($ssl_server_name != ${host}) { return 421; }
     '';
     locations."/" = proxy host port;
@@ -90,6 +94,11 @@ in {
     certificateKeyFile = lib.mkOption {
       type = lib.types.str;
       description = "Root-readable runtime private key; never evaluated by Nix.";
+    };
+    extraHeaders = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.strMatching "[A-Za-z0-9 ,=-]+");
+      default = {};
+      description = "Fixed response headers added to every website and CMS response (website environments use it for their label and noindex).";
     };
   };
   config = lib.mkIf cfg.enable {

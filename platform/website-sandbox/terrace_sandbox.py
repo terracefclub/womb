@@ -1,0 +1,302 @@
+"""Create, update, expire and destroy pull-request sandboxes on one host.
+
+Each sandbox is a NixOS container `pr-N` started from a prebuilt system closure
+(platform/website-sandbox.nix). See docs/website-environments.md. Prints names,
+revisions and times only, never a credential.
+"""
+import contextlib
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+NAME = re.compile(r"pr-[1-9][0-9]{0,5}\Z")
+RUN = "/run/current-system/sw/bin/"
+
+
+class Refused(Exception):
+    """An expected refusal with a message for the operator."""
+
+
+class Sandboxes:
+    def __init__(self, settings, root="/", run=None, now=time.time):
+        self.settings = settings
+        self.root = Path(root)
+        self.now = now
+        self.run = run or self._run
+        self.state = self.path("var/lib/terrace-sandboxes/state")
+        self.routes = self.path("var/lib/terrace-sandboxes/routes")
+        self.containers = self.path("var/lib/nixos-containers")
+
+    def path(self, relative):
+        return self.root / relative
+
+    @staticmethod
+    def _run(*command, check=True, timeout=1200):
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout)
+        if check and result.returncode:
+            raise RuntimeError(f"{Path(command[0]).name} {' '.join(command[1:3])} failed: {result.stdout.strip()[-400:]}")
+        return result
+
+    @contextlib.contextmanager
+    def lock(self, name, wait=True):
+        self.state.mkdir(parents=True, exist_ok=True, mode=0o700)
+        # Lock files are never unlinked: removing one would let two holders in.
+        with open(self.path("var/lib/terrace-sandboxes") / f".{name}.lock", "w") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+            except BlockingIOError:
+                yield False
+                return
+            yield True
+
+    def files(self, name):
+        """Every path a sandbox can leave on the host."""
+        return {
+            "container": self.containers / name,
+            "configuration": self.path(f"etc/nixos-containers/{name}.conf"),
+            "route": self.routes / f"{name}.conf",
+            "activity route": self.routes / f"{name}.activity",
+            "activity": self.path(f"var/log/nginx/sandbox-{name}.log"),
+            "root": self.path(f"nix/var/nix/gcroots/terrace-sandboxes/{name}"),
+            "profile": self.path(f"nix/var/nix/profiles/per-container/{name}"),
+            "container root": self.path(f"nix/var/nix/gcroots/per-container/{name}"),
+            "state": self.state / f"{name}.json",
+        }
+
+    def read(self, name):
+        try:
+            return json.loads((self.state / f"{name}.json").read_text())
+        except (FileNotFoundError, ValueError):
+            return None
+
+    def write(self, name, record):
+        temporary = self.state / f".{name}.json.new"
+        temporary.write_text(json.dumps(record, sort_keys=True))
+        temporary.replace(self.state / f"{name}.json")
+
+    def known(self):
+        """Names with any trace on this host, so an interrupted create or destroy is still found."""
+        found = set()
+        for kind, path in self.files("pr-1").items():
+            suffix = path.name[len("pr-1"):] if not path.name.startswith("sandbox-") else ".log"
+            prefix = "sandbox-" if path.name.startswith("sandbox-") else ""
+            for entry in path.parent.glob(f"{prefix}pr-*{suffix}"):
+                name = entry.name[len(prefix):len(entry.name) - len(suffix)]
+                if NAME.match(name):
+                    found.add(name)
+        return sorted(found, key=lambda name: int(name[3:]))
+
+    def last_activity(self, name, record):
+        times = [record["created"]]
+        for log in [self.files(name)["activity"], *self.rotated(name)]:
+            with contextlib.suppress(FileNotFoundError):
+                times.append(log.stat().st_mtime)
+        return max(times)
+
+    def expired(self, name):
+        """The reason this sandbox must go, or None."""
+        record = self.read(name)
+        if record is None:
+            return "unknown"
+        age = self.now() - record["created"]
+        if record["status"] != "ready":
+            return "creation did not finish" if age > self.settings["createSeconds"] else None
+        if age > self.settings["maxAgeSeconds"]:
+            return "too old"
+        if self.now() - self.last_activity(name, record) > self.settings["idleSeconds"]:
+            return "idle"
+        if self.run("systemctl", "is-active", "--quiet", f"container@{name}.service", check=False).returncode:
+            return "not running"
+        return None
+
+    def manifest(self, pull_request, system):
+        if not re.fullmatch(r"/nix/store/[a-z0-9]{32}-[A-Za-z0-9.+_-]+", system):
+            raise Refused("The system must be a Nix store path.")
+        try:
+            manifest = json.loads(self.path(system.lstrip("/") + "/terrace-sandbox.json").read_text())
+        except (FileNotFoundError, ValueError):
+            raise Refused("That system is not a sandbox build.") from None
+        domain = self.settings["sandboxDomain"]
+        names = [f"{prefix}pr-{pull_request}.{domain}" for prefix in ("", "cms-", "id-")]
+        if manifest.get("pullRequest") != pull_request or sorted(manifest["hostnames"].values()) != sorted(names):
+            raise Refused(f"That system was not built for pull request {pull_request} on {domain}.")
+        return manifest
+
+    def create(self, pull_request, system):
+        """Create, or replace from scratch, the sandbox of one pull request."""
+        name = f"pr-{pull_request}"
+        manifest = self.manifest(pull_request, system)
+        try:
+            self.reap()
+        except RuntimeError as error:
+            # A stuck sandbox keeps its slot; it must not block the others.
+            print(f"Warning: {error}", file=sys.stderr)
+        with self.lock(name):
+            if name in self.known():
+                self.remove(name)
+            with self.lock("slots"):
+                records = [self.read(other) for other in self.known() if other != name]
+                if len(records) >= self.settings["max"]:
+                    raise Refused(f"All {self.settings['max']} sandboxes are in use. Close a pull request or destroy one.")
+                used = {record["slot"] for record in records if record}
+                slot = next(slot for slot in range(1, self.settings["max"] + 1) if slot not in used)
+                self.write(name, {"slot": slot, "created": self.now(), "status": "creating", "system": system,
+                                  "revision": manifest["revision"], "hostnames": manifest["hostnames"]})
+            try:
+                self.start(name, slot, system, manifest["hostnames"])
+                self.write(name, {**self.read(name), "status": "ready"})
+            except BaseException:
+                self.remove(name)
+                raise
+        return self.describe(name)
+
+    def start(self, name, slot, system, hostnames):
+        files = self.files(name)
+        network = f"10.231.{100 + slot}"
+        tls = files["container"] / "var/lib/terrace-environment/tls"
+        tls.mkdir(parents=True, mode=0o700)
+        for source in sorted(Path(self.settings["tlsDirectory"]).glob("*.pem")):
+            shutil.copyfile(source, tls / source.name)
+            (tls / source.name).chmod(0o400)
+        for parent in (files["container"] / "var/lib/terrace-environment", files["container"]):
+            parent.chmod(0o700 if parent.name == "terrace-environment" else 0o755)
+        files["root"].parent.mkdir(parents=True, exist_ok=True)
+        files["root"].symlink_to(system)
+        files["configuration"].parent.mkdir(parents=True, exist_ok=True)
+        files["configuration"].write_text(
+            f"SYSTEM_PATH={system}\nPRIVATE_NETWORK=1\nHOST_ADDRESS={network}.1\nLOCAL_ADDRESS={network}.2\n"
+            "EXTRA_NSPAWN_FLAGS=--inaccessible=/nix/var/nix/daemon-socket/socket\n")
+        self.run("systemctl", "start", f"container@{name}.service")
+        self.run("nixos-container", "run", name, "--", RUN + "terrace-environment-release")
+        self.routes.mkdir(parents=True, exist_ok=True)
+        files["route"].write_text("".join(f"{host} {network}.2:443;\n" for host in sorted(hostnames.values())))
+        files["activity route"].write_text("".join(f"{host} {name};\n" for host in sorted(hostnames.values())))
+        self.run("systemctl", "reload", "nginx.service")
+        # The reload returns while old workers, which do not know these names, still accept connections.
+        for host in hostnames.values():
+            self.run("curl", "--silent", "--show-error", "--insecure", "--output", "/dev/null", "--max-time", "20", "--retry", "20",
+                     "--retry-delay", "1", "--retry-all-errors", "--connect-to", f"{host}:443:127.0.0.1:443", f"https://{host}/")
+
+    def remove(self, name):
+        """Destroy every trace. Safe to repeat; fails if anything is left."""
+        if not NAME.match(name):
+            raise Refused("Not a sandbox name.")
+        files = self.files(name)
+        routed = files["route"].exists() or files["activity route"].exists()
+        files["route"].unlink(missing_ok=True)
+        files["activity route"].unlink(missing_ok=True)
+        if routed:
+            self.run("systemctl", "reload", "nginx.service", check=False)
+        unit = f"container@{name}.service"
+        self.run("systemctl", "stop", unit, check=False)
+        if self.active(unit):
+            self.run("systemctl", "kill", "--signal=KILL", unit, check=False)
+            self.run("systemctl", "stop", unit, check=False)
+            if self.active(unit):
+                # Keep the record, so the cap still counts it and the timer tries again.
+                raise RuntimeError(f"{name} is still running.")
+        self.run("systemctl", "reset-failed", f"container@{name}.service", check=False)
+        container = files["container"]
+        if container.exists():
+            with contextlib.suppress(FileNotFoundError, IsADirectoryError):
+                machine = (container / "etc/machine-id").read_text().strip()
+                journal = self.path(f"var/log/journal/{machine}")
+                if re.fullmatch(r"[0-9a-f]{32}", machine) and journal.is_symlink():
+                    journal.unlink()
+            # systemd marks this directory immutable.
+            self.run("chattr", "-i", str(container / "var/empty"), check=False)
+        # State goes last, so an interrupted removal is still seen and retried.
+        for path in files.values():
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            else:
+                path.unlink(missing_ok=True)
+        for rotated in self.rotated(name):
+            rotated.unlink(missing_ok=True)
+        left = self.residue(name)
+        if left:
+            raise RuntimeError(f"{name} was not fully removed: {', '.join(left)}.")
+
+    def active(self, unit):
+        # A unit that is still stopping counts as running.
+        return self.run("systemctl", "show", "--property=ActiveState", "--value", unit).stdout.strip() not in ("inactive", "failed")
+
+    def rotated(self, name):
+        return sorted(self.path("var/log/nginx").glob(f"sandbox-{name}.log?*"))
+
+    def residue(self, name):
+        left = [kind for kind, path in self.files(name).items() if path.exists() or path.is_symlink()]
+        left += ["rotated activity"] if self.rotated(name) else []
+        if self.active(f"container@{name}.service"):
+            left.append("running container")
+        if self.run("ip", "link", "show", f"ve-{name}", check=False).returncode == 0:
+            left.append("network interface")
+        return left
+
+    def destroy(self, pull_request):
+        name = f"pr-{pull_request}"
+        with self.lock(name):
+            existed = name in self.known()
+            self.remove(name)
+        return existed
+
+    def reap(self):
+        """Destroy expired, interrupted and unknown sandboxes. One failure does not stop the others."""
+        removed, failed = [], []
+        for name in self.known():
+            with self.lock(name, wait=False) as held:
+                reason = self.expired(name) if held else None
+                if reason is None:
+                    continue
+                try:
+                    self.remove(name)
+                    removed.append((name, reason))
+                except Exception as error:
+                    failed.append(str(error))
+        for name, reason in removed:
+            print(f"Destroyed {name}: {reason}.", file=sys.stderr)
+        if failed:
+            raise RuntimeError(" ".join(failed))
+        return removed
+
+    def describe(self, name):
+        record = self.read(name)
+        activity = self.last_activity(name, record)
+        return {"name": name, "status": record["status"], "revision": record["revision"], "hostnames": record["hostnames"],
+                "expires": int(min(record["created"] + self.settings["maxAgeSeconds"], activity + self.settings["idleSeconds"]))}
+
+
+def main(arguments):
+    sandboxes = Sandboxes(json.loads(Path(os.environ["TERRACE_SANDBOX_SETTINGS"]).read_text()))
+    action, values = (arguments[0] if arguments else ""), arguments[1:]
+    counts = {"create": 2, "destroy": 1, "reap": 0, "list": 0}
+    if len(values) != counts.get(action, -1) or (values and not re.fullmatch(r"[1-9][0-9]{0,5}", values[0])):
+        print("usage: terrace-sandbox create PULL_REQUEST SYSTEM | destroy PULL_REQUEST | list | reap", file=sys.stderr)
+        return 2
+    try:
+        if action == "create":
+            print(json.dumps(sandboxes.create(int(values[0]), values[1])))
+        elif action == "destroy":
+            print("Destroyed." if sandboxes.destroy(int(values[0])) else "Nothing to destroy.")
+        elif action == "reap":
+            sandboxes.reap()
+        else:
+            for name in sandboxes.known():
+                print(json.dumps(sandboxes.describe(name) if sandboxes.read(name) else {"name": name, "status": "unknown"}))
+    except Refused as refusal:
+        print(f"Refused: {refusal}", file=sys.stderr)
+        return 3
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+        print(f"Failed: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

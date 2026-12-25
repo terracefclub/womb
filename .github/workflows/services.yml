@@ -50,6 +50,8 @@ jobs:
             system-features = nixos-test benchmark big-parallel kvm
       - name: Check the production profile invariants
         run: nix eval --raw --impure --file infra/nixos/production-eval-check.nix
+      - name: Check the website environment refusals
+        run: nix eval --raw --impure --file platform/website-environments-eval-check.nix
       - name: Run the host monitoring VM test
         run: cd platform && nix build --no-link --impure -L -f monitor-check.nix
       - name: Check that monitoring covers every service

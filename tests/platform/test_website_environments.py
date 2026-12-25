@@ -1,0 +1,243 @@
+"""Unit tests of the website environment guards and the sandbox controller."""
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+PLATFORM = Path(__file__).resolve().parents[2] / "platform"
+sys.path[:0] = [str(PLATFORM / "website-environment"), str(PLATFORM / "website-sandbox")]
+import secrets_distinct  # noqa: E402
+import terrace_sandbox  # noqa: E402
+
+DOMAIN = "sandbox.terracefclub.org"
+HOUR = 3600
+
+
+class DistinctSecrets(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+
+    def environment(self, name, **files):
+        values = {"inputs/db-password": f"db-{name}", "inputs/cms.env": f"PAYLOAD_SECRET=p-{name}\nCMS_ORIGIN=https://same\nCMS_AUTH_ISSUER=same\n",
+                  "inputs/web.env": f"LIFECYCLE_INTAKE_SECRET=i-{name}\n", "backup/password": f"b-{name}", **files}
+        for path, value in values.items():
+            target = self.root / name / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(value)
+        return self.root / name
+
+    def test_separate_environments_pass(self):
+        self.assertEqual(secrets_distinct.shared([self.environment("prod"), self.environment("staging")]), [])
+
+    def test_a_value_shared_inside_one_environment_is_fine(self):
+        self.assertEqual(secrets_distinct.shared([self.environment("prod", **{"inputs/cms.env": "LIFECYCLE_INTAKE_SECRET=i-prod\n"})]), [])
+
+    def test_missing_directories_are_ignored(self):
+        self.assertEqual(secrets_distinct.shared([self.environment("prod"), self.root / "absent"]), [])
+
+    def test_every_kind_of_secret_is_compared_without_printing_it(self):
+        for path, value in {"inputs/db-password": "db-prod\n", "backup/password": "b-prod", "inputs/cms.env": "PAYLOAD_SECRET=p-prod\n",
+                            "inputs/web.env": "MEMBER_AUTH_CLIENT_SECRET=p-prod\n"}.items():
+            with self.subTest(path=path):
+                directories = [self.environment("prod"), self.environment("staging", **{path: value})]
+                output = io.StringIO()
+                with contextlib.redirect_stderr(output):
+                    self.assertEqual(secrets_distinct.main([str(directory) for directory in directories]), 1)
+                self.assertIn(f"staging {path}", output.getvalue())
+                self.assertNotIn(value.partition("=")[2].strip() or value.strip(), output.getvalue())
+
+
+class FakeHost:
+    """Records commands; a started container exists until it is stopped."""
+
+    def __init__(self, root):
+        self.root, self.running, self.commands, self.fail = root, set(), [], None
+
+    def __call__(self, *command, check=True, timeout=None):
+        self.commands.append(command)
+        unit = command[-1]
+        code, output = 0, ""
+        if command[:2] == ("systemctl", "show"):
+            output = "active\n" if unit in self.running else "inactive\n"
+        elif command[:2] == ("systemctl", "start"):
+            self.running.add(unit)
+        elif command[:2] == ("systemctl", "stop"):
+            self.running.discard(unit)
+        elif command[:2] == ("systemctl", "is-active"):
+            code = 0 if unit in self.running else 3
+        elif command[0] == "ip":
+            code = 0 if f"container@{unit[3:]}.service" in self.running else 1
+        if self.fail and self.fail in command:
+            code = 1
+            if check:
+                raise RuntimeError(f"{self.fail} failed")
+        return subprocess.CompletedProcess(command, code, output)
+
+
+class Sandboxes(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.clock = 1_000_000.0
+        self.host = FakeHost(self.root)
+        tls = self.root / "tls"
+        tls.mkdir()
+        for name in ("cert.pem", "key.pem"):
+            (tls / name).write_text(name)
+        settings = {"sandboxDomain": DOMAIN, "max": 2, "idleSeconds": 12 * HOUR, "maxAgeSeconds": 72 * HOUR, "createSeconds": 1800, "tlsDirectory": str(tls)}
+        self.sandboxes = terrace_sandbox.Sandboxes(settings, self.root, self.host, lambda: self.clock)
+        self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+
+    def system(self, pull_request, revision="a" * 40, domain=DOMAIN, fill="0"):
+        store = f"/nix/store/{fill * 32}-nixos-system-pr-{pull_request}"
+        directory = self.root / store.lstrip("/")
+        directory.mkdir(parents=True, exist_ok=True)
+        hostnames = {"web": f"pr-{pull_request}.{domain}", "cms": f"cms-pr-{pull_request}.{domain}", "identity": f"id-pr-{pull_request}.{domain}"}
+        (directory / "terrace-sandbox.json").write_text(json.dumps({"pullRequest": pull_request, "revision": revision, "hostnames": hostnames}))
+        return store
+
+    def names(self):
+        return self.sandboxes.known()
+
+    def assertGone(self, name):
+        self.assertEqual(self.sandboxes.residue(name), [])
+        self.assertNotIn(name, self.names())
+        self.assertEqual([path for path in self.root.rglob(f"*{name}*") if not path.name.endswith(".lock") and "nix/store" not in str(path)], [])
+
+    def test_create_routes_only_after_the_release_and_destroy_leaves_nothing(self):
+        result = self.sandboxes.create(7, self.system(7))
+        self.assertEqual(result["status"], "ready")
+        order = [command[:2] for command in self.host.commands]
+        self.assertLess(order.index(("nixos-container", "run")), order.index(("systemctl", "reload")))
+        self.assertIn("pr-7.sandbox.terracefclub.org 10.231.101.2:443;", (self.sandboxes.routes / "pr-7.conf").read_text())
+        key = self.sandboxes.containers / "pr-7/var/lib/terrace-environment/tls/key.pem"
+        self.assertEqual(key.stat().st_mode & 0o777, 0o400)
+        self.assertTrue(self.sandboxes.destroy(7))
+        self.assertGone("pr-7")
+        self.assertFalse(self.sandboxes.destroy(7))
+
+    def test_update_replaces_the_sandbox_from_scratch(self):
+        self.sandboxes.create(7, self.system(7))
+        old = self.sandboxes.containers / "pr-7/var/lib/postgresql"
+        old.mkdir()
+        result = self.sandboxes.create(7, self.system(7, "b" * 40, fill="1"))
+        self.assertEqual(result["revision"], "b" * 40)
+        self.assertFalse(old.exists())
+        self.assertEqual(self.names(), ["pr-7"])
+
+    def test_the_cap_refuses_and_evicts_nothing(self):
+        self.sandboxes.create(7, self.system(7))
+        self.sandboxes.create(8, self.system(8))
+        with self.assertRaisesRegex(terrace_sandbox.Refused, "All 2 sandboxes"):
+            self.sandboxes.create(9, self.system(9))
+        self.assertEqual(self.names(), ["pr-7", "pr-8"])
+        self.assertGone("pr-9")
+        self.sandboxes.create(8, self.system(8, "b" * 40))
+        self.sandboxes.destroy(7)
+        self.sandboxes.create(9, self.system(9))
+        slots = {name: self.sandboxes.read(name)["slot"] for name in self.names()}
+        self.assertEqual(sorted(slots.values()), [1, 2])
+
+    def test_a_failed_start_or_release_leaves_nothing(self):
+        for step in ("start", "nixos-container", "reload"):
+            with self.subTest(step=step):
+                self.host.fail = step
+                with self.assertRaises(RuntimeError):
+                    self.sandboxes.create(7, self.system(7))
+                self.assertGone("pr-7")
+
+    def test_foreign_systems_are_refused_before_anything_changes(self):
+        for system in ["/etc", "/nix/store/../etc", self.system(8), self.system(7, domain="terracefclub.org"), "/nix/store/" + "2" * 32 + "-absent"]:
+            with self.subTest(system=system), self.assertRaises(terrace_sandbox.Refused):
+                self.sandboxes.create(7, system)
+        self.assertEqual(self.host.commands, [])
+
+    def test_idle_age_and_activity(self):
+        self.sandboxes.create(7, self.system(7))
+        activity = self.sandboxes.files("pr-7")["activity"]
+        activity.parent.mkdir(parents=True)
+        activity.write_text("")
+        self.clock += 11 * HOUR
+        os.utime(activity, (self.clock, self.clock))
+        self.clock += 11 * HOUR
+        self.assertEqual(self.sandboxes.reap(), [])
+        self.clock += 2 * HOUR
+        self.assertEqual(self.sandboxes.reap(), [("pr-7", "idle")])
+        self.assertGone("pr-7")
+        self.sandboxes.create(7, self.system(7))
+        activity.write_text("")
+        self.clock += 73 * HOUR
+        os.utime(activity, (self.clock, self.clock))
+        self.assertEqual(self.sandboxes.reap(), [("pr-7", "too old")])
+
+    def test_stopped_interrupted_and_unknown_sandboxes_are_removed(self):
+        self.sandboxes.create(7, self.system(7))
+        self.host.running.clear()
+        self.assertEqual(self.sandboxes.reap(), [("pr-7", "not running")])
+        self.sandboxes.create(8, self.system(8))
+        self.sandboxes.write("pr-8", {**self.sandboxes.read("pr-8"), "status": "creating"})
+        self.assertEqual(self.sandboxes.reap(), [])
+        self.clock += HOUR
+        self.assertEqual(self.sandboxes.reap(), [("pr-8", "creation did not finish")])
+        (self.sandboxes.containers / "pr-9").mkdir()
+        (self.sandboxes.containers / "prod").mkdir()
+        self.assertEqual(self.sandboxes.reap(), [("pr-9", "unknown")])
+        self.assertTrue((self.sandboxes.containers / "prod").exists())
+
+    def test_a_sandbox_being_changed_is_left_alone(self):
+        self.sandboxes.create(7, self.system(7))
+        self.clock += 100 * HOUR
+        with self.sandboxes.lock("pr-7"):
+            self.assertEqual(self.sandboxes.reap(), [])
+        self.assertEqual(self.sandboxes.reap(), [("pr-7", "too old")])
+
+    def test_a_rotated_log_still_counts_as_activity(self):
+        self.sandboxes.create(7, self.system(7))
+        activity = self.sandboxes.files("pr-7")["activity"]
+        activity.parent.mkdir(parents=True)
+        self.clock += 11 * HOUR
+        rotated = activity.with_name(activity.name + ".1")
+        rotated.write_text("")
+        os.utime(rotated, (self.clock, self.clock))
+        self.clock += 11 * HOUR
+        self.assertEqual(self.sandboxes.reap(), [])
+
+    def test_a_stuck_sandbox_does_not_block_another(self):
+        self.sandboxes.create(7, self.system(7))
+        self.clock += 100 * HOUR
+        self.sandboxes.run = lambda *command, **options: subprocess.CompletedProcess(command, 0, "") if command == ("systemctl", "stop", "container@pr-7.service") else self.host(*command, **options)
+        self.assertEqual(self.sandboxes.create(8, self.system(8))["status"], "ready")
+        self.assertEqual(self.names(), ["pr-7", "pr-8"])
+
+    def test_a_container_that_will_not_stop_stays_recorded_and_counted(self):
+        self.sandboxes.create(7, self.system(7))
+        self.sandboxes.run = lambda *command, **options: subprocess.CompletedProcess(command, 0, "") if command[1] == "stop" else self.host(*command, **options)
+        with self.assertRaisesRegex(RuntimeError, "pr-7 is still running"):
+            self.sandboxes.destroy(7)
+        self.assertEqual(self.names(), ["pr-7"])
+        self.assertTrue((self.sandboxes.containers / "pr-7").exists())
+        self.sandboxes.run = self.host
+        self.sandboxes.destroy(7)
+        self.assertGone("pr-7")
+
+    def test_rotated_activity_logs_are_removed_for_this_sandbox_only(self):
+        self.sandboxes.create(7, self.system(7))
+        logs = self.root / "var/log/nginx"
+        logs.mkdir(parents=True)
+        for name in ("sandbox-pr-7.log", "sandbox-pr-7.log.1.gz", "sandbox-pr-77.log.1.gz"):
+            (logs / name).write_text("")
+        self.sandboxes.destroy(7)
+        self.assertEqual([path.name for path in logs.iterdir()], ["sandbox-pr-77.log.1.gz"])
+
+    def test_only_sandbox_names_can_be_removed(self):
+        for name in ("prod", "staging", "pr-0", "pr-7/../prod", "pr-7\n"):
+            with self.subTest(name=name), self.assertRaises(terrace_sandbox.Refused):
+                self.sandboxes.remove(name)
+
+
+if __name__ == "__main__":
+    unittest.main()
