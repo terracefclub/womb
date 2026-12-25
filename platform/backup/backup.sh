@@ -115,7 +115,9 @@ backup_target_inner() { # target; run inside a subshell
 
 # The one place the retention policy is spelled out; `run` and `retention` both use it.
 forget_snapshots() { # extra restic forget arguments
-  restic "${ROPTS[@]}" forget --tag terrace --group-by host,tags "$@" \
+  local within=()
+  if (( KEEP_WITHIN_DAYS > 0 )); then within=(--keep-within "${KEEP_WITHIN_DAYS}d"); fi
+  restic "${ROPTS[@]}" forget --tag terrace --group-by host,tags "$@" "${within[@]}" \
     --keep-last "$KEEP_LAST" --keep-daily "$KEEP_DAILY" --keep-weekly "$KEEP_WEEKLY" --keep-monthly "$KEEP_MONTHLY"
 }
 

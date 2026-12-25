@@ -25,23 +25,23 @@ other tool was evaluated further.
 
 ## Datasets, owners and retention
 
-Owner names are deliberately unset: **every row needs a named, accountable owner
-before real data is loaded.** Until then "TBD" means nobody is responsible.
+By default the Terrace technical owner is the accountable owner of every row;
+change a row when it is handed to someone else.
 
 | Dataset | Where | Method | Owner | Off-site | Restore check |
 | --- | --- | --- | --- | --- | --- |
-| CMS database (`terrace_cms`, Payload) | PostgreSQL on the application host | `pg_dump -Fc` in a `REPEATABLE READ` snapshot | TBD | Primary and optional secondary | Row counts per table vs counts taken in the same snapshot |
-| Community database (`community`), only if one is created | same cluster | same | TBD (also moderator ownership) | same | same |
+| CMS database (`terrace_cms`, Payload) | PostgreSQL on the application host | `pg_dump -Fc` in a `REPEATABLE READ` snapshot | Technical owner | Primary and optional secondary | Row counts per table vs counts taken in the same snapshot |
+| Community database (`community`), only if one is created | same cluster | same | Technical owner; content moderation by the moderator | same | same |
 
 Note (2026-11-18): the accepted community pilot is Payload and SvelteKit, whose community collections live in the CMS database (`terrace_cms`), so the CMS row covers them. `community` was the database name in the superseded HumHub plan ([community pilot](community-pilot.md)); it remains only as an example and as a synthetic test database in `platform/backup-test.nix`. Choose the real database list when the production host profile is written.
 
-| CMS lifecycle outbox | `/var/lib/terrace-cms-outbox` (`terrace.website.outboxDirectory`, `0700` CMS account; holds live invitation links) | restic file backup via `extraPaths.website-outbox`, added automatically by the website module; sha256 manifest | TBD | same | sha256; the website VM test and the full rehearsal also compare bytes, owner and modes after restore |
-| Keycloak database (`keycloak`) | same cluster | same | TBD | same | Table counts plus a separate [actual schema/issuer/signing-key recovery check](identity-recovery.md), with no real accounts |
-| PostgreSQL roles | same cluster | `pg_dumpall --globals-only` (contains password hashes; protected by repository encryption) | TBD | same | Roles restored first; database owners checked in the VM test |
-| CMS and community media | `terrace.backup.media` paths (default budget: 5 GB, a planning figure from the superseded community pilot) | restic file backup, taken after the database dump; sha256 manifest | TBD | same | sha256 and file count per directory |
-| Headscale SQLite | `/var/lib/headscale/db.sqlite` on the relay | `sqlite3 .backup` (consistent), `integrity_check`, table counts | TBD | same | integrity check plus table counts |
-| Headscale Noise and DERP private keys | `/var/lib/headscale/*.key` | restic file backup; sha256 manifest | TBD | same | sha256 of every restored file |
-| Extra configuration (`terrace.backup.extraPaths`) | per host | restic file backup; sha256 manifest | TBD | same | sha256 |
+| CMS lifecycle outbox | `/var/lib/terrace-cms-outbox` (`terrace.website.outboxDirectory`, `0700` CMS account; holds live invitation links) | restic file backup via `extraPaths.website-outbox`, added automatically by the website module; sha256 manifest | Technical owner | same | sha256; the website VM test and the full rehearsal also compare bytes, owner and modes after restore |
+| Keycloak database (`keycloak`) | same cluster | same | Technical owner | same | Table counts plus a separate [actual schema/issuer/signing-key recovery check](identity-recovery.md), with no real accounts |
+| PostgreSQL roles | same cluster | `pg_dumpall --globals-only` (contains password hashes; protected by repository encryption) | Technical owner | same | Roles restored first; database owners checked in the VM test |
+| CMS and community media | `terrace.backup.media` paths (default budget: 5 GB, a planning figure from the superseded community pilot) | restic file backup, taken after the database dump; sha256 manifest | Technical owner | same | sha256 and file count per directory |
+| Headscale SQLite | `/var/lib/headscale/db.sqlite` on the relay | `sqlite3 .backup` (consistent), `integrity_check`, table counts | Technical owner | same | integrity check plus table counts |
+| Headscale Noise and DERP private keys | `/var/lib/headscale/*.key` | restic file backup; sha256 manifest | Technical owner | same | sha256 of every restored file |
+| Extra configuration (`terrace.backup.extraPaths`) | per host | restic file backup; sha256 manifest | Technical owner | same | sha256 |
 | NixOS and Kubernetes configuration | Git | Not backed up here: Git is the source of truth | Repository maintainers | Git remote | Rebuild from a clean checkout |
 
 Explicit exclusions and gaps (not covered by this module):
@@ -54,7 +54,7 @@ Explicit exclusions and gaps (not covered by this module):
 - **Repository passwords, the SFTP key and B2 credentials are not in any backup**
   (that would be circular). Losing every copy of a repository password makes that
   repository permanently unreadable. Keep an escrow copy in the team password
-  manager, outside the servers. Owner: TBD.
+  manager, outside the servers. Owner: the technical owner.
 - Documenso, Windmill and Vaultwarden are proven in the VM rehearsal (see
   [full-rehearsal.md](full-rehearsal.md)) but not deployed to production; Home
   Assistant and Frigate run only as synthetic demos. Each needs a row here, an owner and a restore check before it holds real
@@ -63,32 +63,48 @@ Explicit exclusions and gaps (not covered by this module):
 
 ### Retention
 
-Per target, applied after every successful run with `restic forget --prune`
-(grouped by host and tag): the last 3 snapshots plus 7 daily, 4 weekly and
-6 monthly (`terrace.backup.retention.*`). Restic additionally keeps the oldest
-snapshot when there are fewer calendar periods than requested; see its
+Defaults, per target (`terrace.backup.retention.*`), applied after every
+successful run with `restic forget --prune`, grouped by host and tag:
+
+| Kept | Option | Default |
+| --- | --- | --- |
+| Every snapshot made within this many days of the newest | `keepWithinDays` | 7 |
+| Most recent snapshots, however old | `keepLast` | 3 |
+| Newest of each day | `keepDaily` | 30 |
+| Newest of each week | `keepWeekly` | 12 |
+| Newest of each month | `keepMonthly` | 12 |
+
+With one run a day the oldest recoverable point is about a year old (11 to 12
+months) and there are about 50 snapshots; restic stores unchanged data once.
+The VM test seeds 95 backdated synthetic snapshots across two years and checks
+the exact set that survives. Application data itself is kept indefinitely; the
+few expiries are listed in [the owner runbook](owner-runbook.md#1a-has-a-default-nothing-to-do).
+
+Expired data, including a since-erased person's records, stays in backups until
+the last snapshot holding it expires (about 12 months with the defaults).
+`keepLast` must be at least 1. Restic also keeps the oldest snapshot while there
+are fewer periods than requested; see its
 [retention rules](https://restic.readthedocs.io/en/stable/060_forget.html).
-These overlapping rules bound the retained snapshot count to at most 21.
-`keepLast` must be at least 1. Preview what the policy would remove, or apply it
-now, with the same command the daily run uses:
+Preview what the policy would remove, or apply it now, with the same command the
+daily run uses:
 
 ```sh
 terrace-backup retention primary           # preview only (restic --dry-run)
 terrace-backup retention primary --apply   # forget and prune
 ```
 
-The VM test seeds 26 backdated synthetic snapshots across 15 months and checks
-the exact 15 that survive. Expired data, including a since-erased person's
-records, stays in backups until the last snapshot holding it expires (about six
-months with the defaults). Whether that is acceptable is an owner decision.
 `restic check` runs weekly (Sunday 05:30, randomized by up to 30 minutes,
 plus the 1 minute timer accuracy window) with a 5% data subset
 (`terrace.backup.check.readDataSubset`), so each week re-reads a different slice.
-Proposed recovery targets (first stated in the superseded [community pilot](community-pilot.md); [migration](migration.md) proposes a 24 hour RPO and same-day recovery) are at
-most 24 hours of data loss (daily schedule) and four hours to recover. The two
-proposals differ on recovery time (four hours here, same day in
-[migration](migration.md)); neither is an owner decision yet, and both are
-unmeasured against a real repository.
+### Recovery targets
+
+| Target | Option (`terrace.backup.recovery.*`) | Default | What it rests on |
+| --- | --- | --- | --- |
+| Most recent data lost | `maxDataLossHours` | 24 | The daily schedule (03:15 plus up to 10 minutes). `staleAfterHours` is this plus 2; a smaller value also needs a more frequent `schedule` |
+| Fetch, load and check the data | `restoreTargetSeconds` | 300 | `terrace-backup-restore` prints its duration and whether it met the target. On 2026-12-24 synthetic data was restored and reconciled in 5.9 s (backup VM drill) and 48.1 s (website VM drill, real CMS schema) |
+
+Neither covers building a replacement host or transfer over the internet, and no
+real repository or real data size has been measured.
 
 ### Cost
 
@@ -311,10 +327,10 @@ VM that offers SFTP only (no shell), then:
    the peer's hybrid offer before backing up to both targets. The run also
    checks that age advances only on success, flags staleness, and proves one
    failing target neither advances its own signal nor blocks the other.
-3. Applies the default retention policy to five same-day primary snapshots:
-   the oldest is retained as Restic's safety fallback, an intermediate snapshot
-   is pruned, and the three most recent recovery points survive. Both targets
-   pass `restic check`.
+3. Applies the default retention policy to five same-day primary snapshots, all
+   of which survive because they are recent, then asserts the configured
+   defaults and the exact survivors of a two-year synthetic history. Both
+   targets pass `restic check`.
 4. Confirms the repository is encrypted: none of the plaintext markers or row text
    occur in any repository file, `config` is not parseable, and both a wrong and a
    missing password are rejected.

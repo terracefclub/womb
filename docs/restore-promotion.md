@@ -834,21 +834,19 @@ not exist (G-23).
 What a backup run can remove. READ from `platform/backup/backup.sh` and the
 retention options in `platform/backup.nix`, not tried across a promotion. The run
 does `restic backup --tag terrace --host <hostname>` and then `forget --tag
-terrace --group-by host,tags --prune` with keep-last 3, daily 7, weekly 4, monthly
-6 (restic's rules, summarised in [backups](backups.md#retention)). Everything in
+terrace --group-by host,tags --prune` with keep-within 7 days,
+keep-last 3, daily 30, weekly 12, monthly 12 (restic's rules, summarised in [backups](backups.md#retention)). Everything in
 the repository with the same host name and tag is one group, whoever wrote it.
 Per run, the group gains one snapshot and loses the ones outside the keep rules.
 Consequences:
 
-- A snapshot that was the newest when you restored from it is among the 3 newest
-  after the next two runs, so under the default settings one or two backups cannot
-  remove it. The promotion drill showed this on the app replacement: still listed
-  after step 21's backup and one more, and removed by the third run, which fell on
-  the same day. Only keep-last 3 decided that, because every run fell on one day;
-  the drill compares what restic did with its own reading of the keep rules, and the
-  daily, weekly and monthly rules are not exercised. If you restored from an older snapshot because the newest was bad, it
-  is already not among the newest: one more run can push it out, unless it is the
-  kept newest snapshot of its day, week or month. Settings lower than the defaults
+- Under the default settings every snapshot less than seven days older than the
+  newest one stays listed (restic's keep-within rule, counted from the snapshot's
+  own time, not from the restore). An older snapshot you restored from survives
+  only if it is the newest of its day, week or month. The promotion drill compares what restic did with its own reading of
+  the keep rules; its runs fall on one day, so the daily, weekly and monthly rules
+  are not exercised there (the backup VM test exercises them).
+  Settings lower than the defaults
   change this; the effect of a changed policy is **not determined from the
   repository**.
 - What a backup from a half-restored replacement certainly does is add a snapshot
@@ -862,8 +860,9 @@ Consequences:
   store pins the replacement's host key), and with its old credentials it could log
   in over SFTP, list the replacement's snapshots, run a `forget` as a dry run only (it
   did not prune by hand) and back up; that backup became the newest snapshot of the host name (so `latest` would
-  now restore its stale data) and its prune removed one of the replacement's
-  snapshots. After the repository password and the SFTP key were rotated (R7, R8
+  now restore its stale data). Under the earlier, shorter retention its prune also
+  removed one of the replacement's snapshots; with the 2026-12-24 defaults the
+  drill's run removed none. After the repository password and the SFTP key were rotated (R7, R8
   of [credential rotation](credential-rotation.md); old public key removed at the
   repository), its SFTP login was refused at SSH authentication (`Permission
   denied (publickey, ...)`), its snapshot listing, `forget --prune` and backup
@@ -1018,7 +1017,7 @@ list every run).
   No erasure ledger outside the restored data was found, in this repository or in
   the website source, so where one would live is **not determined from the
   repository**. Retention keeps erased data in older snapshots for months
-  (keep-daily 7, weekly 4, monthly 6), which AGENTS.md's member-privacy rules make
+  (daily 30, weekly 12, monthly 12), which AGENTS.md's member-privacy rules make
   a question for the owner. What the operator does, in order: D2b decided before
   adoption; the list of erasures made since the snapshot's time obtained from the
   owner, from records kept outside this system; replay after the migration gate
@@ -1201,8 +1200,8 @@ after the fencing check, the relay's at once.
 | 3. The guards | Refusals asserted: no `RECONCILIATION OK` line, a `RECONCILIATION FAILED` report, no state witness. Left out: acceptance with the media or outbox copy skipped (it would start writers on a half-restored host; the code reads only the line and the witness, section 4) | "app, steps 10 to 14" |
 | 4. A failed restore | Asserted: a damaged snapshot (its own tag) fails step 9, the host stays unadopted, a retry into the directory is refused, the documented clean-up, the chosen snapshot then reconciles. Left out: a retry from `--target secondary` (item 5) | "app, step 9" |
 | 5. Second target | Left out: the production profile requires an `s3:https://` secondary; no S3 endpoint with trusted TLS is built in a VM. `platform/backup-test.nix` restores from a second SFTP target | none |
-| 6. Fencing | Asserted: the retired original boots with its old key, its boot gate restarts its writers and re-arms every timer, `push` to it is refused (`Host key verification failed`); before the rotations it logs in over SFTP, lists snapshots, runs a `forget` as a dry run only and a backup that becomes the newest snapshot (the backup's own prune removed one replacement snapshot, recorded); after R7 and R8 as written, its SFTP login is refused at SSH authentication (`Permission denied (publickey, ...)`), its listing, `forget --prune` and backup each fail without starting an SFTP session (restic's "unable to start the sftp session"), and for each the repository host's sshd logged a connection closed before authentication during the attempt (counted in its whole journal, not matched one to one), the old password tried by the operator directly is refused as wrong (the old host never reaches the password), and no repository file changes | the three "item 6" subtests |
-| 7. Backups after promotion | Asserted: step 21, the series continues under the same host name, the restored-from snapshot still listed after two runs and, after a third, pruned or kept as the drill's reading of restic's keep rules predicts (pruned in every run so far: same day, so only keep-last 3 is exercised, not the daily, weekly or monthly rules), a snapshot of another tag untouched, `check --read-data` of the whole repository, `age` and freshness pass | "item 7" |
+| 6. Fencing | Asserted: the retired original boots with its old key, its boot gate restarts its writers and re-arms every timer, `push` to it is refused (`Host key verification failed`); before the rotations it logs in over SFTP, lists snapshots, runs a `forget` as a dry run only and a backup that becomes the newest snapshot (its own prune removed no replacement snapshot in the 2026-12-24 run, recorded); after R7 and R8 as written, its SFTP login is refused at SSH authentication (`Permission denied (publickey, ...)`), its listing, `forget --prune` and backup each fail without starting an SFTP session (restic's "unable to start the sftp session"), and for each the repository host's sshd logged a connection closed before authentication during the attempt (counted in its whole journal, not matched one to one), the old password tried by the operator directly is refused as wrong (the old host never reaches the password), and no repository file changes | the three "item 6" subtests |
+| 7. Backups after promotion | Asserted: step 21, the series continues under the same host name, the restored-from snapshot still listed after two runs and, after a third, pruned or kept as the drill's reading of restic's keep rules predicts (kept since the 2026-12-24 defaults, by keep-within 7 days; the runs fall on one day, so the daily, weekly and monthly rules are not exercised), a snapshot of another tag untouched, `check --read-data` of the whole repository, `age` and freshness pass | "item 7" |
 | 8. Same values | Asserted: the decrypted store is equal before and after `rekey` (both roles); the delivered database password opens the restored Keycloak role and a regenerated value is refused. Left out: a whole regenerated store pushed to a replacement | "app, step 4", "app, steps 16 and 17" |
 | 9. No stale state | Asserted: no `/var/lib/acme` (manual mode), no CMS migration marker until step 16, the replacement marker gone after step 15 and the store's cleared by the next `push`. ACME mode: `platform/production/tls-test.nix` | "app, steps 10 to 14", "app, step 15" |
 | 10. Identity continuity | Asserted: realm ID, issuer and public signing keys equal. Left out: an old token and session (no realm client that the drill can get a token from without the rehearsal protocol harness) | "app, steps 16 and 17" |

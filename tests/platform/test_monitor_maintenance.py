@@ -41,7 +41,8 @@ def setting(block, name):
 
 
 def age_limit():
-    return int(setting(definition(BACKUP, "staleAfterHours"), "default")) * 3600
+    assert setting(definition(BACKUP, "staleAfterHours"), "default") == "cfg.recovery.maxDataLossHours + 2"
+    return (int(setting(definition(BACKUP, "maxDataLossHours"), "default")) + 2) * 3600
 
 
 def window(name):

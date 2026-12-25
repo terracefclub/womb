@@ -136,6 +136,9 @@
     export LIFECYCLE_OUTBOX_DIR=${lib.escapeShellArg cfg.outboxDirectory}
     ${lib.optionalString (cfg.lifecyclePublicOrigin != null) "export LIFECYCLE_PUBLIC_ORIGIN=${lib.escapeShellArg cfg.lifecyclePublicOrigin}"}
     ${lib.optionalString (cfg.lifecycleLockTimeoutMs != null) "export LIFECYCLE_LOCK_TIMEOUT_MS=${toString cfg.lifecycleLockTimeoutMs}"}
+    export LIFECYCLE_APPLICATION_DAYS=${toString cfg.lifecycleRetention.applicationDays}
+    export LIFECYCLE_INVITATION_DAYS=${toString cfg.lifecycleRetention.invitationDays}
+    export LIFECYCLE_GRACE_DAYS=${toString cfg.lifecycleRetention.graceDays}
   '';
   webEnvironment = ''
     ${lib.optionalString (cfg.cmsPublicOrigin != null) "export CMS_PUBLIC_ORIGIN=${lib.escapeShellArg cfg.cmsPublicOrigin}"}
@@ -290,6 +293,26 @@ in {
       type = lib.types.nullOr (lib.types.ints.between 100 10000);
       default = null;
       description = "LIFECYCLE_LOCK_TIMEOUT_MS for the CMS, its sweep and its operator tools: how long the public apply form and the roster tool wait for the per-address lock. Unset uses the CMS default (3000 ms).";
+    };
+    # Member and content data is otherwise kept indefinitely: the daily sweep never
+    # purges moderated content. These limit how long an application stays open, a
+    # link stays valid and a removal can be undone; none of them deletes records.
+    lifecycleRetention = {
+      applicationDays = lib.mkOption {
+        type = lib.types.ints.between 1 3650;
+        default = 60;
+        description = "Days an unreviewed membership application stays open before it is marked withdrawn. The record is not deleted.";
+      };
+      invitationDays = lib.mkOption {
+        type = lib.types.ints.between 1 3650;
+        default = 7;
+        description = "Days an invitation link stays valid (security).";
+      };
+      graceDays = lib.mkOption {
+        type = lib.types.ints.between 1 3650;
+        default = 30;
+        description = "Offboarding and moderation grace period in days.";
+      };
     };
     outboxDirectory = lib.mkOption {
       type = lib.types.str;

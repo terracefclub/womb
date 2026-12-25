@@ -287,9 +287,8 @@ in {
     with subtest("age signal moves only on success and flags staleness"):
         time.sleep(2)
         source.fail("TERRACE_BACKUP_MAX_AGE=1 terrace-backup age")
-        # Daily/weekly/monthly policies retain the oldest snapshot when there
-        # are too few periods. Seed an intermediate snapshot to exercise pruning
-        # without changing the production policy or losing the recovery point B.
+        # An extra run on the same day. The default policy keeps every recent run,
+        # so this one must survive the later pruning.
         source.succeed("terrace-backup run primary")
         snap_intermediate = snapshots("primary")[-1]["id"]
         # Mutate to state B, then back up again.
@@ -319,7 +318,7 @@ in {
         assert prom("primary", "terrace_backup_last_run_ok") == 1
         source.succeed(f"chmod 0400 {S}/secondary-password")
 
-    with subtest("retention prunes old snapshots and the repository check passes"):
+    with subtest("recent same-day runs are all kept and the repository check passes"):
         d = MEDIA["community"]
         source.succeed("""runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -d cms <<'EOF'
     UPDATE pages SET body = 'changed ' || body WHERE id <= 10;
@@ -333,8 +332,7 @@ in {
         assert sig_d != sig_b and sig_b != sig_a
         timed_run("terrace-backup.service")
         primary = [s["id"] for s in snapshots("primary")]
-        assert len(primary) == 4 and snap_a in primary and snap_b in primary, primary
-        assert snap_intermediate not in primary, primary
+        assert len(primary) == 5 and {snap_a, snap_intermediate, snap_b} <= set(primary), primary
         assert len(snapshots("secondary")) == 3
         source.succeed("systemctl start terrace-backup-check.service")
         assert prom("primary", "terrace_backup_check_last_ok") == 1
@@ -371,12 +369,20 @@ in {
         source.succeed(f"chmod 0400 {S}/secondary-password")
         source.succeed("terrace-backup run secondary && terrace-backup age")
 
+    with subtest("the configured defaults: schedule, retention and recovery targets"):
+        script = source.succeed("cat $(command -v terrace-backup)")
+        configured = dict(re.findall(r"^(KEEP_[A-Z_]+|MAX_AGE|RESTORE_TARGET)='?(\d+)'?$", script, re.M))
+        assert configured == {
+            "KEEP_LAST": "3", "KEEP_WITHIN_DAYS": "7", "KEEP_DAILY": "30", "KEEP_WEEKLY": "12", "KEEP_MONTHLY": "12",
+            "MAX_AGE": str(26 * 3600), "RESTORE_TARGET": "300",
+        }, configured
+
     with subtest("the retention policy keeps exactly the expected synthetic history"):
         # A separate host name is a separate retention group, so the expected set does
         # not depend on the snapshots the earlier subtests made today.
-        days = [f"2025-{m:02d}-15 12:00:00" for m in range(1, 13)]
-        days += ["2026-01-15 12:00:00", "2026-02-15 12:00:00"]
-        days += [f"2026-03-{d:02d} 12:00:00" for d in range(1, 11)]
+        # Two years: one a month through 2025, then daily from January to 10 March 2026.
+        days = [f"{y}-{m:02d}-15 12:00:00" for y in (2024, 2025) for m in range(1, 13)]
+        days += [f"2026-{m:02d}-{d:02d} 12:00:00" for m, last in ((1, 31), (2, 28), (3, 10)) for d in range(1, last + 1)]
         days += ["2026-03-10 13:00:00", "2026-03-10 14:00:00"]
         source.succeed("mkdir -p /root/retention-drill && echo synthetic > /root/retention-drill/file")
         for when in days:
@@ -395,10 +401,16 @@ in {
         source.fail("terrace-backup retention primary --delete-everything")
         source.succeed("terrace-backup retention primary --apply")
         expected = sorted(
-            [f"2025-{m}-15 12:00" for m in (10, 11, 12)]
-            + ["2026-01-15 12:00", "2026-02-15 12:00", "2026-03-01 12:00"]
-            + [f"2026-03-{d:02d} 12:00" for d in range(4, 10)]
-            + [f"2026-03-10 {h}:00" for h in (12, 13, 14)]
+            # monthly: April to December 2025 and January 2026
+            [f"2025-{m:02d}-15 12:00" for m in range(4, 13)]
+            + ["2026-01-31 12:00"]
+            # weekly: the Sundays before the daily window
+            + [f"2026-{d} 12:00" for d in ("01-04", "01-11", "01-18", "01-25", "02-01", "02-08")]
+            # daily: the last 30 days
+            + [f"2026-02-{d:02d} 12:00" for d in range(9, 29)]
+            + [f"2026-03-{d:02d} 12:00" for d in range(1, 11)]
+            # recent: every run of the last 7 days, including the same-day ones
+            + ["2026-03-10 13:00", "2026-03-10 14:00"]
         )
         assert drill() == expected, drill()
         assert sorted(s["id"] for s in snapshots("primary") if s["hostname"] != "retention-drill") == others
@@ -455,6 +467,7 @@ in {
         out = source.succeed(f"terrace-backup-restore --target primary --snapshot {snap_b} --dest {dest} --keep-running 2>&1")
         restore_seconds = time.time() - t1
         assert "RECONCILIATION OK" in out, out
+        assert "within the 300s target" in out and restore_seconds < 300, out
         assert source.succeed(f"stat -c %a {dest}/files").strip() == "700"
         source.fail(f"runuser -u nobody -- cat {dest}/files{MEDIA['cms']}/nested/file-4.bin")
         # Row counts, relationships and ownership survive; this is state B, not the later state D.

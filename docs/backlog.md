@@ -228,8 +228,8 @@ None of these was done in that pull request; the production safeguards follow-up
   (the push pins the store's public key, so the order of push and `host unstage`
   does not matter), `docs/full-rehearsal.md` (its "full" read check is right for the
   rehearsal, which sets `100%`; it now says production keeps `5%`). Left:
-  `docs/backups.md` now says the two recovery-time proposals (four hours, same day)
-  differ; which applies is an owner decision.
+  Recovery targets were settled by defaults on 2026-12-24
+  ([backups](backups.md#recovery-targets)).
 
 ## Follow-ups recorded 2026-11-20
 
@@ -562,10 +562,12 @@ marked so.
   release whose manifest lacks a migration the ledger holds (unless
   `--cms-stays-down`, which warns against starting the old migration unit); the
   old unit itself still has no such check.
-- Hazard, decide: the pre-update snapshot is protected only by retention. If a
-  second snapshot of the host is taken the same day, keep-last 3 is all that keeps
-  it (about two days with the daily timer, reading restic's rules; not tried).
-  Decide whether pre-update snapshots need a pin, and test the retention reading.
+- 2026-12-24 retention defaults: the promotion drill passed 248 assertions; the
+  restored-from snapshot was kept after the third run and the returning original
+  pruned no replacement snapshot (keep-within 7 days).
+- Mitigated 2026-12-24: the pre-update snapshot is not pinned, but every snapshot
+  is now kept for at least 7 days of newer backups (`keepWithinDays`), including
+  same-day runs.
 - Done 2026-11-25 (engineering change; the owner was told it was planned and has
   not answered): the website has the CMS's migration gate. `terrace-web.service`
   runs `requireMigration` (`platform/website.nix`, as root: the marker is in the CMS

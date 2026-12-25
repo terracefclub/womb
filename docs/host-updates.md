@@ -790,8 +790,8 @@ Worked: both units active, the three timers active.
 
 Failed (step 6): `target primary: backup FAILED` in the log. Run "restart after
 quiesce" and do not update. **Do not repeat step 6 later the same day**: a second
-snapshot today makes the first one lose its keep-daily protection (below, H2). Retry
-another day, after that day's scheduled run.
+snapshot today takes over as the day's kept one, so the first lasts only seven days
+(below, H2). Retry another day, after that day's scheduled run.
 
 What the backup holds and does not (READ: `platform/production/app.nix`,
 `platform/website.nix`, [backups](backups.md#datasets-owners-and-retention)): the
@@ -801,16 +801,14 @@ section 1.3), the migration marker, the website input files (sops templates), AC
 state, the secrets ciphertext, the operator directory.
 
 **How long the snapshot lasts.** READ from `platform/backup/backup.sh` (`forget
---group-by host,tags --prune` with keep-last 3, daily 7, weekly 4, monthly 6) and
-restic's rules as summarised in [backups](backups.md#retention); not tried. If the
-pre-update snapshot is the **last snapshot of its day**, keep-daily holds it for
-seven days. If another snapshot of the same host is taken later that day (a retry of
-step 6, an extra backup after the update, or a scheduled run that had not yet
-happened), it stops being the day's last and only keep-last protects it: after three
-newer snapshots it is pruned, which with the daily timer is about two days. Nothing
-in the tooling pins a snapshot ([restore promotion](restore-promotion.md), step 21).
-That is why step 5 checks that the day's run completed, step 6 is not retried the
-same day, and step 13 takes no extra backup.
+--group-by host,tags --prune`, keep-within 7 days, keep-last 3, daily 30, weekly
+12, monthly 12) and restic's rules as summarised in
+[backups](backups.md#retention). The pre-update snapshot is kept for at least
+seven days of newer backups, even if another run happens the same day. After
+that it survives only if it is the last snapshot of its day, week or month.
+Nothing in the tooling pins a snapshot ([restore promotion](restore-promotion.md),
+step 21). Step 6 is still not repeated after a partial migration, and step 13
+takes no extra backup, so the day's last snapshot stays the pre-update one.
 
 **U2.** The owner accepts the snapshot (ID and time recorded) as the way back.
 
@@ -1251,8 +1249,8 @@ after every activation or rollback (each starts them, step 7). **A reboot undoes
   secrets (step 8) if needed, the realm (step 9) and the migration (step 10). Do
   **not** run step 5's checks as a gate (its marker check fails by design in this
   state) and do **not** run step 6 again the same day: a second snapshot today
-  strips the keep-daily protection from the pre-update snapshot, the only restore
-  point, and would itself hold a partly migrated database (H2). If the fix waits
+  would hold a partly migrated database and replace the pre-update snapshot, the
+  only restore point, as the day's kept one after seven days (H2). If the fix waits
   for another day, the scheduled backups stay stopped in the meantime, and the
   pre-update snapshot is then the last of its day.
 
