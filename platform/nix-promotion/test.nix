@@ -104,6 +104,15 @@ in {
           deadlineMinutes = 30;
           # Fails after the sign-in and the test record, and leaves data that only a restore removes.
           extraChecks = [
+            # Fails one attempt of the new build, so the test repeats a forced failure.
+            (pkgs.writeShellScript "once-check" ''
+              set -eu
+              test "$(${pkgs.jq}/bin/jq -r ".services.$1.runtime" /etc/terrace/promotion.json)" = nix || exit 0
+              if test -e "/run/promotion-test-fail-once-$1"; then
+                rm "/run/promotion-test-fail-once-$1"
+                exit 1
+              fi
+            '')
             (pkgs.writeShellScript "site-check" ''
               set -eu
               if test "$(${pkgs.jq}/bin/jq -r ".services.$1.runtime" /etc/terrace/promotion.json)" = official; then

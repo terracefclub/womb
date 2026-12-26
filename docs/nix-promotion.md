@@ -233,7 +233,8 @@ other two, and uses `abort` once. It also makes the backup fail after closing, a
 makes a rollback fail once before `recover` finishes it. It keeps a job running
 while Windmill waits to close, and a job that is due while Windmill is closed must
 run once across a rollback; it reports each run to a program that no database
-restore reaches.
+restore reaches. A forced Windmill failure is repeated after an attempt that failed
+for another reason.
 
 Only the unit tests cover the time limit, a failed migration and a damaged local
 copy.

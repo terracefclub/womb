@@ -149,7 +149,7 @@ def forced_failure(service):
     fail_after_checks(service)
     # On a busy host another step can fail first. Going back must be right after any failure, but only the
     # last check leaves data to remove, so the case is repeated until that check was the cause.
-    for attempt in range(3):
+    for attempt in range(4):
         with timed(service + ': promotion with a failing check goes back by itself'):
             output = promote(service, 1)
         result = receipt()
@@ -399,7 +399,10 @@ killed('windmill')
 assert session() == '401'
 production.succeed('python3 -B /etc/promotion-people/people.py session-again', timeout=60)
 assert session() == '200'
+# The first attempt fails for another reason after it ended the session, so the case is repeated.
+production.succeed('touch /run/promotion-test-fail-once-windmill')
 forced_failure('windmill')
+production.fail('test -e /run/promotion-test-fail-once-windmill')
 with subtest('windmill: a session that the promotion ended stays ended after going back'):
     assert session() == '401'
     # The approval went back too, so the next attempt ends sessions again.
