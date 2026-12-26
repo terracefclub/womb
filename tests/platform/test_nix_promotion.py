@@ -347,6 +347,12 @@ class PromotionTest(unittest.TestCase):
         self.assertIn('older than the closing', self.promotion.journal['reason'])
         self.assertEqual(self.promotion.host.databases['terrace_windmill'], 'live')
 
+    def test_one_dropped_connection_while_listing_is_retried(self):
+        host = self.promotion.host
+        host.break_at, host.error = 'snapshots --json', promote.Failed
+        with mock.patch.object(promote.time, 'sleep'):
+            self.assertEqual(self.attempt(), 'promoted')
+
     def test_regular_backups_pause_and_resume(self):
         host = self.promotion.host
         host.units |= {'terrace-backup.timer'}

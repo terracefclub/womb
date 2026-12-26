@@ -303,9 +303,16 @@ class Promotion:
             raise Failed('stored data changed: ' + ', '.join(changed))
 
     def snapshots(self):
-        listed = json.loads(self.host.run('terrace-backup', 'restic', self.config['backupTarget'], '--no-lock', '--no-cache',
-                                          'snapshots', '--json', timeout=300))
-        return {item['id']: item for item in listed}
+        # This only reads, so a dropped connection is tried again.
+        for attempt in (1, 2, 3):
+            try:
+                listed = json.loads(self.host.run('terrace-backup', 'restic', self.config['backupTarget'], '--no-lock', '--no-cache',
+                                                  'snapshots', '--json', timeout=300))
+                return {item['id']: item for item in listed}
+            except (Failed, ValueError):
+                if attempt == 3 or self.host.abort is not None and self.host.abort.exists():
+                    raise
+                time.sleep(5)
 
     def running_artifact(self, manifest):
         """The process that answers is the one from this system, not a leftover."""
