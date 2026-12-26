@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import rehearsal_lease as lease
 import rehearsal_pair_channel as channel
+from rehearsal_pair_observer import controller_path
 import rehearsal_pair_storage_lease as storage
 import rehearsal_production_pair as pair
 import rehearsal_storage_launch as launch
@@ -83,6 +84,16 @@ class SessionTests(unittest.TestCase):
         fixture, result = self.exercise("purge-ack")
         self.assertEqual((result["status"], result["storagePurgeFailed"]), ("failed", True))
         self.assert_closed(fixture, result)
+
+
+class EnvironmentTests(unittest.TestCase):
+    def test_setuid_sudo_comes_before_the_system_copy(self):
+        path = controller_path({"toolRoot": "/nix/store/tools"})
+        with patch.dict(session.os.environ, {"USER": "builder"}):
+            entries = session.rehearsal_environment(path, "/srv/lock")["PATH"].split(":")
+        self.assertEqual(entries[0], str(Path(session.SUDO).parent))
+        self.assertLess(entries.index("/run/wrappers/bin"), entries.index("/run/current-system/sw/bin"))
+        self.assertIn("/nix/store/tools/bin", entries)
 
 
 class LaunchTests(unittest.TestCase):
