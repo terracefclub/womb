@@ -23,7 +23,8 @@ its gates. It restarts the three services and nginx once and changes no artifact
 unverified. On any other host the command refuses, because the system has no
 promotion manifest. So before the first promotion, the services must run from
 these modules with the official artifacts. That is a separate deployment with
-its own review.
+its own review. A host that is installed with the Nix builds from the start needs
+no promotion.
 
 Two inputs stay outside Git:
 

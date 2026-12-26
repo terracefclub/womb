@@ -497,6 +497,10 @@ class HostTest(unittest.TestCase):
                 promote.Host(None).run('sh', '-c', f'(sleep 2; touch {late}) & wait', timeout=0.6)
             time.sleep(2.5)
             self.assertFalse(late.exists())
+            cleaned = Path(directory) / 'cleaned'
+            with self.assertRaisesRegex(promote.Failed, 'too long'):
+                promote.Host(None).run('bash', '-c', f'trap "sleep 1; touch {cleaned}" EXIT; trap "exit 1" TERM; sleep 30 & wait', timeout=0.6)
+            self.assertTrue(cleaned.exists())
 
     def test_failure_shows_no_output(self):
         with self.assertRaises(promote.Failed) as caught:

@@ -182,14 +182,16 @@ class Host:
     @staticmethod
     def stop_group(child):
         """Stop the command and everything it started. A leftover activation would finish after the way back."""
-        for sign, patience in ((signal.SIGTERM, 20), (signal.SIGKILL, 20)):
-            end = time.monotonic() + patience
+        for sign in (signal.SIGTERM, signal.SIGKILL):
+            end = time.monotonic() + 20
             while time.monotonic() < end:
                 child.poll()
                 try:
+                    # Once, so that a script can still clean up. Then only look whether anything is left.
                     os.killpg(child.pid, sign)
                 except (ProcessLookupError, PermissionError):
                     return
+                sign = 0
                 time.sleep(0.2)
         raise Failed('a stopped command left a process behind')
 
@@ -760,6 +762,10 @@ class Promotion:
 
     def discard_staging(self):
         # It is a readable copy of the data, so it does not stay.
+        if (self.staging / 'pgdata/postmaster.pid').exists():
+            # The restore helper was cut off before it stopped its throwaway cluster.
+            self.host.run('runuser', '-u', 'terrace-restore', '--', 'pg_ctl', '--pgdata', str(self.staging / 'pgdata'),
+                          '--mode', 'immediate', 'stop', timeout=60, check=False)
         if self.staging.exists():
             shutil.rmtree(self.staging)
 

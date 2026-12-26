@@ -43,7 +43,8 @@ establish a live deployment. Link each small MR to its issue.
 - [Promotion of the Nix builds](nix-promotion.md) is ready as a command and waits for
   the cloud rehearsal and the owner. Before it: a reviewed deployment that runs the
   three services from these modules with the official artifacts, because the
-  production profile refuses them today.
+  production profile refuses them today. A first install with the Nix builds needs
+  no promotion.
 - Rehearsals between Womb PR 191 and the promotion change compared the
   source-built Vaultwarden web vault with itself. The official side is the
   published archive again.
