@@ -53,6 +53,7 @@ in {
       };
       terrace.backup = {
         enable = true;
+        releaseLock = "/run/terrace-test-release.lock";
         postgresql.databases = ["cms" "community" "keycloak"];
         media = {
           cms = "/var/lib/terrace-media/cms";
@@ -289,7 +290,15 @@ in {
         source.fail("TERRACE_BACKUP_MAX_AGE=1 terrace-backup age")
         # An extra run on the same day. The default policy keeps every recent run,
         # so this one must survive the later pruning.
-        source.succeed("terrace-backup run primary")
+        # Typed by hand it waits, like the unit, for a tool that migrates applications, and holds that lock while it runs.
+        source.succeed("systemd-run --quiet --unit=release-step flock /run/terrace-test-release.lock /run/current-system/sw/bin/sleep 600")
+        source.wait_until_fails("flock -n /run/terrace-test-release.lock true", timeout=30)
+        source.succeed("systemd-run --quiet --unit=hand-backup --property=RemainAfterExit=yes /run/current-system/sw/bin/terrace-backup run primary")
+        source.succeed("sleep 5; test ! -e /var/lib/terrace-backup/dumps && test \"$(systemctl show hand-backup.service -p SubState --value)\" = running")
+        source.succeed("systemctl stop release-step.service")
+        source.succeed("until test -e /var/lib/terrace-backup/dumps; do sleep 0.02; done; ! flock -n /run/terrace-test-release.lock true", timeout=60)
+        source.wait_until_succeeds("test \"$(systemctl show hand-backup.service -p SubState --value)\" = exited", timeout=300)
+        source.succeed("systemctl stop hand-backup.service && flock -n /run/terrace-test-release.lock true")
         snap_intermediate = snapshots("primary")[-1]["id"]
         # Mutate to state B, then back up again.
         source.succeed("""runuser -u postgres -- psql -X -v ON_ERROR_STOP=1 -d cms <<'EOF'

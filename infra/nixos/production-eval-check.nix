@@ -22,7 +22,10 @@
     ++ [
       {
         terrace.documenso.sourceImage = stub;
-        terrace.windmill.sourceBuild.image = stub;
+        terrace.windmill.sourceBuild = {
+          image = stub;
+          migrations = stub;
+        };
       }
     ];
   pin = builtins.fromJSON (builtins.readFile ../../platform/website-release-prod.json);

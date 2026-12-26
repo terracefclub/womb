@@ -207,6 +207,10 @@ in {
       patch = null;
     }).runtimeRoot;
   cargoDeps = unpatched.cargoDeps;
+  migrations = pkgs.runCommand "windmill-migrations-${version}" {} ''
+    ls ${src}/backend/migrations | sed -n 's/^\([0-9]*\)_.*\.up\.sql$/\1/p' | LC_ALL=C sort >$out
+    test "$(tail -n 1 $out)" = ${toString pin.latestMigration}
+  '';
   extractor = pkgs.rust-audit-info;
   wasm = pkgs.buildNpmPackage {
     pname = "windmill-frontend-wasm-evidence";

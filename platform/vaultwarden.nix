@@ -32,6 +32,14 @@
       -c 'SELECT version FROM __diesel_schema_migrations ORDER BY version' >${runtime}/ledger 2>/dev/null
     ${pkgs.diffutils}/bin/cmp -s ${expectedLedger} ${runtime}/ledger
   '';
+  refuseNewer = import ./refuse-newer-database.nix {
+    inherit pkgs;
+    postgresql = config.services.postgresql.package;
+    unit = "terrace-vaultwarden-migrate";
+    database = role;
+    table = "__diesel_schema_migrations";
+    known = "version = ANY (string_to_array(btrim(pg_read_file('${expectedLedger}'), E'\\n'), E'\\n'))";
+  };
   guard = pkgs.writeShellScript "terrace-vaultwarden-start-guard" ''
     set -euo pipefail
     rm -f ${ready}
@@ -265,6 +273,7 @@ in {
             ExecStart = "${release.server}/bin/vaultwarden";
             ExecStartPre = "+${pkgs.writeShellScript "terrace-vaultwarden-migration-close" ''
               rm -f ${ready} ${marker} ${runtime}/migration-stop.json
+              exec ${refuseNewer}
             ''}";
             EnvironmentFile = "${runtime}/runtime.env";
             ReadWritePaths = [state runtime "/var/lib/terrace-vaultwarden"];

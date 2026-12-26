@@ -145,6 +145,11 @@ backup_target() { # target
 cmd_run() {
   pick_targets "$@"
   mkdir -p "$STATE/status"
+  # Otherwise a dump could show an application halfway through its migration.
+  if [[ -n $RELEASE_LOCK ]]; then
+    exec 8<"$RELEASE_LOCK"
+    flock -w 3600 8 || die "an application release step holds $RELEASE_LOCK"
+  fi
   exec 9>"$STATE/lock"
   flock -w 3600 9 || die "another terrace-backup operation holds the lock"
   local failed=0 t

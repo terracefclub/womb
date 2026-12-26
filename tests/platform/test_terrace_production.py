@@ -153,7 +153,7 @@ class Harness(unittest.TestCase):
                     "replacement": self.dir / "replacement", "state_dir": self.state, "hold": self.hold, "service_hold": self.service_hold,
                     "hostname": "app", "stability_seconds": "15", "role": role, "instance": "rehearsal", "cms_marker": self.marker,
                     "memory_mib": self.memory_mib, "disk_gib": self.disk_gib, "meminfo": self.dir / "meminfo", "state_root": self.dir,
-                    "store_dir": self.store, "profile": self.profile, "current_system": self.current, "booted_system": self.booted}
+                    "store_dir": self.store, "release_lock": self.dir / "release.lock", "profile": self.profile, "current_system": self.current, "booted_system": self.booted}
         prelude = "".join(f"{k}={shlex.quote(str(v))}\n" for k, v in settings.items()) + "".join(f"{k}=({' '.join(shlex.quote(x) for x in v)})\n" for k, v in arrays.items())
         path = self.dir / "terrace-production"
         path.write_text(prelude + SCRIPT.read_text())
@@ -784,6 +784,14 @@ class DeployPath(Harness):
         with open(lock) as held:
             fcntl.flock(held, fcntl.LOCK_EX)
             self.refused("another terrace-production activate or rollback is running on this host", "activate", str(self.new))
+        self.accepted("activate", str(self.new))
+
+    def test_no_switch_while_a_backup_typed_by_hand_runs(self):
+        lock = self.dir / "release.lock"
+        lock.touch(mode=0o600)
+        with open(lock) as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.refused("a backup is running", "activate", str(self.new))
         self.accepted("activate", str(self.new))
 
     def test_a_decision_on_a_changed_state_is_not_applied(self):
