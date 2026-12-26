@@ -249,7 +249,7 @@ def queued_job_runs_once():
     production.fail('grep -qF "... pause the regular backups" /root/queued.log')
     assert visit('windmill') == '200', 'closed while a job runs'
     # Due after the closing, and long before the new worker is up.
-    production.succeed('python3 -B /etc/promotion-people/people.py job queued 30', timeout=60)
+    production.succeed('python3 -B /etc/promotion-people/people.py job queued 60', timeout=60)
     production.succeed('touch /run/promotion-test-release')
     production.wait_until_succeeds('test -s /root/queued.exit', timeout=2400)
     print(production.succeed('cat /root/queued.log'))
@@ -376,7 +376,8 @@ with timed('vaultwarden: the time limit goes back'):
     result = receipt()
     assert result['outcome'] == 'rolled back' and result['reason'] == 'the time limit passed', result['reason']
     assert result['closedSeconds'] >= 300
-    production.succeed('rm -f /run/promotion-test-hang')
+    # The probe removes its file when it starts to hang, so the limit cut off a switch that hung.
+    production.succeed('test ! -e /run/promotion-test-hang')
     assert system() == before and witness('vaultwarden') == expected
     settled('vaultwarden', 'official')
 with timed('vaultwarden: a way back that fails stays closed, and recover finishes it'):

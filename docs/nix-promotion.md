@@ -118,7 +118,8 @@ All of these only read. Any refusal stops the command.
    units from starting, until the command starts them itself. Both survive a reboot.
    For Windmill it first waits up to 10 minutes, still open, until no job runs.
    Once closed it waits up to one more minute and holds every queued job, so no
-   further job can start before the worker stops.
+   further queued job can start before the worker stops. When the server and worker
+   are down it holds what was added in between.
 4. Takes an encrypted off-site snapshot, tags it `rollback-hold`, restores it
    next to the live data, requires `RECONCILIATION OK` and a time after the
    closing. A rollback uses the restored copy, so it needs no network, unless a
@@ -162,7 +163,8 @@ The service was closed from before the snapshot, so nothing a person wrote is lo
 
 A job that was queued at the closing runs once, whether the promotion succeeds or
 rolls back. Before the snapshot, every row of Windmill's queue (`v2_job_queue`)
-gets the prefix `terrace-held:` on its tag. A worker only takes a job whose tag it
+gets the prefix `terrace-held:` on its tag, and once more after the server and
+worker have stopped, for jobs added meanwhile. A worker only takes a job whose tag it
 serves, also when a waiting approval or sleep times out, so the new build cannot
 run these jobs, and the snapshot holds them in the same state. The tags come back
 only after the outcome is final: on the new database after a success, on the
@@ -172,17 +174,19 @@ Windmill does not queue a second one.
 
 This does not cover:
 
-- **Jobs that begin while closed.** The test job runs, and so does anything the
-  server creates itself: its own upkeep, and triggers that listen to an outside
+- **Jobs that the new build creates while closed.** The test job runs, and so does
+  anything the new server creates itself: its own upkeep, and triggers that listen to an outside
   source (websocket, database or message queue). After a rollback the database no
   longer knows about those runs, but what they did outside stays done, and an
   outside source may deliver the same event again. Turn such triggers off first.
   Public webhooks and the schedule or run buttons are unreachable while closed.
-- **A job that is cut off.** A job that the server creates and the worker takes in
-  the second before it stops is cut off, and Windmill runs it again. So does any
-  restart of the official worker.
-- **A held snapshot restored by hand** (below). Its jobs are still held, and the
-  new build may have run them since. Check each before you release it with
+- **A job that is cut off.** A job that the official server adds after the first
+  hold, and that the worker takes before it stops, is cut off, and Windmill runs it
+  again, as after any restart of the official worker.
+- **A backup restored by hand** that carries held tags: the held snapshot of a
+  promotion (below), or a regular backup taken while a rollback was `NOT FINISHED`,
+  because regular backups resume then although the jobs stay held. Its jobs are
+  still held, and they may have run since. Check each before you release it with
   `UPDATE v2_job_queue SET tag = substr(tag, 14) WHERE tag LIKE 'terrace-held:%'`,
   or cancel it.
 

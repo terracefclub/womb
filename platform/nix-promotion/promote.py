@@ -690,6 +690,9 @@ class Promotion:
             if self.name == 'windmill':
                 self.journal['heldJobs'] = self.drain(60, hold=True)
             self.stop()
+            if self.name == 'windmill':
+                # The server could still add jobs after the first hold. Now it and the worker are down.
+                self.journal['heldJobs'] += int(self.hold_jobs())
             self.mark('held', stopped=int(time.time()))
             self.journal['witness'] = self.witness()
         self.snapshot()
@@ -788,11 +791,11 @@ class Promotion:
         self.gate_file('block').unlink(missing_ok=True)
         self.gate_file('hold').unlink(missing_ok=True)
         self.forget_pass()
+        self.discard_staging()
+        self.resume_backups()
         if self.name == 'windmill':
             # The outcome is final, so the queue that is here now is the only one that runs.
             self.release_jobs()
-        self.discard_staging()
-        self.resume_backups()
         self.receipt(self.journal['outcome'], self.journal['closed'])
         self.journal_path.unlink()
 

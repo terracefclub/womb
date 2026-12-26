@@ -381,7 +381,7 @@ class PromotionTest(unittest.TestCase):
         self.assertEqual(self.attempt(), 'promoted')
         stopped = next(i for i, line in enumerate(host.commands) if line.startswith('systemctl stop terrace-backup.timer'))
         self.assertLess(stopped, host.commands.index('systemctl stop podman-terrace-windmill-server.service'))
-        self.assertEqual(host.commands[-1], 'systemctl start terrace-backup.timer')
+        self.assertEqual(host.commands[-2], 'systemctl start terrace-backup.timer')
 
     def test_another_red_unit_does_not_keep_the_official_service_closed(self):
         host = self.promotion.host
@@ -451,6 +451,31 @@ class PromotionTest(unittest.TestCase):
         released = next(i for i, line in enumerate(lines) if 'SET tag = substr(tag, 14)' in line)
         self.assertLess(held, lines.index('systemctl stop podman-terrace-windmill-worker.service'))
         self.assertLess(lines.index(f'{self.new}/bin/switch-to-configuration boot'), released)
+
+    def test_job_added_before_the_server_stops_is_held(self):
+        host = self.promotion.host
+        host.queue = {'due': 'bash'}
+        stop = self.promotion.stop
+
+        def late():
+            # The server adds one more job after the first hold, just before it stops.
+            host.queue['late'] = 'bash'
+            stop()
+        self.promotion.stop = late
+        host.break_at, host.error = '/site-check', promote.Failed
+        with mock.patch.object(self.promotion, 'restore_database', side_effect=promote.Failed('disk full')):
+            self.assertEqual(self.attempt(), 'incomplete')
+        self.assertEqual((host.ran, host.saved), ([], {'due': 'terrace-held:bash', 'late': 'terrace-held:bash'}))
+        self.assertEqual(self.promotion.journal['heldJobs'], 2)
+        self.assertTrue(self.again(host).recover())
+        self.assertEqual(sorted(host.ran), ['due', 'late'])
+
+    def test_jobs_are_released_after_tidying_up(self):
+        host = self.promotion.host
+        host.units |= {'terrace-backup.timer'}
+        self.assertEqual(self.attempt(), 'promoted')
+        resumed = host.commands.index('systemctl start terrace-backup.timer')
+        self.assertIn('SET tag = substr', host.commands[resumed + 1])
 
     def test_queued_job_runs_once_across_every_way_back(self):
         for step in ('start terrace-backup', 'terrace-backup-restore', 'switch-to-configuration test', 'start terrace-windmill-migrate',
