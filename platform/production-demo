@@ -13,7 +13,7 @@ set -euo pipefail
 web_archive=$(realpath "$1") cms_archive=$(realpath "$2") tfc_source=$(realpath "$3")
 # On a builder short of memory the machines freeze and one can die in the middle of a run.
 available=$(($(sed -n 's/^MemAvailable: *\([0-9]*\) kB$/\1/p' /proc/meminfo) / 1048576))
-((available >= 28)) || { echo "production-demo: $available GiB of memory is available, 28 GiB is needed; try again when the builder is quieter." >&2; exit 75; }
+((available >= 16)) || { echo "production-demo: $available GiB of memory is available, 16 GiB is needed; try again when the builder is quieter." >&2; exit 75; }
 install -d -m 0700 "$4"
 receipts=$(realpath "$4")
 cd "$(dirname "$0")"
