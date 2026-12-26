@@ -2,12 +2,12 @@
   "schemaVersion": 1,
   "production": {
     "app": {
-      "services": ["identity", "website", "websiteGateway"],
+      "services": ["documenso", "identity", "vaultwarden", "website", "websiteGateway", "windmill"],
       "backup": {
         "targets": ["primary"],
-        "postgresql": ["keycloak", "terrace_cms"],
+        "postgresql": ["keycloak", "terrace_cms", "terrace_documenso", "terrace_vaultwarden", "terrace_windmill"],
         "media": ["website"],
-        "files": ["website-outbox"],
+        "files": ["applications-state", "documenso-state", "vaultwarden-release", "vaultwarden-state", "website-outbox", "windmill-bindings", "windmill-state"],
         "headscale": false
       }
     },

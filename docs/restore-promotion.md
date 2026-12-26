@@ -202,12 +202,9 @@ secret into a ticket or chat; the commands below send secret-bearing output to
 files on purpose.
 
 The `app` role is the production profile's app host (PostgreSQL 18, Keycloak, CMS,
-website, gateway nginx). The `relay` role is the Headscale host. Documenso, Windmill
-and Vaultwarden are **not part of the production profile**: it refuses them
-([production profile](production-profile.md#decisions-waiting-on-the-owner)), and
-K3s is off too. Step 18 therefore describes only what the rehearsal does with
-them; a production procedure for them cannot exist until their modules are
-allowed into a profile.
+website, gateway nginx, Documenso, Windmill, Vaultwarden). The `relay` role is the
+Headscale host. K3s is off. The promotion drill of section 5 runs a rehearsal app host
+without the three applications; their restore onto an empty host is step 18.
 
 ### Part A. Decide, then quiesce and fence the original
 
@@ -449,15 +446,19 @@ test ! -L <path> && { test ! -e <path> || test -z "$(ls -A <path>)"; }
 mkdir -p <path> && cp -a /var/lib/terrace-restore/files<path>/. <path>/
 ```
 
-Paths on the production `app` role: `/var/lib/terrace-cms-media` and
-`/var/lib/terrace-cms-outbox`. The website input files are **not** restored from
+Paths on the production `app` role: `/var/lib/terrace-cms-media`,
+`/var/lib/terrace-cms-outbox` and, for the applications, `/var/lib/terrace-applications`,
+`/var/lib/terrace-documenso`, `/var/lib/terrace-windmill`,
+`/var/lib/terrace-windmill-bindings`, `/var/lib/terrace-vaultwarden` and
+`/var/lib/vaultwarden` (the vault's key and attachments: without them it would start
+with a new key). The website input files are **not** restored from
 the backup on production (they are sops templates; the module backs
 `website-inputs` up only when `inputFiles` is null, `platform/website.nix`), and
 `/var/lib/acme` is deliberately not in any backup ([TLS](tls.md#backup-deliberately-excluded)).
 Numeric owners are restored as they were: the CMS and website accounts have static
 IDs 44121 and 44122 for this reason, and they are the only accounts whose numeric
-IDs the repository fixes (`platform/production/app.nix`; Windmill and Vaultwarden
-have a `uid` option, but only on the rehearsal profile). The PostgreSQL directory is
+IDs the repository fixes (`platform/production/app.nix`;
+Windmill and Vaultwarden have a `uid` option). The PostgreSQL directory is
 chowned explicitly in step 12; the Headscale files in step 13 are not. Worked: no error, then
 `test "$(stat -c %U:%a /var/lib/terrace-cms-outbox)" = terrace_cms:700` (the
 rehearsal's `ownership` step also checks the two invitation files are
@@ -694,9 +695,14 @@ shows none of the `terrace-identity-*` units. The independent administrator acce
 it has not been exercised after a restore ("a restore of the Keycloak database after
 any of these commands" is listed as not covered there).
 
-**Step 18. Documenso, Windmill and Vaultwarden: rehearsal behaviour only.** The
-production profile does not run them. On the rehearsal profile, after the restore
-the order is: restore their input and state directories and databases (the same
+**Step 18. Documenso, Windmill and Vaultwarden.** On the production profile their file
+sets come back in step 11 and their databases with the cluster in step 12. When the
+replacement runs the release the backup was made on, `terrace-applications status` says
+"migrated for this release" for each and they start with the production target. Otherwise
+they stay closed until `terrace-applications apply`
+([applications](production-profile.md#applications)).
+
+On the all-services rehearsal profile, after the restore the order is: restore their input and state directories and databases (the same
 steps 9, 11 and 12; they are in the backup set through
 `extraPaths`, `platform/documenso.nix`, `platform/windmill.nix`,
 `platform/vaultwarden.nix`), start PostgreSQL, then the units below
@@ -965,7 +971,7 @@ list every run).
 | 15. `adopt --restored` | "replacement" subtest in `test.nix`, `platform/production/terrace-production.sh` (settings from `base.nix`) | Refused with no reconciled restore; refused for `--new` on a restored replacement; a first restored adoption that fails on nginx (443 taken) names nginx and no timer, and it and its resumed run leave the three backup timers and the sweep timer inactive with their start condition not met, also after a further `systemctl start` of the target and of `terrace-backup.timer`; the identity health timer is active; `status` names both held groups; the resumed adoption succeeds and prints both held groups and their commands; replacement marker gone; the next `push` clears the store's marker | VM rehearsal (synthetic data), app role only, passed at `9664be1` (2026-11-24); unit tests (`tests/platform/test_terrace_production.py`, stub systemctl); relay and lease 5: not exercised anywhere (the rehearsal profile has no adoption gate; `bootstrap_app` starts services directly). **VM drill of this procedure**: both roles: output as documented after the `verify` line; three refusals (no line, FAILED report, no witness); held timers on both roles, the relay's also across a reboot; markers cleared |
 | 16. CMS migration gate | `BOOTSTRAP_APP` in `rehearsal_services.py` (`terrace-cms-migrate.service`); `bootstrap_app` in `scenario.py`; `test.nix` | Rehearsals: the restored database's signature equals the original's, compared before the migration runs (`replacement()` in `rehearsal_services.py`, the signature check before `recoveredBootstrapApplication` in `scenario.py`); afterwards only the protocol assertions run. Production VM check: the whole signature (realm, users, migrations, outbox, applications, roles, media) compared before and after the migration and start, and the replacement runs with the delivered secret | Restored-database signature equals the original's: VM rehearsal (synthetic data) and also on temporary Hetzner hosts once (synthetic data; rehearsal profile). Ledger and signature unchanged across the migration gate: VM rehearsal (synthetic data), production VM check only. A production release pair differing from the original's: not exercised anywhere. **VM drill of this procedure**: app: ledger unchanged, signature equal, sweep by hand succeeds while its timer is held. No erasure replay (none to replay) |
 | 17. Identity | signature in `test.nix` and `app_signature`; `documenso_recovery_access` in `scenario.py`; `platform/identity-restore-test.nix` | Realm ID, admin-events flags, user list equal; 198 protocol assertions with real single sign-on after restore; recovery administrators of the apps authenticate while Keycloak is stopped; issuer and public signing keys continue (separate drill) | VM rehearsal (synthetic data); the 198 assertions after restore also on temporary Hetzner hosts once (synthetic data; rehearsal profile). Real accounts, sessions and tokens after the move, and break-glass after a restore: not exercised anywhere. **VM drill of this procedure**: app: `keycloak.service` active, realm ID, issuer and public signing keys equal, no identity unit failed; no tokens or sessions |
-| 18. Documenso | `BOOTSTRAP_APP`; `documenso_browser('verify')`, `app_signature` in `scenario.py` | Same unsigned and signed PDF, decrypted 2FA data, input hashes, account hash, one completed signing request | VM rehearsal (synthetic data) for the full checks. On temporary Hetzner hosts once: migrated, bootstrapped, started, health-checked only. Production profile: refused, not exercised anywhere |
+| 18. Documenso | `BOOTSTRAP_APP`; `documenso_browser('verify')`, `app_signature` in `scenario.py` | Same unsigned and signed PDF, decrypted 2FA data, input hashes, account hash, one completed signing request | VM rehearsal (synthetic data) for the full checks. On temporary Hetzner hosts once: migrated, bootstrapped, started, health-checked only. Production profile: not exercised yet |
 | 18. Windmill | `WIND_ROLES`, `START_APPLICATIONS`; `windmill_browser('verify')` in `scenario.py` | Restored private variable decrypts, original script, job and result read, a new job runs, role boundaries | VM rehearsal (synthetic data). Hetzner once: role boundary checked, server and worker started, `/api/version` answers and the worker is active; liveness only. The key constraint: nothing changes any key, and no test changes one; location of the key not determined. Production profile: not exercised anywhere |
 | 18. Vaultwarden | `START_APPLICATIONS`; `vault_browser('restore')`, `vault_attachments('verify')` | Same two vault items and attachment bytes decrypt for a retained user device; the server-side copy of master passwords is absent | VM rehearsal (synthetic data). Hetzner once: migrated, started, bootstrap unit run, `/alive` answers; liveness only. Production profile: not exercised anywhere |
 | 19. TLS and CA | `install_runtime` and `INSTALL_INPUT` in `rehearsal_services.py`; CA by store path in `scenario.py`; `platform/production/tls-test.nix`; manual mode in `test.nix` | Rehearsal: operator supplies CA, certificate, key and repository password again, each checked by digest; served chain verifies. Production VMs: manual `tls/*` re-delivered by `push`; ACME state not in the backup and a restored host registers a new account and gets a new certificate from a local test ACME server | Re-supplied by operator tooling: VM rehearsal (synthetic data) and also on temporary Hetzner hosts once (synthetic data; **not restored from backup**). Manual and local-ACME replacement: VM rehearsal (synthetic data). A public CA, real DNS, a real first issuance: not exercised anywhere. **VM drill of this procedure**: both roles, manual mode, `terrace-tls check` exits 0. No ACME |
@@ -1196,7 +1202,7 @@ after the fencing check, the relay's at once.
 | Item | Status | Where |
 | --- | --- | --- |
 | 1. Both roles | Asserted, without peers: `host create --replace`, `rekey`, `push`, step 13 before the first start, a failed `adopt --restored` run again, key hashes and users equal. Left out: Headscale clients (the `--relay-peers` rehearsal has them, on the rehearsal profile) | relay subtests |
-| 2. Commands verbatim | Asserted: section 2's blocks as written (above), with their documented outputs and `status` before and after. Left out: step 18 (refused by the production profile) and the relay's step 2 (the relay is the lost case) | every subtest; the evaluation check and CI test |
+| 2. Commands verbatim | Asserted: section 2's blocks as written (above), with their documented outputs and `status` before and after. Left out: step 18 (the drill's app host does not run the applications) and the relay's step 2 (the relay is the lost case) | every subtest; the evaluation check and CI test |
 | 3. The guards | Refusals asserted: no `RECONCILIATION OK` line, a `RECONCILIATION FAILED` report, no state witness. Left out: acceptance with the media or outbox copy skipped (it would start writers on a half-restored host; the code reads only the line and the witness, section 4) | "app, steps 10 to 14" |
 | 4. A failed restore | Asserted: a damaged snapshot (its own tag) fails step 9, the host stays unadopted, a retry into the directory is refused, the documented clean-up, the chosen snapshot then reconciles. Left out: a retry from `--target secondary` (item 5) | "app, step 9" |
 | 5. Second target | Left out: the production profile requires an `s3:https://` secondary; no S3 endpoint with trusted TLS is built in a VM. `platform/backup-test.nix` restores from a second SFTP target | none |

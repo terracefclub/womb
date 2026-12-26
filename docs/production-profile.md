@@ -14,7 +14,7 @@ already prove ([access relay](access-relay.md), [cloud rehearsal](cloud-rehearsa
 
 | Role | Module | Runs | Public ports |
 | --- | --- | --- | --- |
-| `app` | `platform/production/app.nix` | PostgreSQL 18, Keycloak (identity), CMS and website, the HTTPS gateway (nginx), backup | TCP 22, 443; 80 only with ACME (challenge and redirect, [TLS](tls.md)) |
+| `app` | `platform/production/app.nix` | PostgreSQL 18, Keycloak (identity), CMS and website, Documenso, Windmill, Vaultwarden, the HTTPS gateway (nginx), backup | TCP 22, 443; 80 only with ACME (challenge and redirect, [TLS](tls.md)) |
 | `relay` | `platform/production/relay.nix` | Headscale with embedded DERP behind nginx, backup | TCP 22, 80 (HTTPS redirect; with ACME also the challenge), 443; UDP 3478 |
 
 Alternatives considered:
@@ -31,18 +31,8 @@ Alternatives considered:
 
 These are stated, not decided, by this profile.
 
-1. **Documenso, Windmill and Vaultwarden: deferred pending owner sign-off.**
-   They are accepted scope (kept services). The production profile refuses them
-   today because the runbook requires measuring the combined stack before adding
-   each one (6.22) and because their inputs are not yet rendered from secrets.
-   Prerequisites per service: render its input file (`secrets.json`,
-   `bootstrap.json`, `input.json`) as a sops template from the inventoried
-   secrets ([secrets](secrets.md#inventory)); add its OIDC client to the realm
-   template; add its database to the backup; a VM proof. Memory ceilings each
-   adds, from the existing modules' `MemoryMax`: Documenso 2304 MiB, Windmill
-   4096 MiB (server and worker, 2048 MiB each), Vaultwarden 512 MiB; under the
-   25 percent rule each MiB of ceiling needs 1.33 MiB of host memory (all three
-   together: 6912 MiB more ceiling, 9216 MiB more host memory).
+1. **Documenso, Windmill and Vaultwarden: decided on 2026-12-25, included.** They
+   are part of the profile as the Nix builds ([applications](#applications)).
 2. **K3s.** Production does **not import** the single-node K3s module at all
    (`single-node.nix`/`hetzner.nix` are bypassed, not disabled with an option),
    and the profile asserts `services.k3s.enable` is false. Reasons: no workload
@@ -57,11 +47,12 @@ These are stated, not decided, by this profile.
    sudo), which gives per-person attribution at the cost of more accounts to
    manage. The choice is open.
 4. **Instance size.** The app writers' memory ceilings are PostgreSQL 1024 MiB,
-   Keycloak 2048 MiB, CMS 2048 MiB, website 768 MiB, nginx 256 MiB and the
-   backup job 768 MiB: 6912 MiB. With at least 25 percent free (runbook 6.22),
-   the host needs 6912 / 0.75 = 9216 MiB (9 GiB). The relay's ceilings are
-   Headscale 512 MiB, nginx 256 MiB and backup 768 MiB: 1536 MiB, so 2048 MiB.
-   No size is recommended here (G-9).
+   Keycloak 2048 MiB, CMS 2048 MiB, website 768 MiB, nginx 256 MiB, the backup job
+   768 MiB, Documenso 2304 MiB, Windmill 4096 MiB (server and worker, 2048 MiB
+   each) and Vaultwarden 512 MiB: 13824 MiB. With at least 25 percent free (runbook
+   6.22), the host needs 18432 MiB (18 GiB). A rehearsal without the applications
+   needs 9216 MiB. The relay's ceilings are Headscale 512 MiB, nginx 256 MiB and
+   backup 768 MiB: 1536 MiB, so 2048 MiB.
 
 ## What the profile requires
 
@@ -85,6 +76,9 @@ Optional, with defaults:
 | Option (`terrace.production.*`) | Role | Meaning |
 | --- | --- | --- |
 | `deploy.trustedKeys` | both | the build machine's **public** Nix signing keys for the opt-in deploy path ([host updates](host-updates.md#15-the-deploy-path-option-1-of-u0-opt-in)); default `[]`, which leaves the host's Nix settings unchanged (only root trusted, signatures required): a copy as `operator` of an unsigned or foreign-signed closure is refused (paths signed by the nixpkgs cache key, which Nix trusts by default, are accepted; root, and so `operator` through `sudo`, can still import anything), and `terrace-production activate` refuses everything. A deploy key may not be one of the keys Nix trusts by default. Set it in the module a host is **installed** with, or its first update has no path. It is one way to settle owner decision U0, which the owner has not taken |
+| `app.applications.documentsHostname`, `.automationHostname`, `.vaultHostname` | app | public names of Documenso, Windmill and Vaultwarden; default `documents.`, `automation.` and `vault.` before `app.webHostname`, beside `cms.` and `id.` in the [website scheme](website-environments.md) |
+| `app.applications.enable` | app | the three applications; always on for `instance = "production"` (turning it off there is refused), off by default for a rehearsal, which needs half the memory without them |
+| `diskGiB` | both | smallest disk `terrace-production adopt` accepts; none by default |
 | `wombRevision` | both | the Womb commit built, recorded in the system manifest; `production-config.nix` sets it from its `wombRevision` argument; default `null` |
 | `app.releaseMigrations` | app | the release's CMS migration list, recorded in the manifest; default the pin's list when the host runs the pinned revision, otherwise `null` (`activate` and `rollback` then refuse any release change on a migrated database) |
 
@@ -206,9 +200,59 @@ here changes them. Recorded in the [backlog](backlog.md).
   `sops-install-secrets` and `terrace-production-boot`); no boot target pulls a
   unit through `wants`/`requires`; the units wanted by
   `terrace-production.target` are exactly the writers and their timers.
-- **Scope and capacity**: K3s, Documenso, Windmill, Vaultwarden and the demos
-  off; static CMS and website ids (44121, 44122); the writers' ceilings within
+- **Applications**: Documenso, Windmill and Vaultwarden on, together, and only
+  as the Nix builds; their inputs composed in memory, never read from disk;
+  exactly the three known containers, without capabilities, read-only and with a
+  memory limit, listening on loopback; podman without an API socket and with
+  container configuration in memory (it contains the environment, so secrets);
+  on the container bridge only the mail port, where nothing listens.
+- **Size on the host**: `terrace-production adopt` refuses a server with less memory
+  than `memoryMiB` or a smaller disk than `diskGiB`, before anything starts.
+- **Scope and capacity**: K3s and the demos off, no other container or VM
+  daemon; static CMS and website ids (44121, 44122); the writers' ceilings within
   75 percent of `memoryMiB`.
+
+## Applications
+
+`platform/production/applications.nix` runs [Documenso](documenso-host.md),
+[Windmill](windmill-host.md) and Vaultwarden beside the website. Everyone signs in
+through the host's Keycloak; the realm template registers one client for each.
+
+**Secrets.** The host needs the secrets feature `applications` (`terrace-secrets
+host create app --role app --feature applications`; [inventory](secrets.md#inventory)).
+At boot `terrace-application-inputs.service` composes the file each application reads
+in `/run/terrace-application-inputs`, in memory. No operator edits those files, and
+the backup leaves them out: the encrypted store is their source.
+
+**Who may use them** is one secret, `applications/people`, a JSON list:
+
+```json
+[{"email": "person@example.org", "name": "Person Name", "documents": "admin", "automation": "operator", "vault": true}]
+```
+
+`documents` is `admin`, `user` or `none`; `automation` is `admin`, `operator` or
+`none` (at least one `admin`, at most ten people); `vault` is `true` or `false`. A
+person removed from the list is disabled in each application at the next `apply`; their
+data stays.
+
+**Release step.** Like the CMS, each application stays off until its database has
+been migrated for exactly the release the host runs. `sudo terrace-applications apply`
+migrates and starts them. Run it after the first adoption, after a push that changed one of
+their secrets or the list of people, and after an update that changed one of
+their releases. Until then the service is skipped, not failed, and its address
+answers with an error. `terrace-applications status` says which are open.
+
+Windmill also ties each person to one Keycloak account. After those people have a verified
+account: `terrace-windmill-bindings propose`, check the list, `terrace-windmill-bindings
+approve DIGEST`, `terrace-applications apply windmill`. The approved list is in the backup.
+Adding a person to Windmill therefore takes it offline from the `apply` until that approval.
+
+**Going back.** `terrace-production rollback` returns to the previous release's
+services. If the newer release changed an application's database, `apply` refuses to open the
+older one on it (each release checks the database's list of migrations): restore the backup
+taken before the update.
+
+**Mail.** No mail relay exists on the host, so Documenso cannot send mail.
 
 ## Boot gate: adopt before writers start
 
@@ -345,7 +389,8 @@ alerts ([host monitoring](monitor-host.md)); it is off by default.
    revision mismatch still fails through the module's gate, `requireMigration`,
    which both services carry: the website's was added on 2026-11-25, see
    [host updates](host-updates.md), H7).
-6. `terrace-backup init primary`. The first scheduled backup before this step
+6. `terrace-applications apply`, then the Windmill approval ([applications](#applications)).
+7. `terrace-backup init primary`. The first scheduled backup before this step
    fails visibly (`systemctl --failed`); after it, backups succeed.
 
 **Gap, not implemented here:** the Rescue installer (`infra/nixos/rescue_install.py`,
@@ -365,8 +410,8 @@ follows the steps above (its installer stand-in stages the host key only).
    key; `push` (which marks the host as a replacement).
 3. On the replacement (not adopted, so nothing writes):
    `terrace-backup-restore --target primary --snapshot <id> --dest /var/lib/terrace-restore`
-   must print `RECONCILIATION OK`. Copy the restored media and outbox
-   directories (`<dest>/files/<path>`) into place, and the PostgreSQL data
+   must print `RECONCILIATION OK`. Copy every restored file set
+   (`<dest>/files/<path>`: media, outbox and the applications' files) into place, and the PostgreSQL data
    directory (`<dest>/pgdata`) into the cluster's data directory
    (`services.postgresql.dataDir`, `/var/lib/postgresql/18` today), owned by
    `postgres`. The all-services rehearsal's `fresh_restore`
@@ -427,7 +472,7 @@ secrets store; neither belongs in this public repository.
   networking.hostName = "app";
   terrace.production = {
     instance = "production";
-    memoryMiB = 15360;
+    memoryMiB = 20480;
     operatorKeys = ["ssh-ed25519 AAAA... operator"];
     escrowRecipient = "age1...";
     app = {
@@ -595,6 +640,5 @@ their VM proof: [identity administration](identity-admin.md) (G-15, G-39, G-40).
 | Alerting and log retention | G-23 | Delivery channel, external probe, certificate and backup-age alerts that reach a person, a tested failing check |
 | Production sizing | G-9 | Owner decision (above) |
 | Installer stages the ciphertext | G-11 | `rescue_install.py` change and a lease rehearsal (above) |
-| Documenso, Windmill, Vaultwarden in production | 6.18-6.20, 6.22 | Owner sign-off, then the prerequisites above, one at a time |
 | Restore promotion on real data | G-22 | Owner-approved procedure based on the rehearsed sequence |
 | K3s datastore backup | G-21 | Only if a workload is added |

@@ -291,6 +291,10 @@ class StoreTest(Fixture):
         self.assertIn("app: 10 secrets encrypted to exactly", self.ok("check", "app"))
         self.assertFalse([name for name in self.plaintext() if name.startswith("tls/")])
         self.assertEqual((self.store / "hosts" / "app" / "features").read_text(), "acme-tls\n")
+        # A replacement keeps the features: the stored secrets are theirs.
+        self.ok("host", "create", "app", "--role", "app", "--stage", str(self.root / "stage-2"), "--replace")
+        self.ok("rekey", "app")
+        self.assertIn("app: 10 secrets encrypted to exactly", self.ok("check", "app"))
 
     def test_formats(self):
         entries = tool.inventory()

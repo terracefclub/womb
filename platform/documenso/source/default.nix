@@ -96,7 +96,7 @@ let
             --replace-fail \
               '            fs_1.default.rmdirSync(path, { recursive: true });' \
               $'            if (!fs_1.default.lstatSync(path).isDirectory()) {\n                throw new Error("Expected a directory");\n            }\n            fs_1.default.rmSync(path, { recursive: true });'
-          node ${../../../tests/platform/test_documenso_generator.cjs} node_modules/zod-prisma-types/dist/classes/directoryHelper.js
+          node ${./checks/test_documenso_generator.cjs} node_modules/zod-prisma-types/dist/classes/directoryHelper.js
           rm -rf node_modules/@img/sharp-{libvips-,}linux-x64
           (
             cd node_modules/sharp
@@ -233,7 +233,7 @@ let
       printf '%s\n' '{"type":"module"}' > mail/package.json
       ln -s ${app}/node_modules mail/node_modules
       timeout 15 ${node} mail/check.mjs
-      ${node} ${../../../tests/platform/test_documenso_zod_bounds.cjs} ${app}
+      ${node} ${./checks/test_documenso_zod_bounds.cjs} ${app}
       # The local job provider is Terrace's default. Still run the optional queue.
       mkdir queue
       cp ${./check-bullmq.mjs} queue/check.mjs

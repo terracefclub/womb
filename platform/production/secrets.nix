@@ -26,9 +26,9 @@ in {
       description = "Host copy of the encrypted store (never the Nix store); written by `terrace-secrets install`.";
     };
     features = lib.mkOption {
-      type = lib.types.listOf (lib.types.enum ["secondary-backup" "acme-tls"]);
+      type = lib.types.listOf (lib.types.enum ["secondary-backup" "acme-tls" "applications"]);
       default = [];
-      description = "Inventory features of this host (set by the role modules): `secondary-backup` adds its secrets, `acme-tls` omits tls/*.";
+      description = "Inventory features of this host (set by the role modules): `secondary-backup` adds its secrets, `acme-tls` omits tls/*, `applications` adds those of Documenso, Windmill and Vaultwarden.";
     };
     required = lib.mkOption {
       type = lib.types.listOf lib.types.str;
