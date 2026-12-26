@@ -1,7 +1,8 @@
 # One root per deployed service, taken from the platform's locked nixpkgs and
 # the same recipes the modules use. Input of tools/service-scan.py.
 # Windmill and Documenso have their own source audits. The Vaultwarden web vault
-# is static files with no runtime closure, so a closure scan cannot cover it.
+# is static files with no runtime closure: tools/service-scan.py scans the npm
+# lockfile of its source instead (tools/webvault-audit.py).
 # beforeRewrite gives each root without platform/security-fixes: a rewritten
 # store path carries no version, so the audit reads versions from the original.
 {beforeRewrite ? false}: let
@@ -42,6 +43,7 @@ in {
   node = fixed pkgs.nodejs_24;
   headscale = import ../platform/headscale-package.nix {inherit pkgs;};
   vaultwarden = fixed vaultwarden.server;
+  webvault = import ../platform/vaultwarden/web-source.nix;
   # The package the unit runs, with the configured components' dependencies.
   home-assistant = fixed demos.home-assistant.finalPackage;
   # The Frigate module rebuilds nginx with extra modules.

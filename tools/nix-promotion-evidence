@@ -62,7 +62,7 @@ def rehearsed(run, checkout):
 def verdict(name, path, artifacts):
     value = json.loads(path.read_text())
     if name == 'vaultwarden':
-        # tools/service-scan-ci judges the server. The web vault is static files, which it cannot judge.
+        # The server's verdict. The web vault has its own ('webvault'), which promotion does not read.
         value = value['vaultwarden']
     require(value['passed'] is True, f'the release gate did not pass for {name}')
     datetime.date.fromisoformat(value['evaluated'])
