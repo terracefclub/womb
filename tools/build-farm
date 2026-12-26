@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<'USAGE'
-usage: tools/build-farm [--lock PATH] [--min-free-gb N] [--keep] [--env NAME=VALUE]... USER@HOST -- COMMAND...
+usage: tools/build-farm [--lock PATH] [--min-free-gb N] [--keep] [--eval-only] [--env NAME=VALUE]... USER@HOST -- COMMAND...
        tools/build-farm [--lock PATH] --status USER@HOST...
 BUILD_FARM_SSH sets the ssh program and options (default: ssh).
 USAGE
@@ -12,7 +12,7 @@ USAGE
 }
 
 read -r -a remote_ssh <<<"${BUILD_FARM_SSH:-ssh}"
-lock="" min_free=100 keep=0 status=0
+lock="" min_free=100 keep=0 status=0 eval_only=0
 assignments=()
 while (($#)); do
   case $1 in
@@ -20,6 +20,7 @@ while (($#)); do
     --min-free-gb) min_free=${2:-}; shift 2 || usage ;;
     --env) [[ ${2:-} =~ ^[A-Z][A-Z0-9_]*= ]] || usage; assignments+=("$2"); shift 2 ;;
     --keep) keep=1; shift ;;
+    --eval-only) eval_only=1; shift ;;
     --status) status=1; shift ;;
     -h | --help) usage ;;
     -*) usage ;;
@@ -36,9 +37,10 @@ if ((status)); then
     [[ $host =~ $host_pattern ]] || usage
     printf '%s: ' "$host"
     "${remote_ssh[@]}" "$host" bash -s -- "$(printf '%q' "$lock")" <<'REMOTE' || echo unreachable
-printf 'cores=%s load=%s free_home=%s free_nix=%s kvm=%s nix=%s\n' "$(nproc)" "$(cut -d' ' -f1 /proc/loadavg)" \
+printf 'cores=%s load=%s free_home=%s free_nix=%s kvm=%s nix=%s vm_jobs=%s\n' "$(nproc)" "$(cut -d' ' -f1 /proc/loadavg)" \
   "$(df -BG --output=avail "$HOME" | tail -1 | tr -d ' ')" "$(df -BG --output=avail /nix | tail -1 | tr -d ' ')" \
-  "$([[ -w /dev/kvm ]] && echo yes || echo no)" "$(command -v nix >/dev/null && echo yes || echo no)"
+  "$([[ -w /dev/kvm ]] && echo yes || echo no)" "$(command -v nix >/dev/null && echo yes || echo no)" \
+  "$([[ " $(nix config show system-features 2>/dev/null) " == *' kvm '* ]] && echo yes || echo no)"
 # Who holds the check lock and who is queued on it, in kernel queue order. No
 # command lines: another job's arguments may be private.
 lock=${1:-$HOME/.terrace-build.lock}
@@ -72,6 +74,11 @@ fi
 host=$1
 shift 2
 [[ $host =~ $host_pattern ]] || usage
+# Only an evaluation: other commands (platform/run-check among them) pass their own build flags.
+if ((eval_only)) && ! [[ $1 == nix && ${2:-} == eval ]]; then
+  echo 'build-farm: --eval-only runs `nix eval` commands only.' >&2
+  exit 2
+fi
 root=$(git rev-parse --show-toplevel)
 if [[ -n $(git -C "$root" status --porcelain) ]]; then
   echo 'build-farm: commit or remove local changes first; only commits are sent.' >&2
@@ -81,8 +88,14 @@ sha=$(git -C "$root" rev-parse HEAD)
 # One directory per invocation, so concurrent runs never share or remove each other's checkout.
 dir="terrace-work/farm-${sha:0:12}-$$-$RANDOM"
 
-"${remote_ssh[@]}" "$host" bash -s -- "$dir" "$min_free" <<'REMOTE'
+"${remote_ssh[@]}" "$host" bash -s -- "$dir" "$min_free" "$eval_only" <<'REMOTE'
 set -euo pipefail
+# A host's owner takes it out of VM and heavy work by leaving kvm out of its Nix system-features.
+if (($3 == 0)) && [[ " $(nix config show system-features 2>/dev/null || true) " != *' kvm '* ]]; then
+  echo "build-farm: $(hostname) does not offer kvm in its Nix system-features, so VM and heavy jobs are not run there." >&2
+  echo 'build-farm: use a builder that does, or --eval-only for a light evaluation.' >&2
+  exit 69
+fi
 for path in "$HOME" /nix; do
   [[ -d $path ]] || continue
   free=$(df -BG --output=avail "$path" | tail -1 | tr -dc 0-9)
@@ -122,9 +135,16 @@ REMOTE
   for assignment in "${assignments[@]+"${assignments[@]}"}"; do
     printf 'export %q\n' "$assignment"
   done
+  # Evaluation only: nothing may be built here or elsewhere, and the run ends within 30 minutes.
+  ((eval_only)) && printf 'export NIX_CONFIG=%q\n' $'max-jobs = 0\nbuilders ='
   printf 'echo "build-farm: $(hostname) running %s" >&2\n' "${sha:0:12}"
   # Server builders may have no python3 (run-check needs it): borrow the one from the pinned nixpkgs.
-  printf 'if ! command -v python3 >/dev/null && [[ -f platform/flake.nix ]]; then run=(nix shell --inputs-from ./platform nixpkgs#python3 --command); else run=(); fi\n'
+  if ((eval_only)); then
+    printf 'run=()\n'
+  else
+    printf 'if ! command -v python3 >/dev/null && [[ -f platform/flake.nix ]]; then run=(nix shell --inputs-from ./platform nixpkgs#python3 --command); else run=(); fi\n'
+  fi
+  ((eval_only)) && printf 'timeout --kill-after=30 1800 '
   printf '"${run[@]+"${run[@]}"}" '
   printf '%q ' "$@"
   printf '</dev/null\n'

@@ -40,6 +40,97 @@ class FunctionalFixtureTests(unittest.TestCase):
             fixture.request_fact("download signed", 12.0, response)
         self.assertEqual(len(fixture.request_diagnostics), 12)
 
+    def chosen(self, lost, error=None):
+        """A page that loses the first `lost` choices, as one that is not ready does."""
+        timeout = type("TimeoutError", (Exception,), {"__module__": "playwright._impl._errors"})
+        choices, filters = [], []
+
+        class Upload:
+            def set_input_files(self, files):
+                if files:
+                    choices.append(files)
+
+        class Page:
+            @contextlib.contextmanager
+            def expect_request(self, matches, timeout=None):
+                filters.append(matches)
+                yield
+                if error:
+                    raise error
+                if len(choices) <= lost:
+                    raise expired()
+
+        expired = timeout
+        with contextlib.redirect_stderr(io.StringIO()) as output:
+            try:
+                result = fixture.choose_until_sent(Page(), Upload(), {"name": "x.pdf"})
+            except Exception as failure:
+                result = type(failure).__name__
+        return result, len(choices), output.getvalue().count("choosing again"), filters[0]
+
+    def test_a_lost_upload_choice_is_made_again_until_the_request_leaves(self):
+        for lost in (0, 1, 5):
+            with self.subTest(lost=lost):
+                self.assertEqual(self.chosen(lost)[:3], (lost + 1, lost + 1, lost))
+
+    def test_upload_retries_end_and_other_errors_are_not_retried(self):
+        self.assertEqual(self.chosen(6)[:3], ("TimeoutError", 6, 5))
+        self.assertEqual(self.chosen(0, ValueError())[:3], ("ValueError", 1, 0))
+
+    def test_only_an_upload_request_counts(self):
+        matches = self.chosen(0)[3]
+        base = "https://documents.terrace.invalid"
+        self.assertTrue(matches(SimpleNamespace(method="POST", url=base + "/api/trpc/envelope.create")))
+        self.assertFalse(matches(SimpleNamespace(method="GET", url=base + "/api/trpc/envelope.create")))
+        self.assertFalse(matches(SimpleNamespace(method="POST", url=base + "/api/auth/session")))
+
+    def sign_in(self, at_load, later, lost):
+        """A page whose session request comes at load, later or never, and that loses the first clicks."""
+        timeout = type("TimeoutError", (Exception,), {"__module__": "playwright._impl._errors"})
+        base = "https://documents.terrace.invalid"
+        session = SimpleNamespace(method="GET", url=base + "/api/auth/session-json")
+        authorise = SimpleNamespace(method="POST", url=base + "/api/auth/oauth/authorize/oidc")
+        clicks, handlers = [], []
+
+        class Page:
+            def on(self, _, handler):
+                handlers.append(handler)
+
+            def goto(self, _):
+                if at_load:
+                    handlers[0](session)
+
+            @contextlib.contextmanager
+            def expect_request(self, matches, timeout=None):
+                yield
+                sent = [session] if later else []
+                if len(clicks) > lost:
+                    sent.append(authorise)
+                if not any(matches(request) for request in sent):
+                    raise expired()
+
+            def get_by_role(self, *_, **__):
+                return SimpleNamespace(click=lambda: clicks.append(1), wait_for=lambda: None)
+
+        expired = timeout
+        with contextlib.redirect_stderr(io.StringIO()) as output:
+            try:
+                fixture.open_sign_in(Page(), 2)[1]()
+            except timeout:
+                return len(clicks), "gave up"
+        return len(clicks), output.getvalue().splitlines()[-1]
+
+    def test_sign_in_waits_for_an_active_page_and_logs_which_click_was_sent(self):
+        self.assertEqual(self.sign_in(True, False, 0), (1, "Documenso sign-in 2: page active at load; click 1 sent."))
+        clicks, line = self.sign_in(False, True, 0)
+        self.assertEqual(clicks, 1)
+        self.assertRegex(line, r"page active [0-9]+ ms after load; click 1 sent\.$")
+
+    def test_a_lost_sign_in_click_is_repeated_only_until_the_request_leaves(self):
+        # The page's own session request must not pass for a click.
+        self.assertEqual(self.sign_in(False, False, 2), (3, "Documenso sign-in 2: page active not seen; click 3 sent."))
+        self.assertEqual(self.sign_in(False, True, 6), (6, "gave up"))
+
     def test_totp_rfc6238_six_digit_vector(self):
         with patch.object(fixture.time, "time", return_value=45):
             self.assertEqual(fixture.totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"), "287082")  # RFC 6238 SHA-1 vector, step 1
@@ -265,7 +356,7 @@ class FunctionalFixtureTests(unittest.TestCase):
         api = SimpleNamespace(sync_playwright=lambda: engine)
         def fail_click():
             handlers = dict((call.args[0], call.args[1]) for call in page.on.call_args_list)
-            self.assertEqual(set(handlers), {"pageerror", "requestfailed", "response"})
+            self.assertEqual(set(handlers), {"pageerror", "request", "requestfailed", "response"})
             handlers["pageerror"](Exception("PRIVATE_CALLBACK_TOKEN"))
             handlers["requestfailed"](SimpleNamespace(url="https://PRIVATE_CALLBACK_TOKEN"))
             handlers["response"](SimpleNamespace(url="https://documents.terrace.invalid/api/auth/opaque?PRIVATE_CALLBACK_TOKEN", status=503, request=SimpleNamespace(resource_type="fetch")))

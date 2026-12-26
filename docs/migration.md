@@ -36,6 +36,8 @@ choices, and branches into a Google Sheets update and an email containing a
 QuickBooks payment link. Preserve the sheet schema/ownership, service-account
 permissions and downstream contracts.
 
+What can move out of the hosted Windmill and Documenso, and how: [hosted import](hosted-import.md), tested on made-up exports only.
+
 The [opt-in roster step](membership-roster.md) can reconcile a repeated or interrupted Sheets write using the Documenso document ID. The live flow still needs contract verification and cutover.
 
 Use synthetic identities and an email sink to test:

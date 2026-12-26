@@ -6,12 +6,16 @@ service's file in platform/vulnerability-exceptions/: every Critical or High
 finding needs its own unexpired exception, and an entry that no longer matches
 anything fails too. Lower severities are reported in the audit and do not block.
 
-With --base, services that fail are scanned again in that checkout with the same
+With --base, a service whose closure inputs and exception file are the base's is
+not scanned: under one database it cannot differ. All are scanned if the scan
+tooling, the platform lock or platform/security-fixes differ. Services that fail
+are scanned again in that checkout with the same
 tools and database, and the run fails only for what the change introduced. What
 blocks the base as well is left to the scan of trunk (docs/service-inventory.md).
 """
 import argparse
 import datetime
+import hashlib
 import json
 from pathlib import Path
 import runpy
@@ -29,6 +33,44 @@ UNVERSIONED = {
     "frigate": ["coco_91cl_bkgr.txt", "expand-response-params", "ssdlite_mobiledet_coco_qat_postprocess.tflite",
                 "ssdlite_mobiledet_coco_qat_postprocess_edgetpu.tflite", "strip.sh"],
 }
+
+
+# What decides how a closure is built or judged, beyond the closure's own inputs.
+# A difference in any of these scans every service.
+SHARED_INPUTS = (".github/workflows/services.yml", "platform/flake.lock", "platform/security-fixes",
+                 "tools/closure-release-gate.py", "tools/closure-sbom-audit.py", "tools/closure-scanner.nix",
+                 "tools/nix-runtime-closure", "tools/service-closures.nix", "tools/service-scan-ci",
+                 "tools/service-scan.py")
+
+
+def contents(path):
+    """Digests of a file or of every file under a directory; empty when absent."""
+    files = sorted(path.rglob("*")) if path.is_dir() else [path]
+    return {str(file.relative_to(path)): hashlib.sha256(file.read_bytes()).hexdigest()
+            for file in files if file.is_file()}
+
+
+def closure_inputs(root):
+    """Each service's store path before security rewrites, evaluated without building."""
+    expression = (f"builtins.mapAttrs (_: toString) (import {root}/tools/service-closures.nix "
+                  "{ beforeRewrite = true; })")
+    result = subprocess.run(["nix", "eval", "--impure", "--json", "--option", "allow-import-from-derivation",
+                             "false", "--expr", expression], check=True, capture_output=True, text=True)
+    return json.loads(result.stdout)
+
+
+def unchanged(base, names, evaluate_inputs=closure_inputs, root=ROOT):
+    """The services this change cannot have altered, judged from inputs alone."""
+    if any(contents(base / path) != contents(root / path) for path in SHARED_INPUTS):
+        return set()
+    try:
+        head, before = evaluate_inputs(root), evaluate_inputs(base)
+    except (ValueError, subprocess.SubprocessError):
+        return set()
+    exceptions = Path("platform/vulnerability-exceptions")
+    return {name for name in names
+            if name in head and head[name] == before.get(name)
+            and contents(root / exceptions / f"{name}.json") == contents(base / exceptions / f"{name}.json")}
 
 
 def evaluate(service, directory, today, exceptions=EXCEPTIONS):
@@ -132,6 +174,7 @@ def audit(service, args):
     code = subprocess.run([sys.executable, "-B", str(ROOT / "tools/closure-sbom-audit.py"),
                            "--tools", str(args.tools), "--closure", root,
                            "--db-archive", str(args.db_archive), "--db-sha256", args.db_sha256,
+                           "--db-dir", str(args.output / ".scan-db"),
                            "--output", str(directory), *rewrite,
                            *(f"--unversioned={name}" for name in UNVERSIONED.get(service, ()))],
                           stdout=subprocess.DEVNULL).returncode
@@ -159,6 +202,11 @@ def main():
     args.output = args.output.absolute()
     args.output.mkdir(mode=0o700)
     (args.output / "roots").mkdir()
+    if args.base:
+        skipped = unchanged(args.base.absolute(), names)
+        names = [name for name in names if name not in skipped]
+        print(f"scanning {len(names)}; same inputs as the base, not scanned: "
+              + (" ".join(sorted(skipped)) or "none"), flush=True)
     summary, failed, incomplete = {}, False, False
     for service in names:
         try:

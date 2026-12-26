@@ -339,7 +339,8 @@ The public CE native audit API is a no-op. The Terrace handler writes its own
 [sign-in audit](#sign-in-audit). Promotion requires passing upgrade and first
 install runs on the exact source-built image and the independent release
 security checks. The upstream CE comparison has its
-own separate result. Production continues to use the existing pin.
+own separate result. The [production profile](production-profile.md#applications)
+uses the source build; no production server exists.
 
 ### First install, bindings and sign-in audit for the source build
 
@@ -737,6 +738,7 @@ Python 3.12, read what it already records, without changing anything:
 look for script locks starting `# py: 3.13`. Upstream gives new instances 3.13,
 and a stored value outranks the image's `INSTANCE_PYTHON_VERSION`. If either
 shows 3.13, set the instance to 3.12 and lock those scripts again first.
+[`terrace-promote`](nix-promotion.md) checks both and refuses until it is done.
 
 ### Managed Python runtime
 

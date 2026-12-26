@@ -35,22 +35,32 @@
   # Free-form firewall, SSH and sudo configuration may come only from NixOS's own modules.
   # Identified by the pinned nixpkgs store path, not by a path substring a private module could imitate.
   foreignDefinitions = option: lib.filter (definition: !(lib.hasPrefix "${toString pkgs.path}/nixos/modules/" (toString definition.file))) option.definitionsWithLocations;
-  foreignConfig = lib.concatMap foreignDefinitions [
-    options.networking.firewall.extraCommands
-    options.networking.firewall.extraStopCommands
-    options.networking.firewall.extraInputRules
-    options.networking.nftables.tables
-    options.networking.nftables.ruleset
-    options.services.openssh.extraConfig
-    options.security.sudo.extraConfig
-    options.security.polkit.extraConfig
-    options.services.nginx.appendHttpConfig
-    options.services.nginx.commonHttpConfig
-    options.services.nginx.appendConfig
-    options.services.nginx.streamConfig
-    options.services.nginx.defaultListen
-    options.services.nginx.defaultListenAddresses
-  ];
+  # Windmill's and Vaultwarden's own rules only take away: each account may reach nothing but this host.
+  egressRules = map toString (lib.optionals applications [../windmill.nix ../vaultwarden.nix]);
+  foreignConfig =
+    lib.concatMap (option: lib.filter (definition: !(builtins.elem (toString definition.file) egressRules)) (foreignDefinitions option)) [
+      options.networking.firewall.extraCommands
+      options.networking.firewall.extraStopCommands
+    ]
+    ++ lib.concatMap foreignDefinitions [
+      options.networking.firewall.extraInputRules
+      options.networking.nftables.tables
+      options.networking.nftables.ruleset
+      options.services.openssh.extraConfig
+      options.security.sudo.extraConfig
+      options.security.polkit.extraConfig
+      options.services.nginx.appendHttpConfig
+      options.services.nginx.commonHttpConfig
+      options.services.nginx.appendConfig
+      options.services.nginx.streamConfig
+      options.services.nginx.defaultListen
+      options.services.nginx.defaultListenAddresses
+    ];
+  # The app role's Documenso, Windmill and Vaultwarden (applications.nix). Documenso and Windmill run in podman.
+  applications = lib.attrByPath ["app" "applications" "enable"] false cfg;
+  refusedDaemons = lib.subtractLists (lib.optionals applications ["podman" "containers"]) cfg.forbiddenDaemons;
+  # Only Documenso's container may reach the local mail port; nothing listens there on a production host.
+  firewallInterfaces = lib.filterAttrs (_: rule: rule != {}) (lib.mapAttrs (_: rule: lib.filterAttrs (_: ports: ports != []) {inherit (rule) allowedTCPPorts allowedUDPPorts allowedTCPPortRanges allowedUDPPortRanges;}) config.networking.firewall.interfaces);
   credentialSetters = lib.concatLists (lib.mapAttrsToList (unit: service:
     map (key: "${unit}:${key}") (lib.filter (key: service.serviceConfig ? ${key} && !(key == "ImportCredential" && importingUnits.${unit} or null == service.serviceConfig.ImportCredential)) ["SetCredential" "SetCredentialEncrypted" "ImportCredential"]))
   config.systemd.services);
@@ -100,6 +110,8 @@
     lib.mapAttrsToList (name: _: "${unit}:${name}") (lib.filterAttrs (name: value:
       value
       != null
+      # A switch such as DISABLE_ADMIN_TOKEN=false is no secret.
+      && !(builtins.elem value [true false "true" "false"])
       && (secretLike name || lib.hasInfix "<SOPS:" (toString value)))
     service.environment)
     ++ map (assignment: "${unit}:${assignment}") (lib.filter (assignment: secretLike (builtins.head (lib.splitString "=" assignment)) || lib.hasInfix "<SOPS:" assignment) (rawEnvironment service)))
@@ -148,6 +160,10 @@
         busy=(${lib.escapeShellArgs (["terrace-switch" "terrace-backup" "terrace-backup-check"] ++ lib.optionals (cfg.role == "app") ["terrace-cms-migrate" "terrace-cms-sweep"])})
         quiesce=(${lib.escapeShellArgs (lib.optionals (cfg.role == "app") ["terrace-cms" "terrace-web"])})
         cms_marker=${lib.escapeShellArg (lib.optionalString (cfg.role == "app") "/var/lib/terrace-cms/migrated-revision")}
+        memory_mib=${toString cfg.memoryMiB}
+        disk_gib=${toString cfg.diskGiB}
+        meminfo=/proc/meminfo
+        state_root=/var/lib
         store_dir=${builtins.storeDir}
         profile=/nix/var/nix/profiles/system
         current_system=/run/current-system
@@ -180,7 +196,12 @@ in {
     };
     memoryMiB = lib.mkOption {
       type = lib.types.ints.positive;
-      description = "Required: host memory in MiB. The writers' MemoryMax ceilings must fit inside it.";
+      description = "Required: host memory in MiB. The writers' MemoryMax ceilings must fit inside it, and `terrace-production adopt` refuses a server that has less.";
+    };
+    diskGiB = lib.mkOption {
+      type = lib.types.ints.unsigned;
+      default = 0;
+      description = "Smallest disk in GiB that `terrace-production adopt` accepts. The app role sets its measured minimum in production.";
     };
     rehearsalHarness = lib.mkOption {
       type = lib.types.bool;
@@ -214,7 +235,7 @@ in {
       readOnly = true;
       internal = true;
       default = ["docker" "podman" "libvirtd" "containers" "incus" "cri-o" "waydroid"];
-      description = "virtualisation.<name> daemons a production host never runs; shared with the evaluation check.";
+      description = "virtualisation.<name> daemons a production host never runs, except podman for the applications; shared with the evaluation check.";
     };
     adoptStabilitySeconds = lib.mkOption {
       type = lib.types.ints.between 5 120;
@@ -326,8 +347,8 @@ in {
           message = "Terrace production writers commit ${toString committedMiB} MiB of MemoryMax (every writer needs one); with 25 percent headroom the host needs ${toString ((committedMiB * 4 + 2) / 3)} MiB and declares ${toString cfg.memoryMiB} MiB.";
         }
         {
-          assertion = !config.services.k3s.enable && !(optionalModuleOn ["terrace" "documenso"]) && !(optionalModuleOn ["terrace" "windmill"]) && !(optionalModuleOn ["terrace" "vaultwarden"]) && !(optionalModuleOn ["terrace" "demos"]);
-          message = "Terrace production does not yet enable K3s, Documenso, Windmill, Vaultwarden or the demos (docs/production-profile.md).";
+          assertion = !config.services.k3s.enable && !(optionalModuleOn ["terrace" "demos"]);
+          message = "Terrace production does not yet enable K3s or the demos (docs/production-profile.md).";
         }
         {
           assertion = lib.all rootOnly sopsItems;
@@ -366,8 +387,8 @@ in {
           message = "Terrace production needs immutable users, no emergency shell, SSH for the operator account only and sudo as the only privilege tool.";
         }
         {
-          assertion = (config.terrace.backup.targets.primary.enable or false) && missingDaemonOptions == [] && !(lib.any (name: config.virtualisation.${name}.enable) cfg.forbiddenDaemons);
-          message = "Terrace production needs the primary backup target and runs no container or VM daemon (${toString cfg.forbiddenDaemons}); a daemon option that no longer exists fails closed: ${toString missingDaemonOptions}.";
+          assertion = (config.terrace.backup.targets.primary.enable or false) && missingDaemonOptions == [] && !(lib.any (name: config.virtualisation.${name}.enable) refusedDaemons);
+          message = "Terrace production needs the primary backup target and runs no container or VM daemon (${toString refusedDaemons}); a daemon option that no longer exists fails closed: ${toString missingDaemonOptions}.";
         }
         {
           assertion = credentialSetters == [];
@@ -383,7 +404,7 @@ in {
           message = "Terrace production deploy keys must be distinct Nix public keys (name:base64, as `nix key convert-secret-to-public` prints them), never a secret key, and none of the keys Nix trusts by default (nix.settings.trusted-public-keys).";
         }
         {
-          assertion = config.networking.firewall.enable && lib.sort lib.lessThan (lib.unique config.networking.firewall.allowedTCPPorts) == lib.sort lib.lessThan cfg.publicTCPPorts && lib.unique config.networking.firewall.allowedUDPPorts == cfg.publicUDPPorts && config.networking.firewall.allowedTCPPortRanges == [] && config.networking.firewall.allowedUDPPortRanges == [] && config.networking.firewall.interfaces == {} && lib.subtractLists ["lo"] config.networking.firewall.trustedInterfaces == [];
+          assertion = config.networking.firewall.enable && lib.sort lib.lessThan (lib.unique config.networking.firewall.allowedTCPPorts) == lib.sort lib.lessThan cfg.publicTCPPorts && lib.unique config.networking.firewall.allowedUDPPorts == cfg.publicUDPPorts && config.networking.firewall.allowedTCPPortRanges == [] && config.networking.firewall.allowedUDPPortRanges == [] && firewallInterfaces == lib.optionalAttrs applications {podman0.allowedTCPPorts = [config.terrace.documenso.smtpPort];} && lib.subtractLists ["lo"] config.networking.firewall.trustedInterfaces == [];
           message = "Terrace production ${cfg.role} firewall must open exactly TCP ${toString cfg.publicTCPPorts} and UDP ${toString cfg.publicUDPPorts}.";
         }
       ];

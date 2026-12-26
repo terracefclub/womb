@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Write the evidence that terrace-promote needs: what was rehearsed and how it scanned.
+
+The artifacts come from the rehearsal's own result file. A rehearsal from before it
+recorded them needs --rehearsed-checkout, a clean checkout of the revision it ran;
+the artifacts are then built from that. Every path must exist in this machine's
+store, and its content hash is taken from there. Run this on the build machine.
+"""
+import argparse
+import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+NAMES = ('documenso', 'vaultwarden', 'windmill')
+RECIPES = {'documenso': ['documenso/source', 'image'], 'windmill': ['windmill/source', 'image'],
+           'vaultwarden': ['vaultwarden/web-source.nix']}
+
+
+class Rejected(Exception):
+    pass
+
+
+def require(condition, message):
+    if not condition:
+        raise Rejected(message)
+
+
+def output(*command):
+    return subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+
+
+def rebuilt(checkout):
+    require(not output('git', '-C', str(checkout), 'status', '--porcelain'), 'the rehearsed checkout has local changes')
+    paths = {}
+    for name, (file, *attribute) in RECIPES.items():
+        paths[name] = [output('nix', '--extra-experimental-features', 'nix-command flakes', 'build', '--impure', '--no-link',
+                              '--print-out-paths', '-f', str(checkout / 'platform' / file), *attribute)]
+    return paths, output('git', '-C', str(checkout), 'rev-parse', 'HEAD')
+
+
+def rehearsed(run, checkout):
+    """The rehearsal's receipt, its artifacts and the revision they were rebuilt from, if they were."""
+    body = (run / 'receipt.json').read_bytes()
+    receipt = json.loads(body)
+    result = json.loads((run / 'evidence/scenario-result.json').read_text())
+    require(receipt.get('complete') is True and not result.get('failed'), 'the rehearsal did not complete')
+    require(receipt.get('target') == result.get('target'), 'the receipt and the result differ')
+    artifacts, revision = result.get('candidates'), None
+    if artifacts is None:
+        require(checkout, 'this rehearsal recorded no artifacts; name its revision with --rehearsed-checkout')
+        artifacts, revision = rebuilt(checkout)
+    require(set(artifacts) == set(NAMES) and all(artifacts.values()), 'the rehearsal did not cover every service')
+    return {'runId': receipt['runId'], 'complete': True, 'target': receipt['target'], 'steps': receipt['steps'],
+            'receiptSha256': hashlib.sha256(body).hexdigest(), 'rebuiltFrom': revision}, artifacts
+
+
+def verdict(name, path, artifacts):
+    value = json.loads(path.read_text())
+    if name == 'vaultwarden':
+        # tools/service-scan-ci judges the server. The web vault is static files, which it cannot judge.
+        value = value['vaultwarden']
+    require(value['passed'] is True, f'the release gate did not pass for {name}')
+    datetime.date.fromisoformat(value['evaluated'])
+    if name != 'vaultwarden':
+        with open(artifacts[0], 'rb') as archive:
+            found = hashlib.file_digest(archive, 'sha256').hexdigest()
+        require(value['subject']['archiveSha256'] == found, f'the release gate judged another {name} image')
+    return {key: value[key] for key in ('passed', 'evaluated', 'subject')}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--rehearsal', type=Path, required=True, help='run directory of the completed cloud rehearsal')
+    parser.add_argument('--rehearsed-checkout', type=Path)
+    parser.add_argument('--documenso-gate', type=Path, required=True, help='output of tools/source-image-scan-ci documenso')
+    parser.add_argument('--windmill-gate', type=Path, required=True, help='output of tools/source-image-scan-ci windmill')
+    parser.add_argument('--service-scan', type=Path, required=True, help='services.json of tools/service-scan-ci')
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args(argv)
+    gates = {'documenso': args.documenso_gate, 'windmill': args.windmill_gate, 'vaultwarden': args.service_scan}
+    try:
+        rehearsal, artifacts = rehearsed(args.rehearsal, args.rehearsed_checkout)
+        services = {}
+        for name in NAMES:
+            rows = []
+            for path in artifacts[name]:
+                require(re.fullmatch(r'/nix/store/[a-z0-9]{32}-[A-Za-z0-9+._?=-]+', path) and os.path.exists(path),
+                        f'the rehearsed {name} artifact is not on this machine')
+                rows.append({'path': path, 'narHash': output('nix-store', '--query', '--hash', path)})
+            services[name] = {'artifacts': rows, 'gate': verdict(name, gates[name], artifacts[name])}
+        value = {'schema': 1, 'kind': 'nix-promotion-evidence', 'rehearsal': rehearsal, 'services': services}
+        with open(args.output, 'x') as target:
+            target.write(json.dumps(value, indent=1) + '\n')
+    except Rejected as error:
+        print(f'No evidence written: {error}.', file=sys.stderr)
+        return 1
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError) as error:
+        print(f'No evidence written ({type(error).__name__}); check the input files.', file=sys.stderr)
+        return 2
+    print(f'Evidence for {", ".join(NAMES)} from rehearsal {rehearsal["runId"][:8]}: {args.output}')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

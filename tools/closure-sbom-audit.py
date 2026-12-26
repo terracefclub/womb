@@ -173,6 +173,27 @@ def scanner_environment(tools, work):
     }
 
 
+def import_database(args, tools, env, work):
+    """Import the pinned database, once per --db-dir when several audits share one."""
+    cache = getattr(args, "db_dir", None)
+    suffix = "grype-db.tar.zst" if args.db_archive.name.endswith(".zst") else "grype-db.tar.gz"
+    db = work / suffix
+    stage_file(args.db_archive, db, args.db_sha256, MAX_DB)
+    if cache is not None:
+        cache = cache.absolute()
+        cache.mkdir(mode=0o700, exist_ok=True)
+        env["GRYPE_DB_CACHE_DIR"] = str(cache / "db")
+        marker = cache / "imported.sha256"
+        if marker.is_file() and marker.read_text() == args.db_sha256:
+            db.unlink()
+            return
+        marker.unlink(missing_ok=True)
+    run([tools / "bin/grype", "db", "import", db], env, work, timeout=300)
+    db.unlink()
+    if cache is not None:
+        marker.write_text(args.db_sha256)
+
+
 def closure_evidence(tools, root, helpers, work, env, label):
     output = work / f"closure-{label}.json"
     run([tools / "bin/nix", "path-info", "--offline", "--recursive", "--json", root],
@@ -540,10 +561,7 @@ def scan(args):
                 extras.append(path_report)
 
         STAGE = "offline vulnerability database import"
-        db = work / ("grype-db.tar.zst" if args.db_archive.name.endswith(".zst") else "grype-db.tar.gz")
-        stage_file(args.db_archive, db, args.db_sha256, MAX_DB)
-        run([tools / "bin/grype", "db", "import", db], env, work, timeout=300)
-        db.unlink()
+        import_database(args, tools, env, work)
 
         STAGE = "closure SBOM"
         sbom = work / "closure.cdx.json"
@@ -640,6 +658,8 @@ def main():
                         help="a store name the rewrite changes, such as a newer library")
     parser.add_argument("--unversioned", action="append", metavar="NAME",
                         help="a reviewed component that carries no version and is not matched")
+    parser.add_argument("--db-dir", type=Path,
+                        help="private directory that keeps the imported database for the next audit of one run")
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("OLD", "NEW"))
     for option in ("tools", "db-archive", "output", "archive"):
         parser.add_argument("--" + option, type=Path)

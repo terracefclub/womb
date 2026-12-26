@@ -40,6 +40,11 @@ establish a live deployment. Link each small MR to its issue.
   failing again.
 - SQLite inside Windmill's Bun and Headscale's Go library is unpatched.
 - Alerts have no delivery.
+- [Promotion of the Nix builds](nix-promotion.md) is a rehearsed command for the
+  periodic demonstrations and a future cutover. No host waits for it.
+- Rehearsals between Womb PR 191 and the promotion change compared the
+  source-built Vaultwarden web vault with itself. The official side is the
+  published archive again.
 
 ## Release gates
 

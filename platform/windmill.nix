@@ -35,7 +35,7 @@
   bindingsPackage = pkgs.writeShellScriptBin "terrace-windmill-bindings" ''
     export PATH=${lib.makeBinPath [pkgs.util-linux pkgs.systemd config.services.postgresql.package]}
     exec ${pkgs.coreutils}/bin/timeout --kill-after=5 60 ${pkgs.python3}/bin/python3 -B ${bindingPrograms}/bindings.py \
-      ${lib.escapeShellArgs [cfg.inputsDirectory subjectsRuntime (toString cfg.uid)]} "$@"
+      ${lib.escapeShellArgs [cfg.inputsDirectory cfg.bindingsDirectory subjectsRuntime (toString cfg.uid)]} "$@"
   '';
   sessionsPackage = pkgs.writeShellScriptBin "terrace-windmill-end-sessions" ''
     export PATH=${lib.makeBinPath [pkgs.util-linux pkgs.systemd config.services.postgresql.package]}
@@ -222,6 +222,13 @@ in {
       };
     };
     membershipRuntime = lib.mkEnableOption "pinned offline Python SDKs for the reviewed synthetic membership workload";
+    releaseIdentity = lib.mkOption {
+      type = lib.types.str;
+      readOnly = true;
+      internal = true;
+      default = pin.imageDigest;
+      description = "The release an explicit migration records; the service starts only for the recorded one.";
+    };
     hostname = lib.mkOption {type = lib.types.str;};
     port = lib.mkOption {
       type = lib.types.port;
@@ -235,6 +242,12 @@ in {
     inputsDirectory = lib.mkOption {
       type = lib.types.str;
       default = "/var/lib/terrace-windmill-inputs";
+    };
+    bindingsDirectory = lib.mkOption {
+      type = lib.types.str;
+      default = cfg.inputsDirectory;
+      defaultText = lib.literalExpression "config.terrace.windmill.inputsDirectory";
+      description = "Root-owned 0700 directory of the approved Keycloak subjects. State, always backed up.";
     };
     certificateFile = lib.mkOption {type = lib.types.str;};
     certificateKeyFile = lib.mkOption {type = lib.types.str;};
@@ -261,7 +274,7 @@ in {
         message = "Windmill requires a canonical DNS hostname.";
       }
       {
-        assertion = lib.all validPath [cfg.inputsDirectory cfg.certificateFile cfg.certificateKeyFile cfg.identityCaFile];
+        assertion = lib.all validPath [cfg.inputsDirectory cfg.bindingsDirectory cfg.certificateFile cfg.certificateKeyFile cfg.identityCaFile];
         message = "Windmill inputs must use normalized external absolute runtime paths.";
       }
     ];
@@ -498,8 +511,11 @@ in {
     networking.firewall.allowedTCPPorts = [443];
     terrace.backup = lib.mkIf config.terrace.backup.enable {
       postgresql.databases = lib.mkIf cfg.manageDatabase [user];
-      extraPaths.windmill-inputs = cfg.inputsDirectory;
-      extraPaths.windmill-state = "/var/lib/terrace-windmill";
+      extraPaths =
+        {windmill-state = "/var/lib/terrace-windmill";}
+        # Inputs in memory come from the host's encrypted secrets, not from a backup.
+        // lib.optionalAttrs (!(lib.hasPrefix "/run/" cfg.inputsDirectory)) {windmill-inputs = cfg.inputsDirectory;}
+        // lib.optionalAttrs (cfg.bindingsDirectory != cfg.inputsDirectory) {windmill-bindings = cfg.bindingsDirectory;};
     };
   };
 }
