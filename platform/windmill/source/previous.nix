@@ -4,11 +4,11 @@ import ./recipe.nix {
   pin = {
     version = "1.914.0";
     sourceHash = "sha256-oW7RnbkU4a9o+6KH0O3Eycis0nyNoN5p9qSIjzBZyso=";
-    cargoHash = "";
+    cargoHash = "sha256-moFcW7S37dXw6A5raj2pbVetEdsdf1BoG2YLZ8SG4EY=";
     latestMigration = 20261216223540;
   };
   rev = "cd71f614802cd6d56f415303e236c3be2fccc064";
-  npmDepsHash = "";
+  npmDepsHash = "sha256-ocqVl480KmE2YX9E+NrEOl8pdz6duRNILv8p2Twi10I=";
   # The patches name the release and the checksum of its lock file; two of the files they touch came later.
   adaptPatch = pkgs: patch:
     pkgs.runCommand (baseNameOf patch) {nativeBuildInputs = [pkgs.patchutils];} ''
