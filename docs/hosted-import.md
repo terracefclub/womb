@@ -1,0 +1,54 @@
+# Moving work out of the hosted services
+
+A design, tested on made-up exports only. Nothing has been exported from the services the club uses today, and nothing in
+them changes: that needs access only the owner can give ([runbook](owner-runbook.md) 1.17), and a decision to run a standing
+production, which has not been taken.
+
+## Windmill
+
+Export the hosted workspace as a tar archive with schedules and triggers included and **without** the encryption key
+or plain secret values. Then, on a private computer:
+
+```sh
+tools/windmill-import-plan.py EXPORT.tar PLAN_DIRECTORY
+```
+
+It contacts nothing. `import.json` holds the API calls for Terrace's Windmill in the order they must run;
+`report.json` lists, by name, what a person must do. Review both before anything is sent. Sending the calls is not built.
+
+| Hosted item | What happens |
+| --- | --- |
+| Scripts, flows, folders, resource types | Planned with their code, lock file and input form; a script in an unknown language is left out and listed |
+| Variables | Plain values are planned. A secret, or a plain value with a name like `api_token`, is planned empty and listed in `secretsToEnter`: enter it again from its source, ideally after changing it there |
+| Resources, flow inputs, schedule arguments, form defaults | Fields named like credentials, private keys and addresses with a password are emptied and listed; references such as `$var:f/Members/password` stay |
+| Schedules | Planned switched off, so the hosted and the new copy never both run |
+| Triggers (webhooks, HTTP routes, queues) | Left out and listed: each needs its new address and its own authentication |
+| Users, groups, settings | Left out: people come from Terrace accounts and [approved bindings](windmill-host.md) |
+| Personal items (`u/...`) | Left out and listed: their owner copies them to a folder first |
+
+A script in a language other than Python or Bash is listed in `languagesToTest`: only those two have been run on
+Terrace's own Windmill build. The tool cannot recognise a credential typed into the code of a script; read the code.
+Job history is not exported, and
+other settings of a script or schedule (tags, limits, retries, handlers) are listed in `settingsToRepeat` to set again.
+A `.ts` file without another marker is taken as Bun. An archive that contains the workspace encryption key is refused.
+
+## Documenso
+
+There is no export of a whole Documenso account, so there is no import tool.
+
+- **Completed documents**: download each signed PDF with its certificate and audit log, and keep them as records. The
+  seal is inside the file and stays valid without the hosted service. They are not loaded into the new Documenso.
+- **Documents waiting for a signature**: finish or cancel them where they are. A signing link cannot move.
+- **Templates**: recreate them by hand and send one to a test recipient.
+
+## Vaultwarden
+
+There is no shared vault to move. Each person exports from their current password manager and imports in the
+Vaultwarden web page, then deletes the export file, which is not encrypted.
+
+## Order, when the club decides to move
+
+1. Build the plan, review it, and enter the secrets in the new Windmill.
+2. Run each script and flow by hand against test accounts and compare with the hosted result.
+3. Switch off the hosted schedule or trigger, then switch on the new one, one at a time. Going back is the reverse.
+4. Keep the hosted services readable until the records have been checked.
