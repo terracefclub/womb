@@ -69,8 +69,6 @@ def redact(value, path, found, form=False, secret=False, field=None):
     variables stay. In a `form` (an input form or a flow) so do the words that describe a field."""
     if value in ("", None, {}, []) or isinstance(value, bool) or REFERENCE.fullmatch(str(value)):
         return value
-    if form and field in ("content", "expr"):
-        return value  # the code of a flow step, copied like a script's
     if secret and not form and isinstance(value, (dict, list)) and all(REFERENCE.fullmatch(str(leaf)) for leaf in leaves(value)):
         return value
     if (secret and not (form and (isinstance(value, (dict, list)) or field in DESCRIPTIVE))) or isinstance(value, str) and SECRET_VALUE.search(value):
@@ -79,8 +77,10 @@ def redact(value, path, found, form=False, secret=False, field=None):
     if isinstance(value, dict):
         # {"name": "Authorization", "value": ...}: the name decides about the value beside it.
         named = any(isinstance(value.get(key), str) and SECRET_FIELD.search(value[key]) for key in ("name", "key", "header"))
-        literal = {"default"} | ({"value"} if value.get("type") == "static" else set())  # data inside the form
-        return {key: redact(item, f"{path}.{key}", found, form and key not in literal, secret or (key == "value" if named and key in ("name", "key", "header", "value") else bool(SECRET_FIELD.search(key))), key)
+        kind = value.get("type")
+        literal = {"static": {"value"}, "branchone": set()}.get(kind if isinstance(kind, str) else "", {"default"})  # data inside the form
+        code = {"rawscript": "content", "javascript": "expr", None: "expr"}.get(kind if isinstance(kind, str) else None) if form else None
+        return {key: item if key == code and isinstance(item, str) else redact(item, f"{path}.{key}", found, form and key not in literal, secret or (key == "value" if named and key in ("name", "key", "header", "value") else bool(SECRET_FIELD.search(key))), key)
                 for key, item in value.items()}
     if isinstance(value, list):
         return [redact(item, path, found, form, secret, field) for item in value]

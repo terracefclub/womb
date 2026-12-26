@@ -19,7 +19,9 @@ EXPORT = {
     "f/Members/notify.script.json": {"summary": "Notify", "kind": "script"},
     "f/Members/notify.bun.ts": "export async function main() {}\n",
     "f/Members/completed.flow.json": {"summary": "Completed", "value": {"modules": [{"value": {"input_transforms": {
-        "sheet": {"type": "static", "value": "$var:f/Members/sheet"}, "account": {"type": "static", "value": "$res:f/Members/absent"}, "api_key": {"type": "static", "value": SECRET}, "auth": {"type": "static", "value": {"title": SECRET}}, "token": {"type": "javascript", "expr": "flow_input.token"}}, "type": "rawscript", "concurrency_key": "members", "content": CODE}}]}},
+        "sheet": {"type": "static", "value": "$var:f/Members/sheet"}, "account": {"type": "static", "value": "$res:f/Members/absent"}, "api_key": {"type": "static", "value": SECRET}, "auth": {"type": "static", "value": {"title": SECRET}}, "token": {"type": "javascript", "expr": "flow_input.token"}}, "type": "rawscript", "concurrency_key": "members", "content": CODE}},
+        {"value": {"type": "branchone", "default": [{"value": {"type": "rawscript", "content": CODE, "concurrency_key": "members"}}], "branches": [{"expr": "results.token == 'x'", "modules": []}]}},
+        {"value": {"input_transforms": {"content": {"type": "static", "value": f"Bearer {SECRET}"}}}}]}},
     "f/Members/sheet.variable.json": {"value": "sheet-id", "is_secret": False},
     "f/Members/old_token.variable.json": {"value": SECRET, "is_secret": False},
     "f/Members/password.variable.json": {"value": SECRET, "is_secret": True},
@@ -67,6 +69,8 @@ class ImportPlan(unittest.TestCase):
         self.assertEqual(by_path["f/Members/mail"]["value"], {"host": "mail.invalid", "password": "", "token": "$var:f/Members/password", "url": ""})
         step = by_path["f/Members/completed"]["value"]["modules"][0]["value"]
         self.assertEqual((step["content"], step["concurrency_key"]), (CODE, "members"))
+        branch = by_path["f/Members/completed"]["value"]["modules"][1]["value"]
+        self.assertEqual(branch, EXPORT["f/Members/completed.flow.json"]["value"]["modules"][1]["value"])
         self.assertEqual(by_path["f/Members/completed"]["value"]["modules"][0]["value"]["input_transforms"]["token"]["expr"], "flow_input.token")
         self.assertIs(by_path["f/Members/daily"]["enabled"], False)
         self.assertEqual(by_path["f/Members/daily"]["args"], {"count": 3, "auth": ""})
@@ -76,7 +80,8 @@ class ImportPlan(unittest.TestCase):
         self.run_tool(EXPORT)
         report = json.loads((self.directory / "plan/report.json").read_text())
         self.assertEqual(sorted(report["secretsToEnter"]), [
-            "f/Members/completed.modules.value.input_transforms.api_key.value", "f/Members/completed.modules.value.input_transforms.auth.value", "f/Members/daily.auth", "f/Members/mail.password", "f/Members/mail.url",
+            "f/Members/completed.modules.value.input_transforms.api_key.value", "f/Members/completed.modules.value.input_transforms.auth.value",
+            "f/Members/completed.modules.value.input_transforms.content.value", "f/Members/daily.auth", "f/Members/mail.password", "f/Members/mail.url",
             "f/Members/old_token", "f/Members/password", "f/Members/record.properties.password.default"])
         self.assertEqual(report["settingsToRepeat"], ["f/Members/daily: no_flow_overlap"])
         self.assertEqual(report["languagesToTest"], ["f/Members/notify (bun)"])
@@ -89,12 +94,12 @@ class ImportPlan(unittest.TestCase):
                       {"url": f"https://{SECRET}@host.invalid/x"}, {"url": f"postgres://u:a/{SECRET}@host.invalid/db"}, {"line": f"Bearer {SECRET}"}, {"note": f"-----BEGIN PRIVATE KEY-----{SECRET}"}]:
             with self.subTest(list(value)[0]), tempfile.TemporaryDirectory() as temporary:
                 self.directory = Path(temporary)
-                result = self.run_tool({"f/Members/a.resource.json": {"resource_type": "x", "value": value}, "kind.resource-type.json": {"schema": {"properties": {"password": {"default": SECRET}}}},
+                result = self.run_tool({"f/Members/a.resource.json": {"resource_type": "x", "value": value}, "kind.resource-type.json": {"schema": {"properties": {"password": {"default": SECRET}, "content": {"type": "string", "default": f"Bearer {SECRET}"}}}},
                                         "f/Members/unknown.script.json": {"description": "x"}, "f/Members/unknown.xyz": "x"})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 plan, report = (json.loads((self.directory / "plan" / name).read_text()) for name in ["import.json", "report.json"])
                 self.assertNotIn(SECRET, json.dumps([plan, report]))
-                self.assertEqual(len(report["secretsToEnter"]), 2)
+                self.assertEqual(len(report["secretsToEnter"]), 3)
                 self.assertEqual(report["leftOut"], ["f/Members/unknown (no single source file in a known language)", "f/Members/unknown.xyz"])
                 self.assertEqual((self.directory / "plan/import.json").stat().st_mode & 0o777, 0o600)
 
