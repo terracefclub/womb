@@ -271,6 +271,10 @@ A backup and a release step never overlap, however each was started: a backup, a
 typed by hand, holds `/run/terrace-applications.lock` until it has finished. Meanwhile `terrace-applications apply`,
 `terrace-production activate` and `rollback` refuse; a backup started during an `apply` waits for it.
 
+**Many people in one place.** Vaultwarden lets one internet address sign in ten times and then once a minute, against password
+guessing. Everybody in one building shares an address, so when more than ten sign in to the vault together, some must try again
+a few minutes later. An open vault is not affected.
+
 **Mail.** No mail relay exists on the host, so Documenso cannot send mail.
 
 ## Boot gate: adopt before writers start

@@ -28,7 +28,7 @@ in rec {
   secrets = pkgs.writeShellApplication {
     name = "demo-secrets";
     runtimeInputs = [tool pkgs.openssl pkgs.bun pkgs.jq pkgs.python3 pkgs.coreutils];
-    text = "ca=${ca} extension=${extension} users=${users}\n" + builtins.readFile ./secrets.sh;
+    text = "ca='${ca}' extension='${extension}' users=${users}\n" + builtins.readFile ./secrets.sh;
   };
   packages = [
     pkgs.curl

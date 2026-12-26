@@ -172,7 +172,8 @@ def measured():
 WORK = {
     "documenso": "demo-documenso-browser verify --signing",
     "windmill": "demo-windmill-browser verify --roster --ce --source-keycloak && cd /root/windmill-functional && rm callback-digests.json && mv source-alumni-session.json alumni-session.json",
-    "vaultwarden": "demo-vaultwarden-browser restore",
+    # Two sign-ins each time. Vaultwarden lets one address sign in ten times, then once a minute.
+    "vaultwarden": "demo-vaultwarden-browser restore && sleep 120",
 }
 
 
@@ -198,7 +199,8 @@ def busy():
             assert time.monotonic() < deadline, f"{name} did not finish after the load"
             time.sleep(5)
         log = operator.succeed(f"cat /root/{name}.log")
-        assert work_ended(name) == 0, f"{name} under load: {log[-600:]}"
+        facts = operator.execute(f"cat {DEVICE[name]}/failure-network.json 2>/dev/null")[1]
+        assert work_ended(name) == 0, f"{name} under load: {log[-600:]} {facts}"
         load["browserRounds"][name] = log.count(" passed.")
     assert load["requests"] > 200 * LOAD_MINUTES and sum(load["failures"].values()) <= load["requests"] // 100, f"synthetic visitors: {load}"
     jobs = load["jobs"]
