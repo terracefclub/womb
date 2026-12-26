@@ -1,10 +1,7 @@
 # The demonstration of the full production profile (docs/production-demo.md): test.nix prepends the settings and services.py.
 # Synthetic people, documents and keys only. Labels and errors carry names and counts, never values.
 import contextlib
-import json
 import os
-import shlex
-import time
 from typing import Any
 
 STORE = "/root/store"
