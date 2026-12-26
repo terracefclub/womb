@@ -17,10 +17,11 @@
 #
 # APPLICATIONS=1 rehearses a demonstration of the full profile (docs/production-demo.md, "On a rented server") on an
 #               18 GiB guest instead: PREVIOUS_RELEASE_DIR is not used (pass -), LOAD_MINUTES (default 30) is its load
+# SKIP_EVAL_CHECK=1  development only: leave out the half-hour evaluation check when it passed for the same modules
 # BUILD_LOCK    required: the build machine's shared lock file, held for the evaluation, the builds and the VM run
 # Run it from a clean checkout of the revision under test (the script's own repository).
 set -uo pipefail
-[[ $# == 7 ]] || { sed -n 2,21p "$0" >&2; exit 2; }
+[[ $# == 7 ]] || { sed -n 2,22p "$0" >&2; exit 2; }
 NAME=$1 E=$2 T=$3 RN=$4 RP=$5 BASE=$6 PORT=$7
 [[ -n ${HOME:-} && $HOME == /* ]] || { echo "refused: HOME must be an absolute path" >&2; exit 2; }
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -150,7 +151,7 @@ gate
 stage preflight preflight || { log "stopped: prepare failed in the scratch run directory"; finish 1; }
 gate
 # The evaluation check: the lease host and its seven variants must hold the profile's invariants.
-stage eval-check flock -w 28800 "$LOCK" bash -c 'cd "$1" && env -u BUILD_LOCK infra/nixos/production-eval-check.py | tee /dev/stderr | grep -q "^PASS"' _ "$REPO" \
+[[ -n ${SKIP_EVAL_CHECK:-} ]] && log "eval-check SKIPPED" || stage eval-check flock -w 28800 "$LOCK" bash -c 'cd "$1" && env -u BUILD_LOCK infra/nixos/production-eval-check.py | tee /dev/stderr | grep -q "^PASS"' _ "$REPO" \
   || { log "stopped: evaluation check"; finish 1; }
 gate
 ARCHIVE=$(ls "$archive"/*.tar.gz)
