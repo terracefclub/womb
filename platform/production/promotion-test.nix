@@ -152,6 +152,7 @@ in {
         memorySize = 2048;
         cores = 1;
       };
+      documentation.doc.enable = false;
       environment.systemPackages = [tool pkgs.sops pkgs.age pkgs.ssh-to-age pkgs.openssl pkgs.jq pkgs.restic pkgs.python3];
       services.openssh = {
         enable = true;

@@ -37,6 +37,7 @@
     virtualisation.diskImage = "$TERRACE_REHEARSAL_RUN_DIR/state/${config.networking.hostName}.qcow2";
     virtualisation.qemu.options = ["-fw_cfg" "name=opt/terrace-rehearsal,string=${runId}"];
     environment.etc."terrace-test-ca.pem".source = "${certificate}/ca.pem";
+    documentation.doc.enable = false;
     environment.systemPackages = [pkgs.curl pkgs.jq pkgs.netcat-openbsd pkgs.openssh pkgs.python3];
   };
   stopped = names: lib.genAttrs names (_: {wantedBy = lib.mkForce [];});

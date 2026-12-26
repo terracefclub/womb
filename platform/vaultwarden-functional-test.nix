@@ -93,6 +93,7 @@ in {
           chmod 0400 ${directory}/{cert,key}.pem
         '';
       };
+      documentation.doc.enable = false;
       environment.systemPackages = [pkgs.bun pkgs.curl pkgs.jq pkgs.python3 pkgs.postgresql_18];
       environment.etc."gateway-protocol.py".source = ./website-gateway/protocol.py;
       environment.etc."vaultwarden-functional-fixture".source = fixture;

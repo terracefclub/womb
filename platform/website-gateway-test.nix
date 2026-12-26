@@ -88,6 +88,7 @@ in {
       };
       # Pierce the VM firewall to establish actual backend binding, not just filtering.
       networking.firewall.allowedTCPPorts = [5432 8088 9000 13048 14294];
+      documentation.doc.enable = false;
       environment.systemPackages = [pkgs.curl pkgs.jq pkgs.netcat-openbsd pkgs.python3 pkgs.postgresql_18];
       environment.etc."gateway-protocol.py".source = ./website-gateway/protocol.py;
       environment.etc."gateway-content.sql".source = ./website-gateway/content.sql;

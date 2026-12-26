@@ -3,7 +3,14 @@
 # The server is vaultwarden-test.nix's. Production sign-in is SSO only, so login here
 # is the server's own API-key grant, which needs no identity provider.
 {pkgs}: let
-  previous = import ./previous-nixpkgs.nix;
+  # The last lock with an older server release than the pinned one (47 migrations). previous-nixpkgs.nix has moved past it.
+  previous = import (builtins.fetchTree {
+    type = "github";
+    owner = "NixOS";
+    repo = "nixpkgs";
+    rev = "31ecbaca1bdefa45dffc409f0250bd8039ea0010";
+    narHash = "sha256-dhoW6VgFWlaodSY5jrBn+CF2FLmaUvDVgM7+C7T2+NM=";
+  }) {system = "x86_64-linux";};
   host = (import ./vaultwarden-test.nix {inherit pkgs;}).nodes.server;
   pinned = import ./vaultwarden/release.nix {inherit pkgs;};
   # The web vault plays no part in a schema upgrade; the packaged one avoids a source build.

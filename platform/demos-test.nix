@@ -35,6 +35,7 @@ in {
       specialisation.frigate-only.configuration.terrace.demos.homeAssistant.enable = lib.mkForce false;
     };
     client = {...}: {
+      documentation.doc.enable = false;
       environment.systemPackages = [pkgs.curl pkgs.netcat-openbsd pkgs.python3];
       networking.firewall.allowedTCPPorts = [8000];
     };

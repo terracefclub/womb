@@ -23,6 +23,7 @@
   '';
   common = {
     environment.etc."terrace-test-ca.pem".source = "${certificate}/ca.pem";
+    documentation.doc.enable = false;
     environment.systemPackages = [pkgs.curl pkgs.jq pkgs.openssh pkgs.python3];
   };
 in {

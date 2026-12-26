@@ -38,6 +38,7 @@ in {
       # external runtime paths required of operators by the production module.
       systemd.services.vaultwarden.wantedBy = lib.mkForce [];
       systemd.services.nginx.wantedBy = lib.mkForce [];
+      documentation.doc.enable = false;
       environment.systemPackages = [pkgs.bun pkgs.curl pkgs.jq pkgs.openssl pkgs.util-linux pkgs.python3];
       environment.etc."vaultwarden-test-fixture.ts".source = ./vaultwarden/fixture.ts;
       environment.etc."vaultwarden-test-certificate".source = certificate;
