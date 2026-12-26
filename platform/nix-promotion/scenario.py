@@ -106,6 +106,7 @@ def settled(service, runtime):
     production.succeed(f'test ! -e {STATE}/staging && test ! -e {STATE}/journal.json')
     production.succeed('test -z "$(find /var/lib/terrace-promotion-gate -type f)"')
     assert sql("SELECT count(*) FROM pg_database WHERE datname LIKE '%_promoted'", 'postgres') == '0'
+    assert sql("SELECT count(*) FROM v2_job_queue WHERE tag LIKE 'terrace-held:%'", 'terrace_windmill') == '0', 'a job is still held'
     assert production.succeed('systemctl list-units --state=failed --plain --no-legend').strip() == ''
 
 
@@ -210,6 +211,54 @@ def killed(service, crash=False):
     assert 'Nothing new was started' in output and receipt()['outcome'] == 'rolled back'
     assert system() == before and witness(service) == expected
     settled(service, 'official')
+
+
+def runs(name):
+    return int(production.succeed('grep -cx ' + name + ' /root/job-runs || true').strip())
+
+
+def queued_job_runs_once():
+    """A job that is queued at the snapshot and due while closed runs once, although the queue is restored.
+
+    It also shows the wait for a running job, which the service stays open for."""
+    running = ('test "$(runuser -u postgres -- psql -XAtq -d terrace_windmill -c '
+               "'SELECT count(*) FROM v2_job_queue WHERE running')" + '" = 1')
+    production.succeed('touch /root/job-runs; systemd-run --quiet --unit=promotion-jobs python3 -B /etc/promotion-jobs.py')
+    production.wait_for_open_port(18950)
+    before, expected = system(), witness('windmill')
+    fail_after_checks('windmill')
+    production.succeed('rm -f /root/queued.exit /run/promotion-test-release /run/promotion-test-at-failure')
+    in_background(command('windmill'), 'queued')
+    # Not earlier: the first test record of the promotion needs the only worker. The promotion is
+    # frozen while the blocking job starts, so it cannot reach the wait before that.
+    production.wait_until_succeeds('grep -qF "... load the new image" /root/queued.log || test -e /root/queued.exit', timeout=900)
+    production.succeed('systemctl kill --signal=STOP terrace-promote-run.service')
+    production.succeed('python3 -B /etc/promotion-people/people.py job blocker 0 wait', timeout=60)
+    production.wait_until_succeeds(running, timeout=120)
+    production.succeed('systemctl kill --signal=CONT terrace-promote-run.service')
+    production.wait_until_succeeds('grep -qF "... wait until no Windmill job is running" /root/queued.log', timeout=900)
+    production.sleep(20)
+    production.fail('grep -qF "... pause the regular backups" /root/queued.log')
+    assert visit('windmill') == '200', 'closed while a job runs'
+    # Due after the closing, and long before the new worker is up.
+    production.succeed('python3 -B /etc/promotion-people/people.py job queued 30', timeout=60)
+    production.succeed('touch /run/promotion-test-release')
+    production.wait_until_succeeds('test -s /root/queued.exit', timeout=2400)
+    print(production.succeed('cat /root/queued.log'))
+    assert production.succeed('cat /root/queued.exit').strip() == '1'
+    result = receipt()
+    assert result['outcome'] == 'rolled back' and 'site-check failed' in result['reason'], result['reason']
+    assert result['heldJobs'] >= 1
+    at_failure = production.succeed('cat /run/promotion-test-at-failure').split('\n')
+    assert 'blocker' in at_failure and 'queued' not in at_failure, 'the new build ran the queued job'
+    assert any(line.startswith('held ') and int(line.split()[1]) >= 1 for line in at_failure), 'the job was not due yet'
+    production.wait_until_succeeds('grep -qx queued /root/job-runs', timeout=300)
+    production.sleep(60)
+    assert (runs('blocker'), runs('queued')) == (1, 1), 'a job ran twice'
+    assert system() == before and witness('windmill') == expected
+    clean('windmill')
+    settled('windmill', 'official')
+    production.succeed('rm /run/promotion-test-fail-windmill; systemctl stop promotion-jobs.service')
 
 
 def success(service):
@@ -355,6 +404,8 @@ with subtest('windmill: a session that the promotion ended stays ended after goi
     assert session() == '401'
     # The approval went back too, so the next attempt ends sessions again.
     production.fail('test -e /var/lib/terrace-windmill-inputs/subjects.json')
+with timed('windmill: a queued job runs once across a rollback'):
+    queued_job_runs_once()
 success('windmill')
 with subtest('all three services run the Nix builds'):
     assert {row['runtime'] for row in manifest('/run/current-system').values()} == {'nix'}

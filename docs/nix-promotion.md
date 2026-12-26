@@ -117,7 +117,8 @@ All of these only read. Any refusal stops the command.
    but this command, including other programs on the host. A second gate stops the
    units from starting, until the command starts them itself. Both survive a reboot.
    For Windmill it first waits up to 10 minutes, still open, until no job runs.
-   A job that starts just then gets one more minute before it is cut off.
+   Once closed it waits up to one more minute and holds every queued job, so no
+   further job can start before the worker stops.
 4. Takes an encrypted off-site snapshot, tags it `rollback-hold`, restores it
    next to the live data, requires `RECONCILIATION OK` and a time after the
    closing. A rollback uses the restored copy, so it needs no network, unless a
@@ -130,8 +131,8 @@ All of these only read. Any refusal stops the command.
    [rehearsal's list](../platform/nix-migration/retained.py). Checks which program
    runs, signs in through Keycloak, writes and reads one test record, runs
    `terrace.promotion.extraChecks`, and asks monitoring again.
-8. Makes the new system the boot default, opens the service, deletes the restored
-   copy and writes a receipt in `/var/lib/terrace-promotion/receipts/`.
+8. Makes the new system the boot default, opens the service, releases held
+   Windmill jobs, deletes the restored copy and writes a receipt in `/var/lib/terrace-promotion/receipts/`.
 
 The test record is a folder in Documenso and Vaultwarden, deleted again, and a
 worker job in Windmill, which stays in its history.
@@ -157,10 +158,33 @@ A failed check, `terrace-promote abort`, or 60 minutes after closing
 
 The service was closed from before the snapshot, so nothing a person wrote is lost.
 
-**Windmill jobs can run twice.** The new worker runs whatever is due while the
-service is closed, and the restored queue holds those jobs again. The dry run says
-how many are due. Turn off schedules whose work must not happen twice, such as
-sending email, before you start.
+### Windmill jobs
+
+A job that was queued at the closing runs once, whether the promotion succeeds or
+rolls back. Before the snapshot, every row of Windmill's queue (`v2_job_queue`)
+gets the prefix `terrace-held:` on its tag. A worker only takes a job whose tag it
+serves, also when a waiting approval or sleep times out, so the new build cannot
+run these jobs, and the snapshot holds them in the same state. The tags come back
+only after the outcome is final: on the new database after a success, on the
+restored one after a rollback. The receipt counts them as `heldJobs`. A job that
+became due meanwhile runs late. A schedule keeps its queued occurrence, so
+Windmill does not queue a second one.
+
+This does not cover:
+
+- **Jobs that begin while closed.** The test job runs, and so does anything the
+  server creates itself: its own upkeep, and triggers that listen to an outside
+  source (websocket, database or message queue). After a rollback the database no
+  longer knows about those runs, but what they did outside stays done, and an
+  outside source may deliver the same event again. Turn such triggers off first.
+  Public webhooks and the schedule or run buttons are unreachable while closed.
+- **A job that is cut off.** A job that the server creates and the worker takes in
+  the second before it stops is cut off, and Windmill runs it again. So does any
+  restart of the official worker.
+- **A held snapshot restored by hand** (below). Its jobs are still held, and the
+  new build may have run them since. Check each before you release it with
+  `UPDATE v2_job_queue SET tag = substr(tag, 14) WHERE tag LIKE 'terrace-held:%'`,
+  or cancel it.
 
 An interrupted run leaves a journal. The same command, or `recover`, reads it and
 rolls back, unless every check had already passed. Then it finishes. Each rollback
@@ -195,7 +219,7 @@ terrace-backup restic TARGET tag --remove rollback-hold SNAPSHOT_ID
 ## Test
 
 ```sh
-BUILD_LOCK=/absolute/lock CHECK_TIMEOUT=10800 CHECK_BUILD_TIMEOUT=10800 \
+BUILD_LOCK=/absolute/lock CHECK_TIMEOUT=14400 CHECK_BUILD_TIMEOUT=14400 \
   platform/nix-promotion-check TFC_SOURCE
 python3 -B tests/platform/test_nix_promotion.py
 ```
@@ -206,7 +230,10 @@ service, it interrupts a promotion, forces a failure after the new build has
 stored data, checks that this data is gone, and promotes. It loses the whole
 machine without warning in the Vaultwarden interruption, kills the command in the
 other two, and uses `abort` once. It also makes the backup fail after closing, and
-makes a rollback fail once before `recover` finishes it.
+makes a rollback fail once before `recover` finishes it. It keeps a job running
+while Windmill waits to close, and a job that is due while Windmill is closed must
+run once across a rollback; it reports each run to a program that no database
+restore reaches.
 
-Only the unit tests cover the time limit, a failed migration, a damaged local copy
-and waiting for running jobs.
+Only the unit tests cover the time limit, a failed migration and a damaged local
+copy.

@@ -40,6 +40,14 @@ class FakeHost:
         self.running_jobs, self.created = '0', '2999-01-01T00:00:00Z'
         self.databases = {'postgres': 'x', self.database: 'live'}
         self.units, self.kept, self.break_at, self.alert, self.failed = set(promote.UNITS[name]['active']), [], None, '', ''
+        # Windmill's queue, live and as the snapshot has it, and what ran: a worker takes every job it can.
+        self.queue, self.saved, self.ran = {}, {}, []
+
+    def work(self):
+        """A worker runs whatever carries a tag that it serves. A run stays in `ran` across a restore."""
+        for job in [job for job, tag in self.queue.items() if tag == 'bash']:
+            del self.queue[job]
+            self.ran.append(job)
 
     def left(self, timeout):
         return timeout
@@ -59,7 +67,10 @@ class FakeHost:
             unit = command[2].removesuffix('.service')
             if not self.test.promotion.gate_file('block').exists() or unit not in promote.UNITS[self.name]['start']:
                 self.units.add(unit)
+                if unit == promote.WORKER:
+                    self.work()
             if unit == 'terrace-backup':
+                self.saved = dict(self.queue)
                 self.kept.append({'id': f'{len(self.kept)}' * 8, 'time': len(self.kept), 'tags': []})
         elif command[0] == 'systemctl' and command[1] == 'stop':
             self.units -= {unit.removesuffix('.service') for unit in command[2:]}
@@ -76,6 +87,7 @@ class FakeHost:
         elif 'pg_restore' in command:
             assert self.database not in self.databases
             self.databases[self.database] = 'snapshot'
+            self.queue = dict(self.saved)
         elif command[0] == 'cp':
             subprocess.run(['cp', '-R', *command[2:]], check=True)
         return text if check else (0, text)
@@ -91,6 +103,14 @@ class FakeHost:
             self.databases.pop(query.split()[-1], None)
         elif query.startswith('SELECT count(*)||'):
             return self.test.digest
+        elif 'SET tag = ' + repr(promote.HELD_JOB) in query:
+            waiting = [job for job, tag in self.queue.items() if not tag.startswith(promote.HELD_JOB)]
+            self.queue.update({job: promote.HELD_JOB + self.queue[job] for job in waiting})
+            return str(len(waiting))
+        elif 'SET tag = substr' in query:
+            self.queue = {job: tag.removeprefix(promote.HELD_JOB) for job, tag in self.queue.items()}
+            if promote.WORKER in self.units:
+                self.work()
         elif 'v2_job_queue' in query:
             return self.running_jobs
         return '-infinity'
@@ -302,7 +322,9 @@ class PromotionTest(unittest.TestCase):
         count = len(host.commands)
         self.assertTrue(self.again(host).recover())
         self.assertEqual((self.current, self.profile, host.databases['terrace_windmill']), (self.new, self.new, 'live'))
-        self.assertEqual(len(host.commands), count)
+        # Only the release of held jobs is repeated, which changes nothing the second time.
+        self.assertEqual(len(host.commands), count + 1)
+        self.assertIn('SET tag = substr', host.commands[-1])
 
     def test_interrupted_after_every_check_finishes_forward(self):
         host = self.promotion.host
@@ -419,6 +441,49 @@ class PromotionTest(unittest.TestCase):
             self.assertEqual(self.attempt(), 'untouched')
         self.assertFalse(any('stop' in line for line in host.commands))
 
+    def test_queued_job_runs_once_when_promoted(self):
+        host = self.promotion.host
+        host.queue = {'due': 'bash'}
+        self.assertEqual(self.attempt(), 'promoted')
+        self.assertEqual((host.ran, host.queue), (['due'], {}))
+        lines = host.commands
+        held = next(i for i, line in enumerate(lines) if "SET tag = 'terrace-held:'" in line)
+        released = next(i for i, line in enumerate(lines) if 'SET tag = substr(tag, 14)' in line)
+        self.assertLess(held, lines.index('systemctl stop podman-terrace-windmill-worker.service'))
+        self.assertLess(lines.index(f'{self.new}/bin/switch-to-configuration boot'), released)
+
+    def test_queued_job_runs_once_across_every_way_back(self):
+        for step in ('start terrace-backup', 'terrace-backup-restore', 'switch-to-configuration test', 'start terrace-windmill-migrate',
+                     'start podman-terrace-windmill-worker', '/site-check', 'nix-env'):
+            with self.subTest(step):
+                self.current = self.profile = self.old
+                self.promotion = self.again()
+                host = self.promotion.host
+                host.queue = {'due': 'bash'}
+                host.break_at, host.error = step, promote.Failed
+                self.assertEqual(self.attempt(), 'rolled back')
+                self.assert_official()
+                self.assertEqual((host.ran, host.queue), (['due'], {}))
+
+    def test_queued_job_stays_held_while_unfinished(self):
+        host = self.promotion.host
+        host.queue = {'due': 'bash'}
+        host.break_at, host.error = '/site-check', promote.Failed
+        with mock.patch.object(self.promotion, 'restore_database', side_effect=promote.Failed('disk full')):
+            self.assertEqual(self.attempt(), 'incomplete')
+        self.assertEqual((host.ran, host.queue), ([], {'due': 'terrace-held:bash'}))
+        self.assertTrue(self.again(host).recover())
+        self.assertEqual(host.ran, ['due'])
+
+    def test_job_taken_while_being_held_is_waited_for(self):
+        host = self.promotion.host
+        host.queue, host.units = {'due': 'bash'}, set()
+        answers = iter(['0', '1', '0', '0'])
+        with mock.patch.object(self.promotion, 'running_jobs', side_effect=lambda: next(answers)), mock.patch.object(promote.time, 'sleep'):
+            self.assertEqual(self.promotion.drain(60, hold=True), 1)
+        changes = [line.split('SET tag = ')[1][:6] for line in host.commands if 'SET tag = ' in line]
+        self.assertEqual(changes, ["'terra", 'substr', "'terra"])
+
     def test_alert_goes_back(self):
         host = self.promotion.host
         real = host.run
@@ -488,6 +553,9 @@ class HostTest(unittest.TestCase):
             self.assertEqual(host.run('cat', data='x'), 'x')
             with self.assertRaisesRegex(promote.Failed, 'too long'):
                 host.run('sleep', '30', timeout=0.1)
+            host.deadline = time.monotonic() + 0.3
+            with self.assertRaisesRegex(promote.Failed, 'time limit'):
+                host.run('sleep', '30')
             host.deadline = time.monotonic() - 1
             with self.assertRaisesRegex(promote.Failed, 'time limit'):
                 host.run('true')

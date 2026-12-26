@@ -27,7 +27,7 @@
   };
 in {
   name = "terrace-nix-promotion";
-  globalTimeout = 3 * 3600;
+  globalTimeout = 4 * 3600;
   nodes = {
     production = {
       config,
@@ -111,6 +111,14 @@ in {
                 exit 0
               fi
               if test -e "/run/promotion-test-fail-$1"; then
+                if test "$1" = windmill; then
+                  # What has run by now, and how many due jobs wait, with the new worker up.
+                  {
+                    cat /root/job-runs 2>/dev/null || true
+                    echo "held $(${pkgs.util-linux}/bin/runuser -u postgres -- ${pkgs.postgresql_18}/bin/psql -XAtq -d terrace_windmill \
+                      -c "SELECT count(*) FROM v2_job_queue WHERE tag LIKE 'terrace-held:%' AND scheduled_for <= now()")"
+                  } >/run/promotion-test-at-failure
+                fi
                 ${pkgs.util-linux}/bin/runuser -u postgres -- ${pkgs.postgresql_18}/bin/psql -Xq -d "terrace_$1" -c 'CREATE TABLE promotion_marker (id int)'
                 case "$1" in
                   vaultwarden) touch /var/lib/vaultwarden/promotion-marker ;;
@@ -185,6 +193,7 @@ in {
       environment.etc = {
         "gateway-protocol.py".source = ../website-gateway/protocol.py;
         "promotion-people".source = people;
+        "promotion-jobs.py".source = ./jobs.py;
       };
     };
     # The off-site stand-in: SFTP only.
