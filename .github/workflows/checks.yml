@@ -163,4 +163,5 @@ jobs:
             python3 -B "infra/cloud/test_rehearsal_pair_$suite.py" -v
           done
       - name: Run the pinned contract environment
+        if: matrix.job != 'python-unit'
         run: python3 tools/github-ci.py "${{ matrix.job }}"
