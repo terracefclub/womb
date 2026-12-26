@@ -173,6 +173,9 @@ are listed as dev dependencies.
   four were found in the built source maps of 2026.10.1+0; recheck on an
   upgrade), JavaScript copied into the source tree, the Rust crates inside the
   `@bitwarden/sdk-internal` WebAssembly and the licensed fonts and images.
+- That recheck can miss some: a package that ships its own source maps appears
+  in the bundle's maps under its original paths (such as `../src/index.ts`), not
+  under `node_modules`, so compare those paths too.
 
 ### Findings by service, 2026-12-22
 

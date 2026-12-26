@@ -107,12 +107,12 @@ class WebVaultTests(unittest.TestCase):
         "node_modules/@scope/shipped": {"version": "1.0.0"},
         "node_modules/a/node_modules/@scope/shipped": {"version": "2.0.0"},
         "node_modules/build-only": {"version": "1.0.0", "dev": True},
-        "node_modules/build-optional": {"version": "1.0.0", "devOptional": True},
+        "node_modules/dev-optional": {"version": "1.0.0", "devOptional": True},
         **{f"node_modules/{name}": {"version": "3.0.0", "dev": True} for name in SCAN["WEBVAULT"]["SHIPPED_DEV"]},
     }}
 
     def test_inventory_is_what_is_not_dev_only_and_what_the_bundle_carries(self):
-        expected = [("@scope/shipped", "1.0.0"), ("@scope/shipped", "2.0.0"),
+        expected = [("@scope/shipped", "1.0.0"), ("@scope/shipped", "2.0.0"), ("dev-optional", "1.0.0"),
                     *((name, "3.0.0") for name in SCAN["WEBVAULT"]["SHIPPED_DEV"])]
         self.assertEqual(SCAN["WEBVAULT"]["inventory"](self.LOCK), sorted(expected))
 

@@ -27,7 +27,8 @@ def inventory(lock):
         # Workspaces and the links to them are the vault's own source.
         if "node_modules/" not in path or package.get("link"):
             continue
-        if package.get("dev") or package.get("devOptional"):
+        # devOptional also covers optional dependencies of what ships, so it stays.
+        if package.get("dev"):
             continue
         pairs.add((package.get("name") or path.rsplit("node_modules/", 1)[1], package["version"]))
     require(pairs)
