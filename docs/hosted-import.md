@@ -10,7 +10,7 @@ Export the hosted workspace as a tar archive with schedules and triggers include
 or plain secret values. Then, on a private computer:
 
 ```sh
-tools/windmill-import-plan.py EXPORT.tar PLAN_DIRECTORY [--accept ITEM_PATH ...]
+tools/windmill-import-plan.py EXPORT.tar PLAN_DIRECTORY [--accept ITEM_FILE ...]
 ```
 
 It contacts nothing. `import.json` holds the API calls for Terrace's Windmill in the order they must run;
@@ -32,10 +32,11 @@ Terrace's own Windmill build.
 
 `codeToRead` gives a path, a line number and the reason, never the text. Read each line. If it holds a credential, move
 the credential to a secret variable in the hosted workspace, change it at its source, and export again. If it does not
-(a spreadsheet's number, a checksum), run the tool again with `--accept` and the item's path. Accepting an item turns off this search
+(a spreadsheet's number, a checksum), run the tool again with `--accept` and the item's file in the export, such as `f/Members/sync.script.json`. Accepting an item turns off this search
 for all of its text, so read all of it. The search looks for known token formats, values given to names such as `password` or
 `API_KEY`, passwords in addresses and on command lines, sentences, and long text that mixes letters and digits at random. It
-misses a short or lower-case password that no such name or word introduces, as in `login("club", "sunshine")`: still read the code.
+misses a short or lower-case password that no such name or word introduces, as in `login("club", "sunshine")`, one that is itself a
+plain name such as `my_password`, and checksums or tokens of no known format in a lock file. Still read the code.
 
 Job history is not exported, and
 other settings of a script or schedule (tags, limits, retries, handlers) are listed in `settingsToRepeat` to set again.

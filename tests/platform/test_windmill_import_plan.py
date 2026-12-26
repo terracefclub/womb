@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 
 TOOL = Path(__file__).resolve().parents[2] / "tools/windmill-import-plan.py"
@@ -42,7 +43,8 @@ HEXADECIMAL = "9f3a1c7e5b2d8f60" + "4a6c8e1b3d5f7092"
 CREDENTIALS = {
     "sheet.py": [f'client = connect("{RANDOM}")', f'API_KEY = "{HEXADECIMAL}"', 'password = "correct horse battery"', "login(password='sunshine')", 'headers = {"X-Api-Key": "abcdef123"}',
                  "# the password is hunter2222", "# token: moonlight", 'url = "postgres://club:sunshine@db.invalid/club"', 'send({"Authorization": "Bearer abc123def456"})',
-                 'KEY = """-----BEGIN PRIVATE KEY-----', 'bot = "xoxb-' + '12345678-abcdefgh"', 'secret: str = "moonlight-serenade"'],
+                 'KEY = """-----BEGIN PRIVATE KEY-----', 'bot = "xoxb-' + '12345678-abcdefgh"', 'secret: str = "moonlight-serenade"', 'password = "SunshineSecret!"', "DB_PASSWORD: sunshine99", 'if password == "hunter22x":',
+                 f"x @ https://{RANDOM}@packages.invalid/x"],
     "mail.sh": ["export PGPASSWORD=sunshine", "curl -u " + "club:sunshine" + " https://a.invalid", "mysql --password=sunshine", "API_TOKEN=abc123def psql", f"echo {RANDOM}+/=="],
 }
 ORDINARY = {
@@ -158,13 +160,34 @@ class ImportPlan(unittest.TestCase):
         self.assertEqual(sorted(report["secretsToEnter"]), ["f/Members/note (a field's name)", "f/Members/sheet", "f/Members/sync.summary"])
         # A person read the script and the sheet's number: both are planned as they are.
         (self.directory / "plan").rename(self.directory / "first")
-        accepted = subprocess.run([sys.executable, "-I", "-B", str(TOOL), str(self.directory / "export.tar"), str(self.directory / "plan"), "--accept", "f/Members/sync", "f/Members/sheet"], capture_output=True, text=True, timeout=60)
+        accepted = subprocess.run([sys.executable, "-I", "-B", str(TOOL), str(self.directory / "export.tar"), str(self.directory / "plan"), "--accept", "f/Members/sync.script.json", "f/Members/sheet.variable.json"], capture_output=True, text=True, timeout=60)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
         by_path = {call["body"].get("path"): call["body"] for call in json.loads((self.directory / "plan/import.json").read_text())}
         self.assertEqual((by_path["f/Members/sync"]["content"], by_path["f/Members/sheet"]["value"]), (export["f/Members/sync.py"], RANDOM))
         self.assertNotIn("f/Members/bill", by_path)
-        unknown = subprocess.run([sys.executable, "-I", "-B", str(TOOL), str(self.directory / "export.tar"), str(self.directory / "third"), "--accept", "f/Members/typo"], capture_output=True, text=True, timeout=60)
+        unknown = subprocess.run([sys.executable, "-I", "-B", str(TOOL), str(self.directory / "export.tar"), str(self.directory / "third"), "--accept", "f/Members/sync"], capture_output=True, text=True, timeout=60)
         self.assertEqual((unknown.returncode, (self.directory / "third").exists()), (1, False))
+
+    def test_nothing_of_a_schema_or_a_namesake_slips_through(self):
+        token = "ghp_" + "synthetic0" * 3
+        lock = f"y==1 --hash=sha256:{HEXADECIMAL * 2}"
+        export = {"f/a/x.script.json": {"schema": {"properties": {"expr": token, "b": {"type": "rawscript", "content": token}}}}, "f/a/x.py": "def main(): pass\n",
+                  "kind.resource-type.json": {"schema": {"expr": token}}, "f/a/x.b.resource.json": {"resource_type": "x", "value": {"note": "the password is hunter2222"}},
+                  "f/a/x.variable.json": {"value": RANDOM, "is_secret": False}, "f/a/y.flow.json": {"value": {"modules": [{"value": {"type": "rawscript", "language": "python3", "content": "x", "lock": lock}}]}}}
+        self.run_tool(export)
+        accepted = subprocess.run([sys.executable, "-I", "-B", str(TOOL), str(self.directory / "export.tar"), str(self.directory / "other"), "--accept", "f/a/x.script.json"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        for directory in ["plan", "other"]:
+            written = (self.directory / directory / "import.json").read_text()
+            for value in [token, RANDOM, "hunter2222"]:
+                self.assertNotIn(value, written)
+            self.assertIn(lock, written)
+
+    def test_a_long_line_does_not_take_hours(self):
+        scan, started = tool().scan, time.monotonic()
+        for piece in ["pass", "password", "password ", "password='", "password=", "Bearer ", "Bearer a", "--user a", "://", "token: ", "a1B"]:
+            scan(piece * (200_000 // len(piece)), True)
+        self.assertLess(time.monotonic() - started, 60)
 
     def test_an_incomplete_compressed_or_repeated_archive_is_refused(self):
         self.run_tool(EXPORT)
