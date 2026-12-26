@@ -717,5 +717,12 @@ class UnversionedComponentTest(unittest.TestCase):
             self.assertEqual(audit["versioned_sbom"](report, "root", str, {"local-wrapper"}), ["local-wrapper"])
 
 
+class FailureKindTests(unittest.TestCase):
+    def test_names_the_failure_and_exit_status_but_not_the_command(self):
+        kind = audit["failure_kind"]
+        self.assertEqual(kind(subprocess.CalledProcessError(9, ["tool", "secret"])), "CalledProcessError 9")
+        self.assertEqual(kind(subprocess.TimeoutExpired(["tool", "secret"], 300)), "TimeoutExpired")
+        self.assertEqual(kind(ValueError("secret")), "ValueError")
+
 if __name__ == "__main__":
     unittest.main()
