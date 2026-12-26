@@ -250,7 +250,16 @@ Adding a person to Windmill therefore takes it offline from the `apply` until th
 **Going back.** `terrace-production rollback` returns to the previous release's
 services. If the newer release changed an application's database, `apply` refuses to open the
 older one on it: each release checks the database's list of migrations before anything of the
-application starts. Restore the backup taken before the update.
+application starts. Put the applications back to the backup taken before the update, on the same server:
+
+```sh
+sudo terrace-backup-restore --target primary --snapshot ID --dest /var/lib/terrace-restore
+sudo terrace-applications restore documenso windmill vaultwarden   # or only the one that needs it
+```
+
+What people did in those applications after that backup is not in it. It is not deleted: the newer database stays as
+`terrace_NAME_replaced` and the newer files as `PATH.replaced`. Once everybody has checked the result, remove them, and
+the decrypted copy: `sudo -u postgres dropdb terrace_NAME_replaced`, `sudo rm -rf /var/lib/*.replaced /var/lib/terrace-restore`.
 
 A backup and a release step never overlap, however each was started: a backup, also `terrace-backup run`
 typed by hand, holds `/run/terrace-applications.lock` until it has finished. Meanwhile `terrace-applications apply`,

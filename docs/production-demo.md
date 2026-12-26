@@ -32,11 +32,17 @@ and stay readable in the builder's Nix store until its next garbage collection.
 3. Only SSH and HTTPS answer from another machine.
 4. In a real browser, through Terrace sign-in: a document is sent, signed and sealed; a private variable is saved and
    scripts run, including Python 3.12; a password item and its attachment are stored and read back.
-5. Memory and disk stay within the profile's limits while 20 visitors read every service, people work and a backup runs.
-6. A signed update to another build of each application, and the rollback, keep all data.
-7. No secret delivered to the server is in a file, in a log or in the arguments of a running process, nor on the raw disk.
+5. The server is filled with a few years of made-up data (about 2.7 GB: 1,500 people, 1,500 signed documents, 60,000 finished
+   jobs, 400 pictures, 800 vault items and 400 vault files).
+6. The server starts with the release of each application before the current one, and a signed update brings the current
+   ones. Each changes its database; all earlier data is unchanged and every service passes its browser check.
+7. For 30 minutes 40 visitors read every service, a script holding a 400 MB table is always running, one person works in each
+   application and backups follow each other. Memory and disk stay within the profile's limits.
+8. After a rollback the older releases refuse the newer databases and change nothing. The backup from before the update, put
+   back on the same server, brings the older releases and their data back.
+9. No secret delivered to the server is in a file, in a log or in the arguments of a running process, nor on the raw disk.
    Left out: the database's files, the Nix store, and on the raw disk the sign-in secrets Keycloak keeps in its database.
-8. The server and its disk are destroyed. An empty replacement with a new key restores the backup: the checked records are unchanged, everybody signs
+10. The server and its disk are destroyed. An empty replacement with a new key restores the backup: the checked records are unchanged, everybody signs
    in again, the signed document and the password item open, and Windmill runs a new Python script.
 
 ## Size
@@ -58,8 +64,6 @@ longer use, to fit a 16 GB server.
 
 ## What it does not show
 
-- An update between two different application versions. The update here is the same program under another release
-  identity; the version change is proven by the [migration rehearsal](nix-migration-rehearsal.md).
 - Real mail, payments, DNS, public certificates or members. Mail goes to a local mailbox.
 - A real provider's network, disks or firewall, or many days of use.
 - Alerts. Monitoring stays off until the club chooses where alerts go.
