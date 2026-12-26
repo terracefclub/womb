@@ -48,7 +48,8 @@ Enable them individually after measuring the combined stack and wiring
 production secrets, OIDC, backup ownership and application-level restore checks.
 [Production prerequisites](production-profile.md#decisions-waiting-on-the-owner),
 [all-services coverage](full-rehearsal.md#all-services-composition),
-[official-to-Nix migration, recovery and rollback](nix-migration-rehearsal.md).
+[official-to-Nix migration, recovery and rollback](nix-migration-rehearsal.md),
+[promotion command](nix-promotion.md).
 
 ## What has run
 
@@ -78,8 +79,7 @@ compares backup roots with the application state they must cover. Update the
 inventory when approved service placement or backup policy changes.
 
 ```sh
-direnv exec . nix eval --offline --raw --impure --option builders "" --option max-jobs 0 \
-  --file infra/nixos/production-eval-check.nix
+direnv exec . infra/nixos/production-eval-check.py
 direnv exec . nix eval --offline --raw --impure --option builders "" --option max-jobs 0 \
   --option allow-import-from-derivation false --file platform/service-coverage-check.nix
 ```
@@ -124,7 +124,10 @@ another version of a blocked package needs that version fixed or excepted, even
 when the advisory already blocked the old one. Every
 day `.github/workflows/trunk-scan.yml` scans `trunk` itself; when it fails, the
 run fails and opens or updates the one issue titled "Trunk vulnerability scan is
-failing", and a passing run closes it. A newly published advisory therefore turns
+failing", and a passing run closes it. To exercise that path without a finding,
+run `gh workflow run trunk-scan.yml --ref BRANCH -f drill=fail`, then
+`fail-changed`, then `pass`: it plants a result and keeps its own issue, titled
+"Drill: …", which `pass` closes. A newly published advisory therefore turns
 that red until it is fixed or triaged, without blocking unrelated work. Windmill and Documenso keep
 their own source audits.
 

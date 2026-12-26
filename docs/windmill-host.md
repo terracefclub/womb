@@ -737,6 +737,7 @@ Python 3.12, read what it already records, without changing anything:
 look for script locks starting `# py: 3.13`. Upstream gives new instances 3.13,
 and a stored value outranks the image's `INSTANCE_PYTHON_VERSION`. If either
 shows 3.13, set the instance to 3.12 and lock those scripts again first.
+[`terrace-promote`](nix-promotion.md) checks both and refuses until it is done.
 
 ### Managed Python runtime
 

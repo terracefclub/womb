@@ -28,6 +28,7 @@
     nixosModules.website-gateway = import ./website-gateway.nix;
     nixosModules.documenso = import ./documenso.nix;
     nixosModules.vaultwarden = import ./vaultwarden.nix;
+    nixosModules.nix-promotion = import ./nix-promotion.nix;
     # Production roles (docs/production-profile.md); each brings sops-nix.
     nixosModules.production-app = {imports = [sops-nix.nixosModules.sops ./production/app.nix];};
     nixosModules.production-relay = {imports = [sops-nix.nixosModules.sops ./production/relay.nix];};

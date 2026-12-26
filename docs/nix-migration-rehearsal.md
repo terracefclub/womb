@@ -3,7 +3,11 @@
 This rehearsal moves synthetic data from the published application artifacts
 to the Nix-built candidates, recovers the migrated state from an off-site
 copy on an empty guest, and returns to the published artifacts. It changes no
-pin, host profile or real data.
+pin, host profile or real data. [`terrace-promote`](nix-promotion.md) does the
+move on a running host and only accepts artifacts that a finished rehearsal used.
+
+Runs between Womb PR 191 and the promotion change had the source-built web vault
+on both sides, so their Vaultwarden switch compared a build with itself.
 
 | Service | Official artifact | Nix-built candidate |
 | --- | --- | --- |
@@ -141,10 +145,11 @@ be denied. Do the same after any restore of an older Windmill database.
 
 ## Cloud leg
 
-Not run. It needs one owner approval for one disposable Hetzner lease: one CPX22
-server, one IPv4 address, one firewall and one SSH key in Helsinki, for at most
-six hours, with teardown. Only the backup target leaves the builder. The
-application guests stay there.
+Passed on 2026-12-26 at `e6e5443` (see [Result](#result)). Every new run needs
+its own owner approval for one disposable Hetzner lease: one CPX22 server, one
+IPv4 address, one firewall and one SSH key in Helsinki, for at most six hours,
+with teardown. Only the backup target leaves the builder. The application guests
+stay there.
 
 Run this from a Mac checkout of the reviewed commit:
 
@@ -186,21 +191,30 @@ is a separate lease and needs its own plan.
 
 ## Result
 
-Synthetic data on one builder. Commits are from before the squash.
+Synthetic data only. Builder-run commits are from before the squash.
 
 | Run | Recovery store | Commit | Outcome |
 | --- | --- | --- | --- |
+| Cloud leg, 2026-12-26 | Disposable Hetzner host in Helsinki | `e6e5443` | 46 of 46 steps passed, 09:02 to 09:59 UTC, 2 snapshots read back |
 | `eb6034b5`, 2026-12-23 | Second test guest | `ddf9f1f`, on the 2026-12-16 nixpkgs revision | 46 steps passed in 2,235 s |
 | `965995af`, 2026-12-22 | Separate stock Debian host on the builder | `8b022f2`, on the previous nixpkgs revision and without the planted code on the replacement guest | 46 steps passed in 2,346 s, 2 snapshots read back |
 
-Both runs purged every guest disk. The second also purged its accounts, keys and
-repository. The launcher has prepared a builder without a lease. Its leased part
-has only unit tests.
+Both builder runs purged every guest disk. The second also purged its accounts,
+keys and repository.
+
+In the cloud leg the backups went to Hetzner while the application guests stayed
+on the falcon builder. Documenso, Windmill and Vaultwarden each moved from the
+official build to the Nix build, were recovered on an empty guest from the
+Hetzner copy and were rolled back with the original data intact. The repository
+was purged, the host deleted, and the provider inventory then equalled the one
+taken before the run
+([record](https://github.com/terracefclub/womb/issues/92#issuecomment-8090286287)).
+Applications running on cloud hosts remain unproven.
 
 ## Limits
 
-The guests share one builder and one virtual network. This does not show a
-provider install, a different site, public DNS or certificates, real data, or
+The guests share one builder and one virtual network. Apart from the cloud leg's
+off-site store, this does not show a provider install, a different site, public DNS or certificates, real data, or
 production load. Passing it does not lift the vulnerability gates on the
 [Documenso](documenso-source.md#security-review-before-promotion) and
 [Windmill](windmill-source-audit.md) candidates.

@@ -39,6 +39,7 @@ its configuration remains local to this worktree.
 - [Runtime source inventory and binary exceptions](docs/source-inventory.md)
 - [Website release audit and software inventory](docs/release-audit.md)
 - [Migration and recovery requirements](docs/migration.md)
+- [Promotion of the Nix-built services on a running host](docs/nix-promotion.md)
 - [Restore promotion: putting a recovery into service (written from the rehearsals, not drilled)](docs/restore-promotion.md)
 - [Credential rotation: inventory and procedures (written from the code, not drilled)](docs/credential-rotation.md)
 - [Host updates: deploying a new revision or website pin, and going back (written from the code, not drilled)](docs/host-updates.md)
