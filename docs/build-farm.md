@@ -4,8 +4,8 @@
 several workers can use several machines at once. No machine list is committed:
 pass the SSH destination, and put SSH options in `BUILD_FARM_SSH`.
 
-A builder needs x86_64 Linux, Nix with flakes, git, `/dev/kvm` for VM tests,
-and an account you already reach by SSH key. Nothing is installed or configured
+A builder needs x86_64 Linux, Nix with flakes, git, `/dev/kvm` and `kvm` among
+its Nix `system-features`, and an account you already reach by SSH key. Nothing is installed or configured
 on it; a builder without `python3` gets the pinned one for the run through
 `nix shell`.
 
@@ -25,6 +25,21 @@ command there with `BUILD_LOCK` set, and removes that directory afterwards
 (`--keep`, or a lost SSH connection, leaves it for diagnosis; stop its `git fsmonitor--daemon` before
 removing it). The exit status is the command's.
 
+## Hosts restricted to light work
+
+A host's owner takes it out of VM and heavy work by leaving `kvm` out of its Nix
+`system-features`. `tools/build-farm` then refuses the run (exit 69) before
+sending anything, and `--status` shows `vm_jobs=no`. Do not change the host or
+work around the refusal; use another builder. A VM test on such a host is a
+suspected cause of a disk stall on a shared server (2026-12-24).
+
+A light evaluation may still run there with `--eval-only`: Nix is told to build
+nothing, locally or on remote builders, and the run is stopped after 30 minutes.
+
+```sh
+tools/build-farm --eval-only user@restricted-host -- nix eval --raw --impure --file platform/service-coverage-check.nix
+```
+
 ## Using three builders at once
 
 Give each independent check its own builder and keep the shared-queue host for
@@ -43,8 +58,7 @@ tools/build-farm "$A" -- flock -w 14400 /path/to/shared.lock platform/check iden
   same file. `--status` lists the holder and the queue (`--lock PATH` for
   another lock).
 - **Never wrap a check in `flock` on its own `BUILD_LOCK`.** On builders that use
-  the default lock, such as `octopus` and `sirver`, run the check directly, with
-  no `flock` wrapper; `run-check` refuses a lock its parent already holds.
+  the default lock, run the check directly, with no `flock` wrapper; `run-check` refuses a lock its parent already holds.
   Where a builder has a separate shared queue file (not `BUILD_LOCK`), wrap with
   `flock -w SECONDS LOCK` as above.
 - The run is refused (exit 75) with less than 100 GB free on the builder's home

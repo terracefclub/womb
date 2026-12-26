@@ -281,6 +281,11 @@ class BuildFarmTest(unittest.TestCase):
         self.env.update(BUILD_FARM_SSH=str(ssh), GIT_SSH_VARIANT="simple", GIT_CONFIG_GLOBAL=os.devnull,
                         GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
                         GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
+        stand_ins = root / "bin"
+        stand_ins.mkdir()
+        (stand_ins / "nix").write_text('#!/bin/sh\necho "${FAKE_FEATURES-benchmark kvm}"\n')
+        (stand_ins / "nix").chmod(0o700)
+        self.env["PATH"] = f"{stand_ins}{os.pathsep}{self.env['PATH']}"
         (self.source / "check").write_text('#!/bin/sh\necho "arg=$1 lock=$BUILD_LOCK extra=$EXTRA"\nexit "${2:-0}"\n')
         (self.source / "check").chmod(0o755)
         for command in (["init", "-q"], ["add", "check"], ["commit", "-qm", "x"]):
@@ -302,7 +307,7 @@ class BuildFarmTest(unittest.TestCase):
 
     def test_transfers_the_exact_commit_without_bypassing_hooks(self):
         # Every git call, local and on the stand-in builder, goes through this recorder.
-        bin_dir, log = self.source.parent / "bin", self.source.parent / "git.log"
+        bin_dir, log = self.source.parent / "git-bin", self.source.parent / "git.log"
         bin_dir.mkdir()
         (bin_dir / "git").write_text(f'#!/bin/sh\necho "$@" >>"{log}"\nexec "{shutil.which("git")}" "$@"\n')
         (bin_dir / "git").chmod(0o700)
@@ -352,6 +357,23 @@ class BuildFarmTest(unittest.TestCase):
         self.assertIn(f"holder pid={jobs[0].pid} ", result.stdout)
         self.assertIn(f"waiting pid={jobs[1].pid} ", result.stdout)
         self.assertNotIn("fcntl", result.stdout)
+
+    def test_refuses_a_builder_without_kvm_before_sending_anything(self):
+        for features in ("benchmark big-parallel", ""):
+            with self.subTest(features=features):
+                self.env["FAKE_FEATURES"] = features
+                result = self.farm("builder", "--", "./check", "x")
+                self.assertEqual(result.returncode, 69, result.stderr)
+                self.assertIn("does not offer kvm", result.stderr)
+                self.assertEqual(self.checkouts(), [])
+
+    def test_evaluation_only_runs_there_without_building(self):
+        self.env["FAKE_FEATURES"] = "benchmark"
+        (self.source / "check").write_text('#!/bin/sh\necho "$NIX_CONFIG"\n')
+        subprocess.run(["git", "commit", "-qam", "y"], cwd=self.source, env=self.env, check=True)
+        result = self.farm("--eval-only", "builder", "--", "./check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "max-jobs = 0\nbuilders =\n")
 
     def test_rejects_option_like_host(self):
         self.assertEqual(self.farm("-oProxyCommand=x", "--", "./check").returncode, 2)
