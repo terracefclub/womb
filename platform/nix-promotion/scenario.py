@@ -146,14 +146,25 @@ def forced_failure(service):
     """The new build works and has stored data when the last check fails."""
     before, expected = system(), witness(service)
     fail_after_checks(service)
-    with timed(service + ': promotion with a failing check goes back by itself'):
-        output = promote(service, 1)
+    # On a busy host another step can fail first. Going back must be right after any failure, but only the
+    # last check leaves data to remove, so the case is repeated until that check was the cause.
+    for attempt in range(3):
+        with timed(service + ': promotion with a failing check goes back by itself'):
+            output = promote(service, 1)
+        result = receipt()
+        assert 'ROLLED BACK' in output and result['outcome'] == 'rolled back'
+        clean(service)
+        assert system() == before and witness(service) == expected
+        intended = 'site-check failed' in result['reason']
+        if not intended:
+            print('OTHER FAILURE ' + service + ' ' + result['reason'])
+            production.succeed('systemctl start terrace-backup.service', timeout=600)
+        settled(service, 'official')
+        if intended:
+            break
+    else:
+        raise AssertionError('the last check was never reached')
     production.succeed('rm /run/promotion-test-fail-' + service)
-    clean(service)
-    assert 'ROLLED BACK' in output and receipt()['outcome'] == 'rolled back'
-    assert 'site-check failed' in receipt()['reason']
-    assert system() == before and witness(service) == expected
-    settled(service, 'official')
 
 
 def killed(service, crash=False):
