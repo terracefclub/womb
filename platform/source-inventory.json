@@ -217,7 +217,9 @@
       },
       "bindings": {
         "platform/windmill/source/default.nix": [
-          "builtins.readFile ./release.json",
+          "builtins.readFile ./release.json"
+        ],
+        "platform/windmill/source/recipe.nix": [
           "hash = pin.sourceHash;",
           "inherit (pin) version cargoHash;"
         ],
