@@ -1063,7 +1063,7 @@ Everything in this subsection is PROVEN IN VM REHEARSAL on synthetic data (Womb 
     - Status: PROVEN IN VM REHEARSAL (Womb `81ef6dd` (PR 50), VM rehearsal 2026-11-19 on synthetic data: both roles booted; tested at commit `cbf129f`; VM proof receipt `4da83e00…883f`, 199 assertions; the evaluation check rejects 71 unsafe variants)
     - Do (verbatim from the document):
     ```bash
-    nix eval --raw --impure --option builders "" --file infra/nixos/production-eval-check.nix
+    infra/nixos/production-eval-check.py
     BUILD_LOCK=/path/to/shared-heavy.lock platform/production-check WEB_ARCHIVE CMS_ARCHIVE TFC_SOURCE
     ```
     - Worked if: the evaluation check passes and the VM proof passes (secrets pushed, adopted, Headscale and HTTPS answering, a backup) with no secret value found in the closure, units, journals, process arguments or disk.
