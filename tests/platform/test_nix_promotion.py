@@ -638,7 +638,9 @@ class EvidenceTest(unittest.TestCase):
         paths = {name: ['/nix/store/' + 'a' * 32 + '-' + name] for name in evidence_tool.NAMES}
         self.result = {'target': 'external', 'candidates': paths}
         verdict = {'passed': True, 'evaluated': '2026-12-26', 'subject': {'archiveSha256': hashlib.sha256(b'image').hexdigest()}, 'scopes': {}}
-        self.gates = {'documenso': verdict, 'windmill': dict(verdict), 'service': {'vaultwarden': {**verdict, 'subject': {'closureRootId': 'x'}}}}
+        self.gates = {'documenso': verdict, 'windmill': dict(verdict), 'service': {
+            'vaultwarden': {**verdict, 'subject': {'closureRootId': 'x'}},
+            'webvault': {**verdict, 'evaluated': '2026-12-25', 'subject': {'closureRootId': 'y', 'storePath': paths['vaultwarden'][0]}}}}
 
     def make(self, *extra):
         (self.run_directory / 'receipt.json').write_text(json.dumps(self.receipt))
@@ -660,12 +662,17 @@ class EvidenceTest(unittest.TestCase):
         self.assertEqual(code, 0)
         value, _ = promote.load_evidence(output)
         self.assertEqual(value['services']['windmill']['artifacts'][0]['narHash'], 'sha256:nar')
+        gate = value['services']['vaultwarden']['gate']
+        self.assertEqual((gate['evaluated'], gate['subject']['webvault']['closureRootId']), ('2026-12-25', 'y'))
 
     def test_rejections(self):
         for change, message in [(lambda: self.receipt.update(complete=False), 'did not complete'),
                                 (lambda: self.result.pop('candidates'), 'recorded no artifacts'),
                                 (lambda: self.gates['windmill'].update(subject={'archiveSha256': 'other'}), 'another windmill image'),
-                                (lambda: self.gates['service']['vaultwarden'].update(passed=False), 'did not pass for vaultwarden')]:
+                                (lambda: self.gates['service']['vaultwarden'].update(passed=False), 'did not pass for vaultwarden'),
+                                (lambda: self.gates['service']['webvault'].update(passed=False), 'did not pass for the Vaultwarden web vault'),
+                                (lambda: self.gates['service'].pop('webvault'), 'no web vault verdict'),
+                                (lambda: self.gates['service']['webvault'].update(subject={'storePath': 'other'}), 'another web vault')]:
             with self.subTest(message):
                 self.setUp()
                 change()

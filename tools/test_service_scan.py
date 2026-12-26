@@ -134,12 +134,31 @@ class WebVaultTests(unittest.TestCase):
         for excepted, passed, stale in (([], False, 0), ([key], True, 0), ([key, CURL], False, 1)):
             with self.subTest(excepted=excepted), tempfile.TemporaryDirectory() as directory:
                 path = Path(directory)
-                (path / "summary.json").write_text(json.dumps({"lockSha256": "lock", "databaseArchiveSha256": "db"}))
+                (path / "summary.json").write_text(json.dumps({"lockSha256": "lock", "databaseArchiveSha256": "db", "storePath": "/nix/store/x"}))
                 (path / "grype.json").write_text(json.dumps(report))
                 (path / "webvault.json").write_text(json.dumps(
                     {"schemaVersion": 1, "exceptions": [exception(entry) for entry in excepted]}))
                 verdict = SCAN["evaluate"]("webvault", path, TODAY, exceptions=path)
                 self.assertEqual((verdict["passed"], len(verdict["stale"])), (passed, stale))
+
+
+class TrunkScanTests(unittest.TestCase):
+    def test_the_trunk_scan_names_no_services_so_it_covers_the_web_vault(self):
+        repository = ROOT.parent
+        self.assertIn('tools/service-scan-ci "$RUNNER_TEMP/service-scan" ||',
+                      (repository / ".github/workflows/trunk-scan.yml").read_text())
+        self.assertIn("webvault = import ../platform/vaultwarden/web-source.nix;",
+                      (repository / "tools/service-closures.nix").read_text())
+
+    def test_a_failing_web_vault_turns_the_issue_red(self):
+        self.assertIn("- webvault: finding CVE-2026-0001 curl 8.0.0", findings_of({"webvault": judge([CURL])}))
+
+
+def findings_of(summary):
+    with tempfile.TemporaryDirectory() as directory:
+        report = Path(directory) / "services.json"
+        report.write_text(json.dumps(summary))
+        return ISSUE["findings"](1, report)
 
 
 class UnchangedTests(unittest.TestCase):

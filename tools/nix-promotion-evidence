@@ -62,15 +62,26 @@ def rehearsed(run, checkout):
 def verdict(name, path, artifacts):
     value = json.loads(path.read_text())
     if name == 'vaultwarden':
-        # The server's verdict. The web vault has its own ('webvault'), which promotion does not read.
-        value = value['vaultwarden']
+        return vaultwarden_verdict(value, artifacts)
     require(value['passed'] is True, f'the release gate did not pass for {name}')
     datetime.date.fromisoformat(value['evaluated'])
-    if name != 'vaultwarden':
-        with open(artifacts[0], 'rb') as archive:
-            found = hashlib.file_digest(archive, 'sha256').hexdigest()
-        require(value['subject']['archiveSha256'] == found, f'the release gate judged another {name} image')
+    with open(artifacts[0], 'rb') as archive:
+        found = hashlib.file_digest(archive, 'sha256').hexdigest()
+    require(value['subject']['archiveSha256'] == found, f'the release gate judged another {name} image')
     return {key: value[key] for key in ('passed', 'evaluated', 'subject')}
+
+
+def vaultwarden_verdict(scan, artifacts):
+    """The server and the static web vault are scanned apart, and both must pass."""
+    require('webvault' in scan, 'the service scan has no web vault verdict')
+    server, webvault = scan['vaultwarden'], scan['webvault']
+    require(server['passed'] is True, 'the release gate did not pass for vaultwarden')
+    require(webvault['passed'] is True, 'the release gate did not pass for the Vaultwarden web vault')
+    require(webvault['subject']['storePath'] == artifacts[0], 'the release gate judged another web vault')
+    # The older of the two, so that neither result can be staler than promotion allows.
+    evaluated = min(datetime.date.fromisoformat(part['evaluated']) for part in (server, webvault))
+    return {'passed': True, 'evaluated': evaluated.isoformat(),
+            'subject': {**server['subject'], 'webvault': webvault['subject']}}
 
 
 def main(argv=None):
