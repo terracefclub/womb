@@ -3,7 +3,10 @@
 # module and the lease host with its update variants, plus variants that must be
 # rejected, each for the stated reason. No builds, provider calls, credentials
 # or guest state. docs/production-profile.md
-let
+#
+# Each evaluated system stays in the evaluator's memory, so one process for all of them needs over 10 GB. Run the
+# parts one process at a time with production-eval-check.py; `part` is an index, or null for their number.
+{part}: let
   install = builtins.getFlake "path:${toString ./.}";
   platform = builtins.getFlake "path:${toString ../../platform}";
   lib = platform.inputs.nixpkgs.lib;
@@ -756,141 +759,164 @@ let
     (atBound ["terrace" "website" "operatorToolMaxSeconds"] 60)
     (atBound ["terrace" "website" "operatorToolMaxSeconds"] 86400)
   ];
+  # Checks of the same systems share a part.
+  positives = [
+    [
+      (coverage.check "production" "app" (app {}).config)
+      (coverage.check "production" "relay" (relayAs "rehearsal" {}).config)
+      (coverage.check "production" "relay" (relayAs "production" {}).config)
+      # Without deploy keys Nix keeps its defaults: root the only trusted user, signatures required, only the cache key.
+      (lib.assertMsg (nixTrust (app {})
+        == {
+          trusted-users = ["root"];
+          require-sigs = true;
+          trusted-public-keys = [cacheKey];
+          extra = null;
+        }) "Default production Nix trust changed: ${builtins.toJSON (nixTrust (app {}))}")
+      (lib.assertMsg (nixTrust (relayAs "rehearsal" {}) == nixTrust (app {})) "Default relay Nix trust differs")
+      # With a deploy key it is added, and nothing else changes.
+      (lib.assertMsg (nixTrust appWithKey
+        == {
+          trusted-users = ["root"];
+          require-sigs = true;
+          trusted-public-keys = [cacheKey];
+          extra = [deployKey];
+        }) "Deploy key trust: ${builtins.toJSON (nixTrust appWithKey)}")
+      (lib.assertMsg (violations "app" appWithKey == []) "Production app with a deploy key violations: ${toString (violations "app" appWithKey)}")
+      # The system manifest names this host's role, name and instance, and the release's migration list.
+      (lib.assertMsg (let m = manifestOf (app {}); in m.schema == 1 && m.role == "app" && m.hostName == "app" && m.instance == "production" && m.website.revision == pin.revision && m.website.migrations == pin.migrations && m.wombRevision == null && m.versions.keycloak != null) "App manifest: ${builtins.toJSON (manifestOf (app {}))}")
+      (lib.assertMsg (let m = manifestOf (relayAs "rehearsal" {}); in m.role == "relay" && m.hostName == "relay" && m.website == null && m.versions.headscale != null) "Relay manifest: ${builtins.toJSON (manifestOf (relayAs "rehearsal" {}))}")
+    ]
+    [
+      (lib.assertMsg (positive.app == []) "Production app violations: ${toString positive.app}")
+      (lib.assertMsg (positive.static == []) "Static-network app violations: ${toString positive.static}")
+      (lib.assertMsg (positive.relayRehearsal == []) "Relay (rehearsal addressing) violations: ${toString positive.relayRehearsal}")
+      (lib.assertMsg (positive.rehearsal == []) "Rehearsal instance violations: ${toString positive.rehearsal}")
+      (lib.assertMsg (positive.appAcme == []) "Production app with ACME violations: ${toString positive.appAcme}")
+      (lib.assertMsg (positive.appOtherAuthority == []) "Production app with another CA violations: ${toString positive.appOtherAuthority}")
+      (lib.assertMsg (positive.relayAcmeRehearsal == []) "Relay with ACME (rehearsal addressing) violations: ${toString positive.relayAcmeRehearsal}")
+      (lib.assertMsg (positive.rehearsalAcme == []) "ACME rehearsal instance violations: ${toString positive.rehearsalAcme}")
+      (lib.assertMsg (relayAcmeDocumentation == relayDocumentation) "Production relay with ACME and a documentation address: ${toString relayAcmeDocumentation}")
+      (lib.assertMsg (relayDocumentation == ["assertion: Terrace production relay needs its verified public IPv4 (no private, shared, loopback, link-local, benchmarking or documentation range)." "toplevel does not evaluate: Terrace production relay needs its verified public IPv4 (no private, shared, loopback, link-local, benchmarking or documentation range)."]) "Production relay with a documentation address: ${toString relayDocumentation}")
+    ]
+    [
+      # Hetzner hardware: DHCP on every interface (none pinned), the virtio drivers, systemd-boot without firmware variables, the verified disk.
+      (lib.assertMsg (positive.hetzner == []) "Production app on the Hetzner hardware module violations: ${toString positive.hetzner}")
+      (lib.assertMsg (let
+        c = hetznerApp.config;
+      in
+        c.networking.useDHCP
+        && c.networking.interfaces == {}
+        && builtins.elem "multi-user.target" c.systemd.services.dhcpcd.wantedBy
+        && subset ["virtio_net" "virtio_pci" "virtio_scsi"] c.boot.initrd.availableKernelModules
+        && c.boot.loader.systemd-boot.enable
+        && !c.boot.loader.efi.canTouchEfiVariables
+        && !c.boot.loader.grub.enable
+        && c.disko.devices.disk.system.device == "/dev/sda") "Hetzner hardware module: DHCP, virtio drivers, boot loader or disk differ")
+      (lib.assertMsg (let
+        system = paired.evaluated;
+        cfg = system.config;
+        manifest = manifestOf system;
+        target = cfg.terrace.backup.targets.primary;
+      in
+        violations "app" system
+        == []
+        && paired.install.drvPath != ""
+        && cfg.services.openssh.settings.AllowTcpForwarding == "remote"
+        && cfg.services.openssh.settings.GatewayPorts == "no"
+        && cfg.services.openssh.settings.PermitListen == "127.0.0.1:22433"
+        && toString cfg.environment.etc."terrace/pair-app-ca.pem".source == toString leaseInputs.runCa
+        && !cfg.terrace.production.rehearsalHarness
+        && cfg.sops.secrets."rehearsal/users-json".mode == "0400"
+        && !(leaseSystems.v0.config.sops.secrets ? "rehearsal/users-json")
+        && paired.installOutputs.system.drvPath == cfg.system.build.toplevel.drvPath
+        && paired.installOutputs.role == "app"
+        && ! (paired ? variants)
+        && ! (paired ? systems)
+        && manifest.website.revision == pin.revision
+        && manifest.website.migrations == pin.migrations
+        && target.sftp.port == leaseInputs.backupPort
+        && target.repository == "sftp:tr-app-w-bbbbbbbb@127.0.0.1:repository/app"
+        && cfg.environment.etc."terrace/backup/primary-known-hosts".text == "[127.0.0.1]:22433 ${operatorKey}\n") "Paired app install release, backup or safety contract differs")
+    ]
+    [
+      # The lease host: V0 to V3 and V5 hold every invariant; V4 breaks exactly one, its failing unit.
+      (lib.assertMsg (lib.all (name: leaseViolations.${name} == []) ["v0" "v1" "release" "v2" "v3" "v5"]) "Lease host violations: ${builtins.toJSON leaseViolations}")
+      (lib.assertMsg (leaseViolations.v4 == ["boot services: terrace-lease-broken"]) "Lease V4 violations: ${toString leaseViolations.v4}")
+      # Each variant changes only what its lease step exercises.
+      (lib.assertMsg (let
+        p = lib.mapAttrs (_: bootParts) leaseSystems;
+      in
+        p.v1 == p.v0 && p.release == p.v0 && p.v2.kernel == p.v0.kernel && p.v2.modules == p.v0.modules && p.v2.initrd != p.v0.initrd && p.v3 == p.v2 && p.v4 == p.v2 && p.v5 == p.v2) "Lease variants: kernel, initrd or modules differ unexpectedly")
+      (lib.assertMsg (let
+        s = lib.mapAttrs (_: sshdConfig) leaseSystems;
+      in
+        s.v1 == s.v0 && s.release == s.v0 && s.v2 == s.v0 && s.v3 != s.v2 && s.v4 == s.v3 && s.v5 == s.v3) "Lease variants: sshd configuration changes elsewhere than V3")
+      (lib.assertMsg (lib.length (lib.unique (lib.mapAttrsToList (_: system: system.config.system.build.toplevel.drvPath) leaseSystems)) == 7) "Lease variants are not seven distinct systems")
+      # Only V5's boot loader step fails (its extra install command), and the others add none.
+      (lib.assertMsg (lib.mapAttrs (_: system: system.config.boot.loader.systemd-boot.extraInstallCommands) leaseSystems
+        == lib.mapAttrs (name: _:
+          if name == "v5"
+          then "echo 'terrace-lease V5: the boot loader step fails by design' >&2; exit 1"
+          else "")
+        leaseSystems) "Lease variants: a boot loader install command other than V5's")
+      (lib.assertMsg (lib.all (name: let
+        m = leaseManifest name;
+        r =
+          if builtins.elem name ["v0" "v1"]
+          then previousPin
+          else pin;
+      in
+        m.role == "app" && m.hostName == "app" && m.instance == "rehearsal" && m.website.revision == r.revision && m.website.migrations == r.migrations) (lib.attrNames leaseSystems)) "Lease manifests: ${builtins.toJSON (lib.mapAttrs (name: _: leaseManifest name) leaseSystems)}")
+      # Two trusted deploy keys from the first install, and Nix's defaults otherwise.
+      (lib.assertMsg (nixTrust leaseSystems.v0
+        == {
+          trusted-users = ["root"];
+          require-sigs = true;
+          trusted-public-keys = [cacheKey];
+          extra = [deployKey spareKey];
+        }) "Lease deploy key trust: ${builtins.toJSON (nixTrust leaseSystems.v0)}")
+      # The backup repository the later SFTP endpoint serves: only the address, port and host key come from the run.
+      (lib.assertMsg (let
+        c = leaseSystems.v0.config;
+        t = c.terrace.backup.targets.primary;
+      in
+        t.repository == "sftp:terrace@127.0.0.1:app" && t.sftp.port == 22433 && c.environment.etc."terrace/backup/primary-known-hosts".text == "[127.0.0.1]:22433 ${operatorKey}\n") "Lease backup repository")
+      (lib.assertMsg (lease.installOutputs.device == "/dev/sda" && lease.installOutputs.role == "app" && toString lease.installOutputs.system == toString leaseSystems.v0.config.system.build.toplevel) "Lease install outputs")
+    ]
+    [
+      # Enabling the monitor keeps every invariant and watches every service of the role.
+      (lib.assertMsg (lib.all (entry: let
+        system = entry.system {
+          terrace.monitor = {
+            enable = true;
+            source = ../../tools;
+          };
+        };
+        p = system.config.terrace.production;
+      in
+        violations entry.role system == [] && sorted system.config.terrace.monitor.units == sorted p.writers && system.config.terrace.monitor.name == entry.role) [
+        {
+          role = "app";
+          system = app;
+        }
+        {
+          role = "relay";
+          system = extra: relayAs "rehearsal" extra;
+        }
+      ]) "Monitoring must watch every writer and keep the production invariants")
+    ]
+    boundsAccepted
+  ];
+  chunks = size: list:
+    if list == []
+    then []
+    else [(lib.take size list)] ++ chunks size (lib.drop size list);
+  parts = positives ++ chunks 12 negatives;
 in
-  assert coverage.check "production" "app" (app {}).config;
-  assert coverage.check "production" "relay" (relayAs "rehearsal" {}).config;
-  assert coverage.check "production" "relay" (relayAs "production" {}).config;
-  assert lib.all lib.id boundsAccepted;
-  # Without deploy keys Nix keeps its defaults: root the only trusted user, signatures required, only the cache key.
-  assert lib.assertMsg (nixTrust (app {})
-    == {
-      trusted-users = ["root"];
-      require-sigs = true;
-      trusted-public-keys = [cacheKey];
-      extra = null;
-    }) "Default production Nix trust changed: ${builtins.toJSON (nixTrust (app {}))}";
-  assert lib.assertMsg (nixTrust (relayAs "rehearsal" {}) == nixTrust (app {})) "Default relay Nix trust differs";
-  # With a deploy key it is added, and nothing else changes.
-  assert lib.assertMsg (nixTrust appWithKey
-    == {
-      trusted-users = ["root"];
-      require-sigs = true;
-      trusted-public-keys = [cacheKey];
-      extra = [deployKey];
-    }) "Deploy key trust: ${builtins.toJSON (nixTrust appWithKey)}";
-  assert lib.assertMsg (violations "app" appWithKey == []) "Production app with a deploy key violations: ${toString (violations "app" appWithKey)}";
-  # The system manifest names this host's role, name and instance, and the release's migration list.
-  assert lib.assertMsg (let m = manifestOf (app {}); in m.schema == 1 && m.role == "app" && m.hostName == "app" && m.instance == "production" && m.website.revision == pin.revision && m.website.migrations == pin.migrations && m.wombRevision == null && m.versions.keycloak != null) "App manifest: ${builtins.toJSON (manifestOf (app {}))}";
-  assert lib.assertMsg (let m = manifestOf (relayAs "rehearsal" {}); in m.role == "relay" && m.hostName == "relay" && m.website == null && m.versions.headscale != null) "Relay manifest: ${builtins.toJSON (manifestOf (relayAs "rehearsal" {}))}";
-  assert lib.assertMsg (positive.app == []) "Production app violations: ${toString positive.app}";
-  assert lib.assertMsg (positive.static == []) "Static-network app violations: ${toString positive.static}";
-  assert lib.assertMsg (positive.relayRehearsal == []) "Relay (rehearsal addressing) violations: ${toString positive.relayRehearsal}";
-  assert lib.assertMsg (positive.rehearsal == []) "Rehearsal instance violations: ${toString positive.rehearsal}";
-  assert lib.assertMsg (positive.appAcme == []) "Production app with ACME violations: ${toString positive.appAcme}";
-  assert lib.assertMsg (positive.appOtherAuthority == []) "Production app with another CA violations: ${toString positive.appOtherAuthority}";
-  assert lib.assertMsg (positive.relayAcmeRehearsal == []) "Relay with ACME (rehearsal addressing) violations: ${toString positive.relayAcmeRehearsal}";
-  assert lib.assertMsg (positive.rehearsalAcme == []) "ACME rehearsal instance violations: ${toString positive.rehearsalAcme}";
-  assert lib.assertMsg (relayAcmeDocumentation == relayDocumentation) "Production relay with ACME and a documentation address: ${toString relayAcmeDocumentation}";
-  assert lib.assertMsg (relayDocumentation == ["assertion: Terrace production relay needs its verified public IPv4 (no private, shared, loopback, link-local, benchmarking or documentation range)." "toplevel does not evaluate: Terrace production relay needs its verified public IPv4 (no private, shared, loopback, link-local, benchmarking or documentation range)."]) "Production relay with a documentation address: ${toString relayDocumentation}";
-  # Hetzner hardware: DHCP on every interface (none pinned), the virtio drivers, systemd-boot without firmware variables, the verified disk.
-  assert lib.assertMsg (positive.hetzner == []) "Production app on the Hetzner hardware module violations: ${toString positive.hetzner}";
-  assert lib.assertMsg (let
-    c = hetznerApp.config;
-  in
-    c.networking.useDHCP
-    && c.networking.interfaces == {}
-    && builtins.elem "multi-user.target" c.systemd.services.dhcpcd.wantedBy
-    && subset ["virtio_net" "virtio_pci" "virtio_scsi"] c.boot.initrd.availableKernelModules
-    && c.boot.loader.systemd-boot.enable
-    && !c.boot.loader.efi.canTouchEfiVariables
-    && !c.boot.loader.grub.enable
-    && c.disko.devices.disk.system.device == "/dev/sda") "Hetzner hardware module: DHCP, virtio drivers, boot loader or disk differ";
-  assert lib.assertMsg (let
-    system = paired.evaluated;
-    cfg = system.config;
-    manifest = manifestOf system;
-    target = cfg.terrace.backup.targets.primary;
-  in
-    violations "app" system
-    == []
-    && paired.install.drvPath != ""
-    && cfg.services.openssh.settings.AllowTcpForwarding == "remote"
-    && cfg.services.openssh.settings.GatewayPorts == "no"
-    && cfg.services.openssh.settings.PermitListen == "127.0.0.1:22433"
-    && toString cfg.environment.etc."terrace/pair-app-ca.pem".source == toString leaseInputs.runCa
-    && !cfg.terrace.production.rehearsalHarness
-    && cfg.sops.secrets."rehearsal/users-json".mode == "0400"
-    && !(leaseSystems.v0.config.sops.secrets ? "rehearsal/users-json")
-    && paired.installOutputs.system.drvPath == cfg.system.build.toplevel.drvPath
-    && paired.installOutputs.role == "app"
-    && ! (paired ? variants)
-    && ! (paired ? systems)
-    && manifest.website.revision == pin.revision
-    && manifest.website.migrations == pin.migrations
-    && target.sftp.port == leaseInputs.backupPort
-    && target.repository == "sftp:tr-app-w-bbbbbbbb@127.0.0.1:repository/app"
-    && cfg.environment.etc."terrace/backup/primary-known-hosts".text == "[127.0.0.1]:22433 ${operatorKey}\n") "Paired app install release, backup or safety contract differs";
-  # The lease host: V0 to V3 and V5 hold every invariant; V4 breaks exactly one, its failing unit.
-  assert lib.assertMsg (lib.all (name: leaseViolations.${name} == []) ["v0" "v1" "release" "v2" "v3" "v5"]) "Lease host violations: ${builtins.toJSON leaseViolations}";
-  assert lib.assertMsg (leaseViolations.v4 == ["boot services: terrace-lease-broken"]) "Lease V4 violations: ${toString leaseViolations.v4}";
-  # Each variant changes only what its lease step exercises.
-  assert lib.assertMsg (let
-    p = lib.mapAttrs (_: bootParts) leaseSystems;
-  in
-    p.v1 == p.v0 && p.release == p.v0 && p.v2.kernel == p.v0.kernel && p.v2.modules == p.v0.modules && p.v2.initrd != p.v0.initrd && p.v3 == p.v2 && p.v4 == p.v2 && p.v5 == p.v2) "Lease variants: kernel, initrd or modules differ unexpectedly";
-  assert lib.assertMsg (let
-    s = lib.mapAttrs (_: sshdConfig) leaseSystems;
-  in
-    s.v1 == s.v0 && s.release == s.v0 && s.v2 == s.v0 && s.v3 != s.v2 && s.v4 == s.v3 && s.v5 == s.v3) "Lease variants: sshd configuration changes elsewhere than V3";
-  assert lib.assertMsg (lib.length (lib.unique (lib.mapAttrsToList (_: system: system.config.system.build.toplevel.drvPath) leaseSystems)) == 7) "Lease variants are not seven distinct systems";
-  # Only V5's boot loader step fails (its extra install command), and the others add none.
-  assert lib.assertMsg (lib.mapAttrs (_: system: system.config.boot.loader.systemd-boot.extraInstallCommands) leaseSystems
-    == lib.mapAttrs (name: _:
-      if name == "v5"
-      then "echo 'terrace-lease V5: the boot loader step fails by design' >&2; exit 1"
-      else "")
-    leaseSystems) "Lease variants: a boot loader install command other than V5's";
-  assert lib.assertMsg (lib.all (name: let
-    m = leaseManifest name;
-    r =
-      if builtins.elem name ["v0" "v1"]
-      then previousPin
-      else pin;
-  in
-    m.role == "app" && m.hostName == "app" && m.instance == "rehearsal" && m.website.revision == r.revision && m.website.migrations == r.migrations) (lib.attrNames leaseSystems)) "Lease manifests: ${builtins.toJSON (lib.mapAttrs (name: _: leaseManifest name) leaseSystems)}";
-  # Two trusted deploy keys from the first install, and Nix's defaults otherwise.
-  assert lib.assertMsg (nixTrust leaseSystems.v0
-    == {
-      trusted-users = ["root"];
-      require-sigs = true;
-      trusted-public-keys = [cacheKey];
-      extra = [deployKey spareKey];
-    }) "Lease deploy key trust: ${builtins.toJSON (nixTrust leaseSystems.v0)}";
-  # The backup repository the later SFTP endpoint serves: only the address, port and host key come from the run.
-  assert lib.assertMsg (let
-    c = leaseSystems.v0.config;
-    t = c.terrace.backup.targets.primary;
-  in
-    t.repository == "sftp:terrace@127.0.0.1:app" && t.sftp.port == 22433 && c.environment.etc."terrace/backup/primary-known-hosts".text == "[127.0.0.1]:22433 ${operatorKey}\n") "Lease backup repository";
-  assert lib.assertMsg (lease.installOutputs.device == "/dev/sda" && lease.installOutputs.role == "app" && toString lease.installOutputs.system == toString leaseSystems.v0.config.system.build.toplevel) "Lease install outputs";
-  # Enabling the monitor keeps every invariant and watches every service of the role.
-  assert lib.assertMsg (lib.all (entry: let
-    system = entry.system {
-      terrace.monitor = {
-        enable = true;
-        source = ../../tools;
-      };
-    };
-    p = system.config.terrace.production;
-  in
-    violations entry.role system == [] && sorted system.config.terrace.monitor.units == sorted p.writers && system.config.terrace.monitor.name == entry.role) [
-    {
-      role = "app";
-      system = app;
-    }
-    {
-      role = "relay";
-      system = extra: relayAs "rehearsal" extra;
-    }
-  ]) "Monitoring must watch every writer and keep the production invariants";
-  assert lib.all lib.id negatives; "PASS: production app, static-network app, Hetzner-hardware app, relay and rehearsal instance (app, relay and rehearsal also with ACME) hold every invariant; the lease host and its variants V1 to V3, V5 and the release change too, V4 fails only for its broken unit; ${toString (builtins.length negatives)} rejected variants"
+  if part == null
+  then {
+    parts = builtins.length parts;
+    rejected = builtins.length negatives;
+  }
+  else assert lib.all lib.id (builtins.elemAt parts part); true

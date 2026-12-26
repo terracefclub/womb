@@ -22,7 +22,7 @@
         # Building an upload counts too.
         createSeconds = 5400;
         # CI sends data; this host composes the system from its own copy of this repository.
-        platform = "${./.}";
+        platform = "${import ./clean-source.nix ./.}";
         nixpkgs = "${pkgs.path}";
         uploads =
           {
@@ -31,7 +31,7 @@
           }
           // lib.mapAttrs (_: _: 1024 * 1024) (lib.importJSON ./website-release.json).identity;
       })}
-      exec python3 -B ${./website-sandbox}/terrace_sandbox.py "$@"
+      exec python3 -B ${import ./clean-source.nix ./website-sandbox}/terrace_sandbox.py "$@"
     '';
   };
   # The one privileged program of a CI key. It accepts exactly what `request` in terrace_sandbox.py matches.

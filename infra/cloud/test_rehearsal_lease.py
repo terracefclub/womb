@@ -54,7 +54,7 @@ def write_reviewed_input(root, config, roles=None):
 def backup_receipt(servers):
     return {
         "run": RUN, "phase": "original", "verified": True, "servers": servers,
-        "writersStopped": True, "idempotentBootstrap": True, "protocolAssertions": 198,
+        "writersStopped": True, "idempotentBootstrap": True, "protocolAssertions": 200,
         "pvc": {"nodeUid": "abcdabcd-1234-1234-1234-123456789012",
                 "volume": "pvc-01234567-1234-1234-1234-123456789012"},
         "replicas": [["kube-system", "local-path", 1]],
@@ -354,7 +354,7 @@ class SingleHostCohortTest(unittest.TestCase):
             for field, value in (
                     ("phase", "replacement"), ("verified", 1), ("writersStopped", False),
                     ("servers", [6, 4]), ("pvc", {}), ("pvc", {**proof["pvc"], "volume": "missing"}),
-                    ("protocolAssertions", 0), ("protocolAssertions", 198.0), ("replicas", [True]),
+                    ("protocolAssertions", 0), ("protocolAssertions", 198), ("protocolAssertions", 200.0), ("replicas", [True]),
                     ("replicas", [["ns", "--all", 1]]), ("replicas", [["ns", "name", True]]),
                     ("replicas", proof["replicas"] * 2),
                     ("idempotentBootstrap", False), ("servers", [6, 7]), ("run", "b" * 32),

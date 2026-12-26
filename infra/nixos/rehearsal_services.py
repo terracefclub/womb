@@ -49,7 +49,7 @@ APP_PATHS = (
     "/var/lib/vaultwarden",
 )
 PROTOCOL_RESULT = (
-    "Native HTTPS protocol checks passed: 198 bounded assertions; "
+    "Native HTTPS protocol checks passed: 200 bounded assertions; "
     "SSO, roles, state, CSRF, cookies, publication, private cache and logout."
 )
 SNAPSHOT = re.compile(r"[a-f0-9]{64}")
@@ -520,7 +520,7 @@ def protocol(host, phase):
         CA, phase, seconds=180, capture=True,
     )
     require(result.decode().strip() == PROTOCOL_RESULT, "gateway protocol witness rejected")
-    return 198
+    return 200
 
 
 def pvc(host, phase):

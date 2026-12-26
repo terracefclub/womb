@@ -378,7 +378,7 @@ attributes or other personal data.
 
 - Unit tests (CI, check-supervision job): `python3 platform/production/test_terrace_identity_admin.py -v`
   and `python3 platform/production/test_terrace_secrets.py -v`.
-- Evaluation check: `nix eval --raw --impure --option builders "" --file infra/nixos/production-eval-check.nix`
+- Evaluation check: `infra/nixos/production-eval-check.py`
   rejects an administration route through the proxy (any host spelling of
   Keycloak's ports 8088 and 9000, in a location, a `proxy_pass` in free-form
   configuration or an upstream), the backend or management interface off

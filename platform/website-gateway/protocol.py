@@ -260,6 +260,7 @@ def test():
     check(status == 403 and outsider.request(WEB + "/members/")[0] == 303)
     check(editor.request(CMS + "/api/editorial/logout", "POST", headers={"Origin": CMS})[0] == 303)
     check(editor.api(CMS + "/api/users/me")[2].get("user") is None)
+    # platform/production/test.nix, infra/nixos/rehearsal_services.py and infra/cloud/rehearsal_lease.py expect this exact count.
     print(f"Native HTTPS protocol checks passed: {count} bounded assertions; SSO, roles, state, CSRF, cookies, publication, private cache and logout.")
 
 

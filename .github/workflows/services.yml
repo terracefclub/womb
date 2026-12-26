@@ -49,7 +49,7 @@ jobs:
           extra_nix_config: |
             system-features = nixos-test benchmark big-parallel kvm
       - name: Check the production profile invariants
-        run: nix eval --raw --impure --file infra/nixos/production-eval-check.nix
+        run: infra/nixos/production-eval-check.py
       - name: Check the website environment refusals
         run: nix eval --raw --impure --file platform/website-environments-eval-check.nix
       - name: Run the host monitoring VM test
@@ -161,6 +161,8 @@ jobs:
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - name: Run the build runner and build farm tests
         run: python3 -B platform/test-run-check.py -v
+      - name: Check that no build input takes ignored files with it
+        run: python3 -B tests/platform/test_clean_sources.py -v
       - name: Run the vulnerability gate tests
         run: python3 -B tools/test_service_scan.py -v
       - name: Run the secrets tool tests

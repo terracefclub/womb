@@ -79,8 +79,7 @@ compares backup roots with the application state they must cover. Update the
 inventory when approved service placement or backup policy changes.
 
 ```sh
-direnv exec . nix eval --offline --raw --impure --option builders "" --option max-jobs 0 \
-  --file infra/nixos/production-eval-check.nix
+direnv exec . infra/nixos/production-eval-check.py
 direnv exec . nix eval --offline --raw --impure --option builders "" --option max-jobs 0 \
   --option allow-import-from-derivation false --file platform/service-coverage-check.nix
 ```
