@@ -77,6 +77,13 @@ class Server(unittest.TestCase):
         self.assertEqual(self.call("discard", directory).returncode, 0)
         self.assertEqual(list(self.leases.iterdir()), [])
 
+    def test_a_plan_that_was_cut_off_can_only_be_discarded(self):
+        directory = self.planned()
+        Path(f"{directory}.arguments").write_text("")
+        self.assertIn("not finished", self.call("run", directory, "d" * 64).stderr)
+        self.assertEqual(self.call("discard", directory).returncode, 0)
+        self.assertEqual(list(self.leases.iterdir()), [])
+
     def test_discard_keeps_other_directories_and_a_run_under_way(self):
         directory, other = self.planned(), self.planned(digit="b")
         with open(f"{directory}.arguments") as held:

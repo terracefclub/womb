@@ -164,7 +164,7 @@ blackout() {
   (( minute >= 45 && minute < 230 )) || { [[ $(date -u +%u) == 7 ]] && (( minute >= 180 && minute < 365 )); }
 }
 timer_window() {
-  while blackout; do echo "$(date -u +%FT%TZ) waiting: the host steps would meet a writer timer"; sleep 300; done
+  while blackout && (( ! interrupted )); do echo "$(date -u +%FT%TZ) waiting: the host steps would meet a writer timer"; sleep 300; done
 }
 stage timer-window timer_window
 gate
@@ -175,6 +175,7 @@ fixture() {
   # The wait for the lock may end inside a window: give it back and wait again.
   while :; do
     flock -w 28800 9 || { exec 9>&-; return 75; }
+    (( ! interrupted )) || { exec 9>&-; return 130; }
     blackout || break
     flock -u 9
     timer_window

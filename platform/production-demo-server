@@ -41,6 +41,7 @@ if [[ $action == run || $action == discard ]]; then
   # The driver writes lease.json before it can rent anything and never removes it.
   [[ ! -e $directory/lease.json ]] || { echo "This run has started already; docs/cloud-rehearsal.md says how to end one that was cut off." >&2; exit 1; }
   if [[ $action == discard ]]; then drop; echo "discarded $directory"; exit 0; fi
+  [[ -s $directory.arguments ]] || { echo "The plan of this run was not finished; discard it." >&2; exit 1; }
   mapfile -t command <"$directory.arguments"
   code=0
   # The driver alone decides the children's environment; this shell's reaches only the driver itself.
@@ -77,6 +78,7 @@ directory=$root/$run stage=$root/$run-source tools=$root/$run-tools
 # The host steps' and SSH's sockets lie in the run directory, and Linux ends a socket's path at 107 characters.
 (( ${#directory} <= 80 )) || { echo "LEASE_ROOT is too long: $root" >&2; exit 1; }
 install -d -m 0700 "$root" "$directory" "$stage" "$tools"
+: >"$directory.arguments"  # empty until the plan is complete; `discard` accepts it either way
 # Keys and the token do not outlive a check, or a plan that was refused.
 trap drop EXIT
 git -C "$repository" archive "$revision" | tar -x -C "$stage"
