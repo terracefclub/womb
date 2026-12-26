@@ -8,6 +8,7 @@ import datetime
 import json
 from pathlib import Path
 import runpy
+import subprocess
 import tempfile
 import unittest
 
@@ -96,6 +97,67 @@ class CompareTests(unittest.TestCase):
         self.assertTrue(new(judge([odd]), judge([])))
         self.assertEqual(new(judge([odd]), judge([odd])), {})
         self.assertTrue(new(judge([odd], root="changed"), judge([odd])))
+
+
+class UnchangedTests(unittest.TestCase):
+    INPUTS = {"web": "/nix/store/a-web", "db": "/nix/store/b-db"}
+
+    def checkouts(self, directory, **changes):
+        """A base and a head checkout; changes are files that differ in the head."""
+        roots = [Path(directory) / name for name in ("base", "head")]
+        for root in roots:
+            files = {path: "same" for path in SCAN["SHARED_INPUTS"] if path != "platform/security-fixes"}
+            files["platform/security-fixes/patches/one.patch"] = "same"
+            files["platform/vulnerability-exceptions/web.json"] = "same"
+            if root.name == "head":
+                files.update(changes)
+            for path, text in files.items():
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text)
+        return roots
+
+    def skipped(self, inputs=None, **changes):
+        with tempfile.TemporaryDirectory() as directory:
+            base, head = self.checkouts(directory, **changes)
+            return SCAN["unchanged"](base, ["web", "db"],
+                                     lambda root: inputs if inputs and root == head else self.INPUTS, head)
+
+    def test_same_inputs_are_not_scanned(self):
+        self.assertEqual(self.skipped(), {"web", "db"})
+
+    def test_changed_closure_is_scanned(self):
+        self.assertEqual(self.skipped({**self.INPUTS, "web": "/nix/store/c-web"}), {"db"})
+
+    def test_new_service_is_scanned(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base, head = self.checkouts(directory)
+            inputs = lambda root: self.INPUTS if root == head else {"web": self.INPUTS["web"]}
+            self.assertEqual(SCAN["unchanged"](base, ["web", "db"], inputs, head), {"web"})
+
+    def test_changed_or_added_exception_file_scans_its_service(self):
+        for name, skipped in (("web", {"db"}), ("db", {"web"})):
+            with self.subTest(name=name):
+                changes = {f"platform/vulnerability-exceptions/{name}.json": "new"}
+                self.assertEqual(self.skipped(**changes), skipped)
+
+    def test_changed_tooling_or_security_fix_scans_everything(self):
+        files = [path for path in SCAN["SHARED_INPUTS"] if path != "platform/security-fixes"]
+        for path in (*files, "platform/security-fixes/patches/one.patch",
+                     "platform/security-fixes/patches/two.patch"):
+            with self.subTest(path=path):
+                self.assertEqual(self.skipped(**{path: "new"}), set())
+
+    def test_inputs_that_cannot_be_evaluated_scan_everything(self):
+        def fail(_):
+            raise subprocess.CalledProcessError(1, "nix")
+
+        with tempfile.TemporaryDirectory() as directory:
+            base, head = self.checkouts(directory)
+            self.assertEqual(SCAN["unchanged"](base, ["web"], fail, head), set())
+
+    def test_shared_inputs_exist(self):
+        repository = ROOT.parent
+        self.assertEqual([path for path in SCAN["SHARED_INPUTS"] if not (repository / path).exists()], [])
 
 
 class IssueTests(unittest.TestCase):
