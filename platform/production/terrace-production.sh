@@ -244,6 +244,12 @@ check_idle() {
     state=$(systemctl show "$unit.service" -p ActiveState --value)
     case $state in active | activating | deactivating | reloading) deny "$unit.service is $state; wait until it has finished" ;; esac
   done
+  # A backup typed by hand is no unit: it holds the lock of the application release step.
+  if [[ -n $release_lock && -e $release_lock ]]; then
+    exec 7<"$release_lock"
+    flock -n 7 || deny 'a backup is running; wait until it has finished'
+    exec 7<&-
+  fi
   if [[ -n $cms_marker ]]; then
     tools=$(systemctl list-units --plain --no-legend --state=active,activating,deactivating,reloading 'terrace-cms-tool-*') || deny 'cannot list the terrace-cms-tool units, so nothing shows that no operator tool runs'
     [[ -z $tools ]] || deny "an operator tool runs ($(cut -d' ' -f1 <<<"$tools" | tr '\n' ' ')); wait until it has finished"

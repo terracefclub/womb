@@ -263,16 +263,23 @@ in {
         };
       script = ''
         set -euo pipefail
-        ${offlineRun "terrace-documenso-migration" "${runtime}/migration.env" "/app/node_modules/prisma/build/index.js migrate deploy --schema /app/packages/prisma/schema.prisma"}
         # Prisma ignores applied migrations it does not know, so an older release would open a newer release's database.
+        query() { ${pkgs.util-linux}/bin/runuser -u postgres -- ${config.services.postgresql.package}/bin/psql -XAt -v ON_ERROR_STOP=1 -d terrace_documenso -c "$1"; }
+        applied=
+        exists=$(query "SELECT to_regclass('public._prisma_migrations') IS NOT NULL")
+        if test "$exists" = t; then
+          applied=$(query 'SELECT migration_name FROM "_prisma_migrations"' | LC_ALL=C sort)
+        fi
         known=$(${pkgs.podman}/bin/podman run --rm --pull=never --network=none --user 1001:1001 --cap-drop=ALL --security-opt=no-new-privileges --read-only --log-driver=none \
           --entrypoint node ${image} -e 'console.log(require("fs").readdirSync("/app/packages/prisma/migrations").join("\n"))' | LC_ALL=C sort)
-        applied=$(${pkgs.util-linux}/bin/runuser -u postgres -- ${config.services.postgresql.package}/bin/psql -XAt -v ON_ERROR_STOP=1 -d terrace_documenso -c 'SELECT migration_name FROM "_prisma_migrations"' | LC_ALL=C sort)
-        if test -n "$(LC_ALL=C comm -13 <(printf '%s\n' "$known") <(printf '%s\n' "$applied"))"; then
+        test -n "$known"
+        unknown=$(LC_ALL=C comm -13 <(printf '%s\n' "$known") <(printf '%s\n' "$applied"))
+        if test -n "$applied" && test -n "$unknown"; then
           # The unit's own output is dropped because it could carry a value; this line cannot.
-          echo 'A newer Documenso release changed this database; restore the backup taken before that update.' | ${pkgs.systemd}/bin/systemd-cat --identifier=terrace-documenso-migrate
+          echo 'A newer release changed this database; nothing was started or changed. Restore the backup taken before that update.' | ${pkgs.systemd}/bin/systemd-cat --identifier=terrace-documenso-migrate
           exit 1
         fi
+        ${offlineRun "terrace-documenso-migration" "${runtime}/migration.env" "/app/node_modules/prisma/build/index.js migrate deploy --schema /app/packages/prisma/schema.prisma"}
         printf '%s\n' '${imageIdentity}' >/var/lib/terrace-documenso/migrated-image
       '';
     };

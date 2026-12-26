@@ -98,8 +98,19 @@ in {
         note(AFTER)
         assert notes() == sorted([BEFORE, AFTER])
 
-    with subtest("roll back by restoring the pre-upgrade dump and state"):
+    with subtest("the previous release refuses the newer database before its server starts"):
         server.succeed("systemctl stop nginx.service vaultwarden.service")
+        newer = ledger()
+        server.succeed("/run/booted-system/bin/switch-to-configuration test >&2")
+        server.wait_for_unit("postgresql.service")
+        server.succeed("systemctl reset-failed")
+        server.fail("systemctl start terrace-vaultwarden-migrate.service", timeout=180)
+        started = server.succeed("systemctl show terrace-vaultwarden-migration-server.service -p ExecMainStartTimestampMonotonic --value").strip()
+        assert started == "0", f"the older server ran (started at {started})"
+        server.succeed("journalctl --namespace='*' -t terrace-vaultwarden-migrate --no-pager | grep -q 'A newer release changed this database'")
+        assert ledger() == newer
+
+    with subtest("roll back by restoring the pre-upgrade dump and state"):
         server.succeed("runuser -u postgres -- dropdb terrace_vaultwarden && runuser -u postgres -- createdb -O terrace_vaultwarden terrace_vaultwarden")
         server.succeed("runuser -u postgres -- pg_restore --exit-on-error -d terrace_vaultwarden /var/tmp/vaultwarden-before.dump")
         server.succeed("rm -rf /var/lib/vaultwarden /var/lib/terrace-vaultwarden && tar -C /var/lib -xf /root/vaultwarden-before.tar")

@@ -249,8 +249,12 @@ Adding a person to Windmill therefore takes it offline from the `apply` until th
 
 **Going back.** `terrace-production rollback` returns to the previous release's
 services. If the newer release changed an application's database, `apply` refuses to open the
-older one on it (each release checks the database's list of migrations): restore the backup
-taken before the update.
+older one on it: each release checks the database's list of migrations before anything of the
+application starts. Restore the backup taken before the update.
+
+A backup and a release step never overlap, however each was started: a backup, also `terrace-backup run`
+typed by hand, holds `/run/terrace-applications.lock` until it has finished. Meanwhile `terrace-applications apply`,
+`terrace-production activate` and `rollback` refuse; a backup started during an `apply` waits for it.
 
 **Mail.** No mail relay exists on the host, so Documenso cannot send mail.
 
