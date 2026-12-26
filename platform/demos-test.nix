@@ -26,7 +26,7 @@ in {
       # Frigate has hung once while stopping (CI run 51451564177); dump every
       # thread's Python stack into the journal if a stop times out again.
       # Only where Frigate is on, or the other specialisations grow a stub unit.
-      systemd.services.frigate = lib.mkIf config.terrace.demos.frigate.enable {
+      systemd.services.frigate = lib.mkIf (config.terrace.demos.enable && config.terrace.demos.frigate.enable) {
         environment.PYTHONFAULTHANDLER = "1";
         serviceConfig.TimeoutStopFailureMode = "abort";
       };
