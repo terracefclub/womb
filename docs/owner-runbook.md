@@ -42,7 +42,7 @@ Work top to bottom. Tick the box when the "Worked if" line is true. Do not skip 
 | Local preview on your Mac | Loopback-only Keycloak, CMS and website started by `./tools/local-stack start` (website repo `docs/local-preview.md`). Website `http://127.0.0.1:4194/`, CMS `http://127.0.0.1:3040/admin/login`, Keycloak `http://127.0.0.1:8186/admin/`. | Synthetic only | You |
 | Disposable Hetzner rehearsal | Two leased servers (app and relay) created, installed, tested and deleted in one run. Driven by private tooling on the builder and `docs/cloud-rehearsal.md`. Names are synthetic `.invalid`. Each run needs your fresh explicit yes. Its planner waits on the build machine's shared build lock, which other jobs also use (G-42). | Synthetic only | Claude, with your yes |
 | Demonstration of the full setup | The complete production setup (website, accounts, documents, automation, passwords, backups) started from nothing on throwaway virtual machines on the build machine, used, backed up, updated, destroyed, restored and removed. One command and one receipt: `docs/production-demo.md`. It costs nothing. | Synthetic only | Claude |
-| Production | Deliberately not being built until the team is ready (your decision). What exists is the setup itself, kept working by the demonstration. No server, no real DNS, no real data. | None | Nobody yet |
+| Production | Deliberately not being built until the team is ready (your decision). What exists is the setup itself, checked by running the demonstration. No server, no real DNS, no real data. | None | Nobody yet |
 | On-prem (later) | One x86_64 server at the club. Hardware unknown. | Real, later | You (hardware), Claude (software) |
 
 ### Safety rules (six lines)

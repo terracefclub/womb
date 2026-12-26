@@ -49,7 +49,8 @@ kernel and the file system take).
 | Memory | 2.6 GiB | 18 GiB | Every service has a ceiling and all ceilings together must leave 25 percent free ([profile](production-profile.md#decisions-waiting-on-the-owner), item 4) |
 | Disk | 6.5 GiB: 3.7 GiB system, 2.8 GiB data and container images | 40 GiB | Room for several releases side by side and for data to grow |
 
-Measured on 2026-12-26 over four minutes: 20 visitors read every service (about 20,000 requests, none failed, 95 percent
+The whole demonstration passed at revision `7763009` in 40 minutes (29 steps). Measured in that run and earlier
+ones on 2026-12-26 (the larger value is given), over four minutes each: 20 visitors read every service (about 20,000 requests, none failed, 95 percent
 answered within 0.09 seconds) while one person at a time used each application and a backup ran. No process was
 ended for lack of memory. Largest: Keycloak 0.7 GiB, Documenso 0.5 GiB, PostgreSQL 0.3 GiB. The data was tiny and nobody ran a heavy
 Windmill script, so real use needs more than this peak. The gap also means that the ceilings could be lowered later, after
