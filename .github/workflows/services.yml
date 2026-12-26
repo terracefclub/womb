@@ -49,7 +49,7 @@ jobs:
           extra_nix_config: |
             system-features = nixos-test benchmark big-parallel kvm
       - name: Check the production profile invariants
-        run: nix eval --raw --impure --file infra/nixos/production-eval-check.nix
+        run: infra/nixos/production-eval-check.py
       - name: Check the website environment refusals
         run: nix eval --raw --impure --file platform/website-environments-eval-check.nix
       - name: Run the host monitoring VM test

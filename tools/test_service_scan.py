@@ -8,6 +8,7 @@ import datetime
 import json
 from pathlib import Path
 import runpy
+import subprocess
 import tempfile
 import unittest
 
@@ -49,7 +50,7 @@ def new(head, base):
 class CompareTests(unittest.TestCase):
     def test_added_vulnerable_package_fails(self):
         rows = new(judge([CURL, ZLIB]), judge([CURL]))
-        self.assertEqual(rows, {"web": [("finding", "CVE-2026-0002", "nix", "zlib", "")]})
+        self.assertEqual(rows, {"web": [("finding", "CVE-2026-0002", "nix", "zlib", "1.3")]})
 
     def test_database_update_passes_the_change_and_fails_trunk(self):
         # The same unchanged packages on both sides, one advisory newer.
@@ -59,7 +60,7 @@ class CompareTests(unittest.TestCase):
 
     def test_removing_a_needed_exception_fails(self):
         rows = new(judge([CURL]), judge([CURL], excepted=[CURL]))
-        self.assertEqual(rows, {"web": [("finding", "CVE-2026-0001", "nix", "curl", "")]})
+        self.assertEqual(rows, {"web": [("finding", "CVE-2026-0001", "nix", "curl", "8.0.0")]})
 
     def test_fixing_a_package_but_keeping_its_exception_fails(self):
         rows = new(judge([], excepted=[CURL]), judge([CURL], excepted=[CURL]))
@@ -69,8 +70,16 @@ class CompareTests(unittest.TestCase):
         upgraded = (*CURL[:3], "8.0.1")
         self.assertTrue(new(judge([upgraded], excepted=[CURL]), judge([CURL], excepted=[CURL])))
 
-    def test_upgrade_of_an_already_blocked_package_passes(self):
-        self.assertEqual(new(judge([(*CURL[:3], "8.0.1")]), judge([CURL])), {})
+    def test_swapping_one_blocked_version_for_another_fails(self):
+        for version in ("8.0.1", "7.0.0"):
+            with self.subTest(version=version):
+                self.assertEqual(new(judge([(*CURL[:3], version)]), judge([CURL])),
+                                 {"web": [("finding", "CVE-2026-0001", "nix", "curl", version)]})
+
+    def test_changed_version_is_judged_on_its_own_findings(self):
+        upgraded = (*CURL[:3], "8.0.1")
+        # Its own exception covers it; the base's finding does not.
+        self.assertEqual(new(judge([upgraded], excepted=[upgraded]), judge([CURL])), {})
 
     def test_another_blocked_version_beside_the_old_one_fails(self):
         other = (*CURL[:3], "7.0.0")
@@ -90,8 +99,69 @@ class CompareTests(unittest.TestCase):
         self.assertTrue(new(judge([odd], root="changed"), judge([odd])))
 
 
+class UnchangedTests(unittest.TestCase):
+    INPUTS = {"web": "/nix/store/a-web", "db": "/nix/store/b-db"}
+
+    def checkouts(self, directory, **changes):
+        """A base and a head checkout; changes are files that differ in the head."""
+        roots = [Path(directory) / name for name in ("base", "head")]
+        for root in roots:
+            files = {path: "same" for path in SCAN["SHARED_INPUTS"] if path != "platform/security-fixes"}
+            files["platform/security-fixes/patches/one.patch"] = "same"
+            files["platform/vulnerability-exceptions/web.json"] = "same"
+            if root.name == "head":
+                files.update(changes)
+            for path, text in files.items():
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text(text)
+        return roots
+
+    def skipped(self, inputs=None, **changes):
+        with tempfile.TemporaryDirectory() as directory:
+            base, head = self.checkouts(directory, **changes)
+            return SCAN["unchanged"](base, ["web", "db"],
+                                     lambda root: inputs if inputs and root == head else self.INPUTS, head)
+
+    def test_same_inputs_are_not_scanned(self):
+        self.assertEqual(self.skipped(), {"web", "db"})
+
+    def test_changed_closure_is_scanned(self):
+        self.assertEqual(self.skipped({**self.INPUTS, "web": "/nix/store/c-web"}), {"db"})
+
+    def test_new_service_is_scanned(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base, head = self.checkouts(directory)
+            inputs = lambda root: self.INPUTS if root == head else {"web": self.INPUTS["web"]}
+            self.assertEqual(SCAN["unchanged"](base, ["web", "db"], inputs, head), {"web"})
+
+    def test_changed_or_added_exception_file_scans_its_service(self):
+        for name, skipped in (("web", {"db"}), ("db", {"web"})):
+            with self.subTest(name=name):
+                changes = {f"platform/vulnerability-exceptions/{name}.json": "new"}
+                self.assertEqual(self.skipped(**changes), skipped)
+
+    def test_changed_tooling_or_security_fix_scans_everything(self):
+        files = [path for path in SCAN["SHARED_INPUTS"] if path != "platform/security-fixes"]
+        for path in (*files, "platform/security-fixes/patches/one.patch",
+                     "platform/security-fixes/patches/two.patch"):
+            with self.subTest(path=path):
+                self.assertEqual(self.skipped(**{path: "new"}), set())
+
+    def test_inputs_that_cannot_be_evaluated_scan_everything(self):
+        def fail(_):
+            raise subprocess.CalledProcessError(1, "nix")
+
+        with tempfile.TemporaryDirectory() as directory:
+            base, head = self.checkouts(directory)
+            self.assertEqual(SCAN["unchanged"](base, ["web"], fail, head), set())
+
+    def test_shared_inputs_exist(self):
+        repository = ROOT.parent
+        self.assertEqual([path for path in SCAN["SHARED_INPUTS"] if not (repository / path).exists()], [])
+
+
 class IssueTests(unittest.TestCase):
-    def track(self, status, issues, verdict=None):
+    def track(self, status, issues, verdict=None, **options):
         calls = []
 
         def run(*arguments):
@@ -105,17 +175,25 @@ class IssueTests(unittest.TestCase):
             report = Path(directory) / "services.json"
             if verdict:
                 report.write_text(json.dumps({"web": verdict}))
-            ISSUE["track"](status, report, "https://example.invalid/run", run)
+            ISSUE["track"](status, report, "https://example.invalid/run", run, **options)
         return calls
 
     def test_opens_once_then_updates_and_comments_only_on_change(self):
         calls = self.track(1, [], judge([CURL]))
         self.assertEqual([call[1] for call in calls], ["list", "create"])
         issue = {"number": 7, "title": ISSUE["TITLE"], "body": calls[1][-1]}
-        self.assertIn("web: finding CVE-2026-0001 curl", issue["body"])
+        self.assertIn("web: finding CVE-2026-0001 curl 8.0.0", issue["body"])
         self.assertEqual([call[1] for call in self.track(1, [issue], judge([CURL]))], ["list", "edit"])
         self.assertEqual([call[1] for call in self.track(1, [issue], judge([CURL, ZLIB]))],
                          ["list", "edit", "comment"])
+
+    def test_a_drill_never_touches_the_real_issue(self):
+        real = {"number": 7, "title": ISSUE["TITLE"], "body": ""}
+        drill = f"Drill: {ISSUE['TITLE']}"
+        calls = self.track(1, [real], judge([CURL]), title=drill)
+        self.assertEqual([call[1] for call in calls], ["list", "create"])
+        self.assertEqual(calls[1][calls[1].index("--title") + 1], drill)
+        self.assertEqual([call[1] for call in self.track(0, [real], title=drill)], ["list"])
 
     def test_incomplete_scan_is_reported(self):
         self.assertIn("did not complete", self.track(2, [])[1][-1])

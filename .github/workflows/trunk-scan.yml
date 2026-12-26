@@ -5,27 +5,48 @@ on:
   schedule:
     - cron: '41 5 * * *'
   workflow_dispatch:
+    inputs:
+      drill:
+        description: Exercise the tracking issue with a planted finding instead of scanning (any branch)
+        type: choice
+        options: ['off', fail, fail-changed, pass]
+        default: 'off'
 permissions:
   contents: read
   issues: write
 concurrency:
-  group: trunk-scan
+  group: trunk-scan-${{ (inputs.drill && inputs.drill != 'off') && 'drill' || 'real' }}
 jobs:
   scan:
     name: trunk-vulnerability-scan
-    if: github.ref == 'refs/heads/trunk'
+    if: github.ref == 'refs/heads/trunk' || (inputs.drill && inputs.drill != 'off')
     runs-on: ubuntu-24.04
     # A cold runner takes over an hour, and a red pull request scans its base too.
     timeout-minutes: 180
+    env:
+      DRILL: ${{ inputs.drill || 'off' }}
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
           persist-credentials: false
+      - name: Plant a drill result
+        id: drill
+        if: env.DRILL != 'off'
+        run: |
+          mkdir -p "$RUNNER_TEMP/service-scan/report"
+          advisory=CVE-0000-0000
+          [[ $DRILL != fail-changed ]] || advisory=CVE-0000-0001
+          printf '{"planted":{"passed":false,"stale":[],"scopes":{"closure":{"unexcepted":[{"advisory":"%s","packageType":"nix","package":"drill","version":"1.0.0"}],"expired":[],"unexceptedCount":1}}}}' \
+            "$advisory" > "$RUNNER_TEMP/service-scan/report/services.json"
+          if [[ $DRILL == pass ]]; then echo status=0; else echo status=1; fi >> "$GITHUB_OUTPUT"
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        if: env.DRILL == 'off'
       - name: Free runner disk space
+        if: env.DRILL == 'off'
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
       - name: Scan every deployed service closure
         id: scan
+        if: env.DRILL == 'off'
         run: |
           status=0
           tools/service-scan-ci "$RUNNER_TEMP/service-scan" || status=$?
@@ -33,13 +54,15 @@ jobs:
       - name: Open, update or close the tracking issue
         env:
           GH_TOKEN: ${{ github.token }}
-          STATUS: ${{ steps.scan.outputs.status }}
-        run: >-
-          python3 -B tools/service-scan-issue.py --status "$STATUS"
-          --report "$RUNNER_TEMP/service-scan/report/services.json"
-          --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          STATUS: ${{ steps.scan.outputs.status || steps.drill.outputs.status }}
+        run: |
+          drill=()
+          [[ $DRILL == off ]] || drill=(--drill)
+          python3 -B tools/service-scan-issue.py --status "$STATUS" "${drill[@]}" \
+            --report "$RUNNER_TEMP/service-scan/report/services.json" \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
       - name: Fail when trunk is red
-        if: steps.scan.outputs.status != '0'
+        if: env.DRILL == 'off' && steps.scan.outputs.status != '0'
         run: |
           echo '::error::The vulnerability scan fails on trunk; see the tracking issue.'
           exit 1

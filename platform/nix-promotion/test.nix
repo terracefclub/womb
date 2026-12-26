@@ -1,0 +1,227 @@
+# terrace-promote on a stand-in production host: the published Windmill and
+# Documenso images and the upstream web vault, with synthetic data. The host
+# starts its services at boot like production, and each next system changes
+# exactly one more service.
+{
+  pkgs,
+  contract,
+}: let
+  inherit (pkgs) lib;
+  inputs = "/var/lib/terrace-gateway-test";
+  names = map (name: "${name}.terrace.invalid") ["identity" "documents" "windmill" "vault"];
+  certificate = import ../full/certificate.nix {
+    inherit pkgs;
+    hostnames = names;
+  };
+  fixture = import ../full/fixture-package.nix {inherit pkgs contract;};
+  # Two synthetic people sign in and use each service, before and after.
+  people = pkgs.runCommand "terrace-promotion-people" {} ''
+    mkdir $out
+    cp ${./checks.py} $out/checks.py
+    cp ${./people.py} $out/people.py
+    cp ${../windmill/recovery.py} $out/recovery.py
+  '';
+  common = {
+    environment.etc."terrace-test-ca.pem".source = "${certificate}/ca.pem";
+    environment.systemPackages = [pkgs.curl pkgs.jq pkgs.openssh pkgs.python3];
+  };
+in {
+  name = "terrace-nix-promotion";
+  globalTimeout = 3 * 3600;
+  nodes = {
+    production = {
+      config,
+      lib,
+      extendModules,
+      ...
+    }: let
+      variant = modules: (extendModules {inherit modules;}).config.system.build.toplevel;
+      vaultwarden = {
+        terrace.vaultwarden.release = lib.mkForce (import ../vaultwarden/release.nix {inherit pkgs;} // {migrations = 48;});
+      };
+      documenso = {terrace.documenso.runtime = "source";};
+      windmill = {terrace.windmill.sourceBuild.enable = true;};
+    in {
+      imports = [
+        common
+        ../backup.nix
+        ../identity.nix
+        ../documenso.nix
+        ../documenso/mailpit-test.nix
+        ../full/applications.nix
+        ../nix-promotion.nix
+      ];
+      system.switch.enable = true;
+      # Holds the switch open, so the test can kill the command inside it.
+      system.activationScripts.promotionProbe.text = ''
+        if test -e /run/promotion-test-slow; then touch /run/promotion-test-switching; sleep 60; fi
+      '';
+      # Priority 5 beats the test VM's own setting. It writes the menu and installs no boot loader.
+      boot.loader.grub.device = lib.mkOverride 5 "nodev";
+      virtualisation = {
+        memorySize = 12288;
+        cores = 6;
+        diskSize = 61440;
+        writableStoreUseTmpfs = false;
+        additionalPaths = lib.attrValues (lib.filterAttrs (name: _: lib.hasPrefix "promotion" name) config.system.build);
+      };
+      networking.hosts."127.0.0.1" = names;
+      system.build = {
+        promotionVaultwarden = variant [vaultwarden];
+        promotionDocumenso = variant [vaultwarden documenso];
+        promotionWindmill = variant [vaultwarden documenso windmill];
+        # Refused: it also changes something else.
+        promotionWider = variant [vaultwarden documenso {systemd.services.unrelated-change.script = "true";}];
+      };
+      terrace = {
+        identity = {
+          enable = true;
+          hostname = "identity.terrace.invalid";
+          realmFile = "${inputs}/terrace-realm.json";
+          databasePasswordFile = "${inputs}/db-password";
+          certificateFile = "${inputs}/cert.pem";
+          certificateKeyFile = "${inputs}/key.pem";
+        };
+        documenso = {
+          enable = true;
+          enableSigning = true;
+          hostname = "documents.terrace.invalid";
+          identityHostname = "identity.terrace.invalid";
+          certificateFile = "${inputs}/cert.pem";
+          certificateKeyFile = "${inputs}/key.pem";
+          identityCaFile = "${inputs}/ca.pem";
+        };
+        vaultwarden.release =
+          import ../vaultwarden/release.nix {inherit pkgs;}
+          // {
+            migrations = 48;
+            webvault = import ../vaultwarden/upstream-webvault.nix {inherit pkgs;};
+          };
+        promotion = {
+          enable = true;
+          backupTarget = "offsite";
+          identityCaFile = "/etc/terrace-test-ca.pem";
+          deadlineMinutes = 30;
+          # Fails after the sign-in and the test record, and leaves data that only a restore removes.
+          extraChecks = [
+            (pkgs.writeShellScript "site-check" ''
+              set -eu
+              if test "$(${pkgs.jq}/bin/jq -r ".services.$1.runtime" /etc/terrace/promotion.json)" = official; then
+                test ! -e /run/promotion-test-fail-always
+                exit 0
+              fi
+              if test -e "/run/promotion-test-fail-$1"; then
+                ${pkgs.util-linux}/bin/runuser -u postgres -- ${pkgs.postgresql_18}/bin/psql -Xq -d "terrace_$1" -c 'CREATE TABLE promotion_marker (id int)'
+                case "$1" in
+                  vaultwarden) touch /var/lib/vaultwarden/promotion-marker ;;
+                  *) touch "/var/lib/terrace-$1/promotion-marker" ;;
+                esac
+                exit 1
+              fi
+            '')
+          ];
+        };
+        backup = {
+          enable = true;
+          check.readDataSubset = "100%";
+          postgresql.databases = ["keycloak"];
+          extraPaths.identity-inputs = inputs;
+          targets.offsite = {
+            enable = true;
+            repository = "sftp:restic@store:repository";
+            passwordFile = "/var/lib/promotion-escrow/repository-password";
+            sftp = {
+              identityFile = "/var/lib/promotion-escrow/id_ed25519";
+              knownHostsFile = "/var/lib/promotion-escrow/known_hosts";
+            };
+          };
+        };
+      };
+      services.postgresql = {
+        package = lib.mkForce pkgs.postgresql_18;
+        settings = {
+          max_connections = lib.mkForce 64;
+          shared_buffers = lib.mkForce "128MB";
+        };
+      };
+      systemd = {
+        services = let
+          # Production starts these at boot. The test first has to create their data.
+          adopted = {
+            wantedBy = lib.mkForce ["multi-user.target"];
+            unitConfig.ConditionPathExists = ["/var/lib/promotion-adopted"];
+          };
+        in {
+          terrace-documenso = adopted;
+          vaultwarden = adopted;
+          podman-terrace-windmill-server = adopted;
+          podman-terrace-windmill-worker = adopted;
+          postgresql.serviceConfig.MemoryMax = lib.mkForce "1536M";
+          # Test-only bootstrap administrator, removed by the enrollment step.
+          keycloak.serviceConfig.EnvironmentFile = "${inputs}/keycloak.env";
+          promotion-test-inputs = {
+            path = [pkgs.openssl];
+            requiredBy = ["terrace-documenso-inputs.service" "keycloak.service" "keycloakPostgreSQLInit.service" "nginx.service"];
+            before = ["terrace-documenso-inputs.service" "keycloak.service" "keycloakPostgreSQLInit.service" "nginx.service"];
+            unitConfig.ConditionPathExists = "!${inputs}/terrace-realm.json";
+            serviceConfig = {
+              Type = "oneshot";
+              RemainAfterExit = true;
+              UMask = "0077";
+              StandardOutput = "null";
+              StandardError = "null";
+            };
+            script = ''
+              set -euo pipefail
+              ${pkgs.bun}/bin/bun ${fixture}/full/fixture.ts
+              cp ${certificate}/{cert,key,ca}.pem ${inputs}/
+              chmod 0400 ${inputs}/{cert,key,ca}.pem
+            '';
+          };
+        };
+        timers = lib.genAttrs ["terrace-identity-health" "terrace-backup" "terrace-backup-check" "terrace-backup-freshness"] (_: {wantedBy = lib.mkForce [];});
+      };
+      environment.systemPackages = [config.services.postgresql.package pkgs.restic];
+      environment.etc = {
+        "gateway-protocol.py".source = ../website-gateway/protocol.py;
+        "promotion-people".source = people;
+      };
+    };
+    # The off-site stand-in: SFTP only.
+    store = {
+      imports = [common];
+      virtualisation = {
+        memorySize = 1024;
+        diskSize = 16384;
+      };
+      services.openssh = {
+        enable = true;
+        settings.PasswordAuthentication = false;
+        extraConfig = ''
+          Match User restic
+            ForceCommand internal-sftp
+            AllowTcpForwarding no
+            PermitTTY no
+        '';
+      };
+      users.users.restic.isNormalUser = true;
+    };
+    visitor = {nodes, ...}: {
+      imports = [common];
+      networking.hosts.${nodes.production.networking.primaryIPAddress} = names;
+    };
+  };
+  testScript = {nodes, ...}: let
+    built = nodes.production.system.build;
+  in
+    ''
+      SYSTEMS = {
+          "vaultwarden": "${built.promotionVaultwarden}",
+          "documenso": "${built.promotionDocumenso}",
+          "windmill": "${built.promotionWindmill}",
+          "wider": "${built.promotionWider}",
+      }
+    ''
+    + builtins.readFile ../nix-migration/retained.py
+    + builtins.readFile ./scenario.py;
+}
