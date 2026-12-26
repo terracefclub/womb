@@ -201,7 +201,7 @@ in {
     diskGiB = lib.mkOption {
       type = lib.types.ints.unsigned;
       default = 0;
-      description = "Smallest disk in GiB that `terrace-production adopt` accepts.";
+      description = "Smallest disk in GiB that `terrace-production adopt` accepts. The app role sets its measured minimum in production.";
     };
     rehearsalHarness = lib.mkOption {
       type = lib.types.bool;

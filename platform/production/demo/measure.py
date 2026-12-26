@@ -1,0 +1,67 @@
+"""Records peak memory and disk use of the demonstration's app host until STOP exists (root, inside the guest).
+
+    measure.py OUTPUT_JSON STOP
+
+`usedMiB` is MemTotal minus MemAvailable: what a server needs beyond its reclaimable cache. A service's figure is its
+control group without inactive file cache; a container's memory is in its own group, not in its service's.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+CGROUP = Path("/sys/fs/cgroup")
+UNITS = ["postgresql", "keycloak", "terrace-cms", "terrace-web", "nginx", "vaultwarden", "terrace-documenso", "terrace-backup", "terrace-backup-check",
+         "terrace-cms-migrate", "terrace-documenso-migrate", "terrace-documenso-bootstrap", "terrace-windmill-migrate", "terrace-vaultwarden-migrate"]
+
+
+def working_set(group):
+    try:
+        statistics = dict(line.split() for line in (group / "memory.stat").read_text().splitlines())
+        return max(0, int((group / "memory.current").read_text()) - int(statistics["inactive_file"]))
+    except (OSError, ValueError, KeyError):
+        return None  # the group ended between the listing and the read
+
+
+def containers():
+    listing = subprocess.run(["podman", "ps", "--no-trunc", "--format", "{{.ID}} {{.Names}}"], capture_output=True, text=True, timeout=30)
+    return dict(line.split(" ", 1) for line in listing.stdout.splitlines())
+
+
+def groups(names):
+    found = {unit: CGROUP / "system.slice" / (unit + ".service") for unit in UNITS}
+    for scope in CGROUP.glob("machine.slice/libpod-*.scope"):
+        identifier = scope.name.removeprefix("libpod-").removesuffix(".scope")
+        if not identifier.startswith("conmon"):
+            found["container " + names.get(identifier, "one-off")] = scope
+    return found
+
+
+def main(output, stop):
+    peak = {"usedMiB": 0, "services": {}}
+    names, tick = {}, 0
+    while True:
+        if tick % 10 == 0:
+            names = containers()
+        meminfo = {line.split(":")[0]: int(line.split()[1]) // 1024 for line in Path("/proc/meminfo").read_text().splitlines()}
+        peak["totalMiB"] = meminfo["MemTotal"]
+        peak["usedMiB"] = max(peak["usedMiB"], meminfo["MemTotal"] - meminfo["MemAvailable"])
+        for name, group in groups(names).items():
+            value = working_set(group)
+            if value is not None:
+                peak["services"][name] = max(peak["services"].get(name, 0), value // 1024 // 1024)
+        disk = os.statvfs("/")
+        peak["diskUsedMiB"] = max(peak.get("diskUsedMiB", 0), (disk.f_blocks - disk.f_bfree) * disk.f_frsize // 1024 // 1024)
+        temporary = Path(output + ".new")
+        temporary.write_text(json.dumps(peak))
+        temporary.replace(output)
+        if Path(stop).exists():
+            return
+        tick += 1
+        time.sleep(1)
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])
