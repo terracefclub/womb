@@ -163,7 +163,7 @@ def no_secret_on_disk(label):
                 "rehearsal-patterns /run/demo-scan/values --directory \"$(readlink /run/secrets)\" >/dev/null && "
                 "rehearsal-patterns /run/demo-scan/disk --exclude-database --directory \"$(readlink /run/secrets)\" >/dev/null")
     control = "terrace-demo-control-" + os.urandom(16).hex()
-    app.succeed(f"echo {control} >/run/demo-scan/control && echo {control} >/var/tmp/demo-control && logger {control} && sync && systemd-run --quiet --unit=demo-scan-control /bin/sh -c 'sleep 1200; :' {control}")
+    app.succeed(f"echo {control} >/run/demo-scan/control && echo {control} >/var/tmp/demo-control && logger {control} && sync && systemd-run --quiet --unit=demo-scan-control /bin/sh -c '/run/current-system/sw/bin/sleep 1200; :' {control}")
     files = "find / -xdev \\( -path /nix -o -path /var/lib/postgresql \\) -prune -o -type f -print0 | xargs -0r sh -c 'grep -lF -D skip -f \"$0\" -- \"$@\"; test $? -le 1 || exit 255' {} | wc -l"
     for where, command in {
         "files": files,
