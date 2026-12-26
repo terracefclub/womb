@@ -6,8 +6,10 @@ service and its data back if anything is wrong. The
 [migration rehearsal](nix-migration-rehearsal.md) proves the artifacts. This
 command applies that move to a host that people use.
 
-It has only run on virtual machines with synthetic data. No production host has
-been promoted.
+It has only run on virtual machines with synthetic data. No Terrace production
+server exists yet. The official artifacts stand in for the services hosted
+elsewhere today. The command is for the periodic demonstrations and for a future
+cutover on a host that runs those artifacts from these modules.
 
 ## What must be true of the host first
 
@@ -17,14 +19,9 @@ The command works on a host that runs the modules in this repository:
 `terrace.promotion.enable = true`. Enabling the last one installs the command and
 its gates. It restarts the three services and nginx once and changes no artifact.
 
-**No such production host is recorded here.** The production profile
-(`platform/production/base.nix`) refuses to enable these three services, and
-[the inventory](service-inventory.md) lists what the existing server runs as
-unverified. On any other host the command refuses, because the system has no
-promotion manifest. So before the first promotion, the services must run from
-these modules with the official artifacts. That is a separate deployment with
-its own review. A host that is installed with the Nix builds from the start needs
-no promotion.
+On any other host the command refuses, because the system has no promotion
+manifest. A host that is installed with the Nix builds from the start needs no
+promotion.
 
 Two inputs stay outside Git:
 
