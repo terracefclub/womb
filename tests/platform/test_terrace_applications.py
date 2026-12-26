@@ -79,7 +79,7 @@ class Applications(unittest.TestCase):
 
     def test_nothing_changes_while_something_else_runs(self):
         for obstacle, message in [("busy-terrace-switch.service", "terrace-switch.service is running"), ("busy-terrace-backup.service", "terrace-backup.service is running"),
-                                  ("locked-9", "another apply"), ("locked-8", "a backup is starting")]:
+                                  ("locked-9", "another apply"), ("locked-8", "a backup is running")]:
             with self.subTest(obstacle):
                 self.touch(obstacle)
                 self.touch("state/documenso-new")

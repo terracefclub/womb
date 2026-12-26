@@ -116,7 +116,7 @@ cmd_run primary "$1"
             (state / "media/db.sqlite").write_bytes(b"live")
 
             def run(capture, target, metrics="ok"):
-                env = dict(PATH=os.environ["PATH"], STATE=str(state), METRICS=metrics,
+                env = dict(PATH=os.environ["PATH"], STATE=str(state), METRICS=metrics, RELEASE_LOCK="",
                            TERRACE_BACKUP_CAPTURE_REHEARSAL=capture, REHEARSAL_MANIFEST_HELPER=str(SCRIPT))
                 result = subprocess.run([str(driver), target], env=env, capture_output=True, timeout=6)
                 self.assertFalse((state / "dumps").exists())

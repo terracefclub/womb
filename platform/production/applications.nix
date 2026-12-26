@@ -33,7 +33,7 @@
       ''
         adopted=/var/lib/terrace-production/adopted
         lock=/var/lib/terrace-production/deploy.lock
-        backup_lock=/run/terrace-applications.lock
+        backup_lock=${config.terrace.backup.releaseLock}
         state=${state}
         ready=/run/terrace-vaultwarden-state/ready
         subjects=${bindings}/subjects.json
@@ -157,6 +157,7 @@ in {
 
       systemd.tmpfiles.rules = ["d ${state} 0700 root root - -" "d ${bindings} 0700 root root - -"];
       terrace.backup.extraPaths.applications-state = state;
+      terrace.backup.releaseLock = "/run/terrace-applications.lock";
 
       environment.systemPackages = [tool];
       systemd.services = lib.mkMerge [
@@ -177,7 +178,6 @@ in {
           };
           terrace-vaultwarden-migration-server.environment.WEB_VAULT_FOLDER = lib.mkForce "${webVault}/share/vaultwarden/vault";
         }
-        {terrace-backup.serviceConfig.ExecStartPre = ["+${pkgs.util-linux}/bin/flock --timeout 3600 /run/terrace-applications.lock ${pkgs.coreutils}/bin/true"];}
         (lib.genAttrs ["terrace-documenso-inputs" "terrace-vaultwarden-inputs" "podman-terrace-windmill-server"] (_: {
           requires = ["terrace-application-inputs.service"];
           after = ["terrace-application-inputs.service"];

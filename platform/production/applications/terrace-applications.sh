@@ -9,7 +9,7 @@
 [[ $(id -u) == 0 ]] || { echo 'terrace-applications: run as root' >&2; exit 1; }
 usage() { echo 'usage: terrace-applications apply [documenso|windmill|vaultwarden ...] | status' >&2; exit 2; }
 fail() { echo "terrace-applications: $*" >&2; exit 1; }
-start() { systemctl start "$1.service" || fail "$1.service failed; $2 stays closed. systemctl status $1.service"; }
+start() { systemctl start "$1.service" || fail "$1.service failed; $2 stays closed. The reason: journalctl --namespace='*' -t $1 -n 5; systemctl status $1.service"; }
 
 # The marker opens the service for this release only; any other release's marker is void once its schema may have moved.
 close() { rm -f "$state/$1"-* || fail "cannot close $1"; }
@@ -59,10 +59,10 @@ case ${1:-} in
     umask 077
     exec 9>>"$lock"
     flock -n 9 || fail 'a terrace-production activate or rollback, or another apply, is running'
-    # The switch outlives a disconnected activate, and its lock. A backup waits for the second lock (applications.nix),
-    # so none copies the records of one moment and the database of another.
+    # The switch outlives a disconnected activate, and its lock. A backup, also one typed by hand, holds the second
+    # lock while it runs, so none copies the records of one moment and the database of another.
     exec 8>>"$backup_lock"
-    flock -n 8 || fail 'a backup is starting; try again when it has finished'
+    flock -n 8 || fail 'a backup is running; try again when it has finished'
     for unit in terrace-switch terrace-backup terrace-backup-check; do
       case $(systemctl show "$unit.service" -p ActiveState --value) in inactive | failed) ;; *) fail "$unit.service is running; try again when it has finished" ;; esac
     done

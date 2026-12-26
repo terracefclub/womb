@@ -36,8 +36,8 @@
     alejandra.enable = true;
     gitleaks-staged = {
       enable = true;
-      name = "gitleaks (staged changes, redacted)";
-      entry = "${pkgs.gitleaks}/bin/gitleaks git --pre-commit --staged --redact --no-banner";
+      name = "secret scan (staged changes, redacted)";
+      entry = "env GITLEAKS=${pkgs.gitleaks}/bin/gitleaks ${pkgs.bash}/bin/bash tools/scan-secrets staged";
       pass_filenames = false;
       always_run = true;
     };

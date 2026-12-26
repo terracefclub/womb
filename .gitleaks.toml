@@ -1,0 +1,23 @@
+title = "Terrace Womb"
+
+[extend]
+useDefault = true
+
+# The default rules do not see a Windmill key: it is a bare 64-character string.
+# tools/scan-secrets also refuses the export's file name.
+[[rules]]
+id = "windmill-encryption-key"
+description = "Windmill workspace encryption key"
+regex = '''(?i)(?:encryption|workspace)[_-]?key["']?\s*[:=]\s*["']?[A-Za-z0-9]{64}\b'''
+
+[[rules]]
+id = "windmill-include-key"
+description = "Windmill sync configured to export the workspace encryption key"
+regex = '''(?m)^\s*includeKey:\s*true\b'''
+path = '''(^|/)wmill[^/]*\.ya?ml$'''
+
+[[rules]]
+id = "windmill-git-sync-key"
+description = "Windmill Git sync configured to publish the workspace encryption key"
+regex = '''(?m)^\s*-\s*key\s*$'''
+path = '''(^|/)settings\.yaml$'''

@@ -164,9 +164,22 @@
       http://127.0.0.1:${toString port}/api/version 2>/dev/null
   '';
   gateway = config.services.nginx.virtualHosts.${cfg.hostname}.locations."/";
+  refuseNewer = import ./refuse-newer-database.nix {
+    inherit pkgs;
+    postgresql = config.services.postgresql.package;
+    unit = "terrace-windmill-migrate";
+    database = user;
+    table = "_sqlx_migrations";
+    # Not the newest number: a release may add a migration numbered below one that an earlier release already has.
+    known =
+      if source
+      then "version = ANY (string_to_array(btrim(pg_read_file('${cfg.sourceBuild.migrations}'), E'\\n'), E'\\n')::bigint[])"
+      else "version <= ${toString pin.latestMigration}";
+  };
   migration = pkgs.writeShellScript "terrace-windmill-migrate" ''
     set -euo pipefail
     rm -f ${marker} ${ready}
+    ${refuseNewer}
     cleanup() { ${pkgs.podman}/bin/podman rm --force --ignore --cidfile "$RUNTIME_DIRECTORY/id" >/dev/null 2>&1 || true; }
     trap cleanup EXIT
     echo 'Windmill migration stage: image load' >&2
@@ -208,6 +221,13 @@ in {
         default = (import ./windmill/source/default.nix).image;
         defaultText = lib.literalExpression "(import ./windmill/source/default.nix).image";
         description = "Docker archive built by the source recipe.";
+      };
+      migrations = lib.mkOption {
+        type = lib.types.package;
+        internal = true;
+        default = (import ./windmill/source/default.nix).migrations;
+        defaultText = lib.literalExpression "(import ./windmill/source/default.nix).migrations";
+        description = "The migration numbers of the image's release, one a line.";
       };
       issuer = lib.mkOption {
         type = lib.types.str;
