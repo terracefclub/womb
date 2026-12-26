@@ -3,7 +3,11 @@
 This rehearsal moves synthetic data from the published application artifacts
 to the Nix-built candidates, recovers the migrated state from an off-site
 copy on an empty guest, and returns to the published artifacts. It changes no
-pin, host profile or real data.
+pin, host profile or real data. [`terrace-promote`](nix-promotion.md) does the
+move on a running host and only accepts artifacts that a finished rehearsal used.
+
+Runs between Womb PR 191 and the promotion change had the source-built web vault
+on both sides, so their Vaultwarden switch compared a build with itself.
 
 | Service | Official artifact | Nix-built candidate |
 | --- | --- | --- |

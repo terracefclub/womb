@@ -104,8 +104,10 @@ jobs:
           python3 -B tests/platform/test_website_environments.py -v
           python3 -B tests/platform/test_website_promote.py -v
           python3 -B tests/platform/test_terrace_production.py -v
+          python3 -B tests/platform/test_windmill_import_plan.py -v
           python3 -B tests/platform/test_terrace_deploy.py -v
           python3 -B tests/platform/test_promotion_drill.py -v
+          python3 -B tests/platform/test_nix_promotion.py -v
           python3 -B tests/platform/test_release_audit.py -v
           python3 -B tests/platform/test_windmill_source_audit.py -v
           python3 -B tests/platform/test_windmill_source_identity.py -v

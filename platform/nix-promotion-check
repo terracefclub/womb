@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Promote each service on a stand-in production host, and send each one back.
+# Usage: BUILD_LOCK=/absolute/lock platform/nix-promotion-check TFC_SOURCE
+set -euo pipefail
+[[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'Run the promotion check on the x86-64 Linux builder.' >&2; exit 1; }
+: "${BUILD_LOCK:?set the shared build lock path}"
+[[ $# == 1 && -d $1 ]] || { sed -n 3p "$0" >&2; exit 2; }
+tfc_source=$(realpath "$1")
+cd "$(dirname "$0")"
+exec ./run-check --impure --file nix-promotion-check.nix --argstr tfcSource "$tfc_source"
