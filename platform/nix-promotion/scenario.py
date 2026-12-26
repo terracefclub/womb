@@ -162,6 +162,10 @@ def forced_failure(service):
         settled(service, 'official')
         if intended:
             break
+        if service == 'windmill':
+            # The attempt may have ended the kept session, and the next one must have a session to end.
+            production.succeed('python3 -B /etc/promotion-people/people.py session-again', timeout=60)
+            assert session() == '200'
     else:
         raise AssertionError('the last check was never reached')
     production.succeed('rm /run/promotion-test-fail-' + service)
