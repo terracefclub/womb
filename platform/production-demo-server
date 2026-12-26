@@ -28,16 +28,18 @@ action=$1
 shift
 root=$(realpath -m "${LEASE_ROOT:-$HOME/work/terrace-rehearsal/leases}")
 
-drop() { rm -rf -- "$directory" "$directory-source" "$directory-tools" "$directory.arguments" "$directory-plan.txt"; }
+drop() { rm -rf -- "$directory" "$directory-source" "$directory-tools" "$directory.arguments" "$directory-plan.txt" "$directory.open"; }
 
 if [[ $action == run || $action == discard ]]; then
   [[ $# == $([[ $action == run ]] && echo 2 || echo 1) && -d $1 ]] || usage
   directory=$(realpath "$1")
   [[ $directory =~ ^"$root"/[0-9a-f]{32}$ ]] || { echo "Not a run directory under $root." >&2; exit 1; }
-  # The driver writes lease.json before it can rent anything and never removes it.
-  [[ ! -e $directory/lease.json && ! -e $directory.open ]] || { echo "This run has started already; docs/cloud-rehearsal.md says how to end one that was cut off." >&2; exit 1; }
-  if [[ $action == discard ]]; then drop; echo "discarded $directory"; exit 0; fi
   [[ -f $directory.arguments ]] || usage
+  exec 9<"$directory.arguments"
+  flock -n 9 || { echo "This run is under way." >&2; exit 1; }
+  # The driver writes lease.json before it can rent anything and never removes it.
+  [[ ! -e $directory/lease.json ]] || { echo "This run has started already; docs/cloud-rehearsal.md says how to end one that was cut off." >&2; exit 1; }
+  if [[ $action == discard ]]; then drop; echo "discarded $directory"; exit 0; fi
   mapfile -t command <"$directory.arguments"
   code=0
   # The driver alone decides the children's environment; this shell's reaches only the driver itself.
@@ -127,7 +129,7 @@ if [[ $action == plan ]]; then
   printf '\nThe system is %d MB. Its copy to the server must finish in %d minutes: this connection must upload at least %d Mbit/s.\n' \
     $((size / 1000000)) $((seconds / 60)) $((size * 8 / seconds / 1000000 + 1))
   trap - EXIT
-  printf '\nAfter the owner approved this one lease, run:\n  %q run %q %s\n' "$(realpath "$0")" "$directory" "$(sha256sum "$directory/lease-plan.json" | cut -d' ' -f1)"
+  printf '\nAfter the owner approved this one lease, run:\n  LEASE_ROOT=%q %q run %q %s\n' "$root" "$(realpath "$0")" "$directory" "$(sha256sum "$directory/lease-plan.json" | cut -d' ' -f1)"
   exit 0
 fi
 # The plan at a time of day at which a lease may start, whatever the time is now.
