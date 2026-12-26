@@ -328,8 +328,10 @@ def demonstrate():
         for path in FILE_SETS:
             app.succeed(f"test ! -L {path} && {{ test ! -e {path} || test -z \"$(ls -A {path})\"; }} && mkdir -p {path} && cp -a {RESTORE}/files{path}/. {path}/ && chown --reference={RESTORE}/files{path} {path} && chmod --reference={RESTORE}/files{path} {path}")
         app.succeed(f"test ! -e {PG_DIRECTORY} || test -z \"$(ls -A {PG_DIRECTORY})\"")
-        app.succeed(f"install -d -m 0700 -o postgres -g postgres {PG_DIRECTORY} && cp -a {RESTORE}/pgdata/. {PG_DIRECTORY}/ && chown -R postgres:postgres {PG_DIRECTORY} && rm -rf {RESTORE}")
+        app.succeed(f"install -d -m 0700 -o postgres -g postgres {PG_DIRECTORY} && cp -a {RESTORE}/pgdata/. {PG_DIRECTORY}/ && chown -R postgres:postgres {PG_DIRECTORY}")
+        # The adoption reads the reconciliation report; the decrypted copy goes afterwards.
         adopt("--restored")
+        app.succeed(f"rm -rf {RESTORE}")
         start_website()
         # The restored release records match this system, so the applications open without a new migration.
         assert app.succeed("terrace-applications status").count(": migrated for this release") == 3
