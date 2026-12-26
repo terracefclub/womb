@@ -40,6 +40,50 @@ class FunctionalFixtureTests(unittest.TestCase):
             fixture.request_fact("download signed", 12.0, response)
         self.assertEqual(len(fixture.request_diagnostics), 12)
 
+    def chosen(self, lost, error=None):
+        """A page that loses the first `lost` choices, as one that is not ready does."""
+        timeout = type("TimeoutError", (Exception,), {"__module__": "playwright._impl._errors"})
+        choices, filters = [], []
+
+        class Upload:
+            def set_input_files(self, files):
+                if files:
+                    choices.append(files)
+
+        class Page:
+            @contextlib.contextmanager
+            def expect_request(self, matches, timeout=None):
+                filters.append(matches)
+                yield
+                if error:
+                    raise error
+                if len(choices) <= lost:
+                    raise expired()
+
+        expired = timeout
+        with contextlib.redirect_stderr(io.StringIO()) as output:
+            try:
+                result = fixture.choose_until_sent(Page(), Upload(), {"name": "x.pdf"})
+            except Exception as failure:
+                result = type(failure).__name__
+        return result, len(choices), output.getvalue().count("choosing again"), filters[0]
+
+    def test_a_lost_upload_choice_is_made_again_until_the_request_leaves(self):
+        for lost in (0, 1, 5):
+            with self.subTest(lost=lost):
+                self.assertEqual(self.chosen(lost)[:3], (lost + 1, lost + 1, lost))
+
+    def test_upload_retries_end_and_other_errors_are_not_retried(self):
+        self.assertEqual(self.chosen(6)[:3], ("TimeoutError", 6, 5))
+        self.assertEqual(self.chosen(0, ValueError())[:3], ("ValueError", 1, 0))
+
+    def test_only_an_upload_request_counts(self):
+        matches = self.chosen(0)[3]
+        base = "https://documents.terrace.invalid"
+        self.assertTrue(matches(SimpleNamespace(method="POST", url=base + "/api/trpc/envelope.create")))
+        self.assertFalse(matches(SimpleNamespace(method="GET", url=base + "/api/trpc/envelope.create")))
+        self.assertFalse(matches(SimpleNamespace(method="POST", url=base + "/api/auth/session")))
+
     def test_totp_rfc6238_six_digit_vector(self):
         with patch.object(fixture.time, "time", return_value=45):
             self.assertEqual(fixture.totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"), "287082")  # RFC 6238 SHA-1 vector, step 1
