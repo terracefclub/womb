@@ -84,6 +84,53 @@ class FunctionalFixtureTests(unittest.TestCase):
         self.assertFalse(matches(SimpleNamespace(method="GET", url=base + "/api/trpc/envelope.create")))
         self.assertFalse(matches(SimpleNamespace(method="POST", url=base + "/api/auth/session")))
 
+    def sign_in(self, at_load, later, lost):
+        """A page whose session request comes at load, later or never, and that loses the first clicks."""
+        timeout = type("TimeoutError", (Exception,), {"__module__": "playwright._impl._errors"})
+        base = "https://documents.terrace.invalid"
+        session = SimpleNamespace(method="GET", url=base + "/api/auth/session-json")
+        authorise = SimpleNamespace(method="POST", url=base + "/api/auth/oauth/authorize/oidc")
+        clicks, handlers = [], []
+
+        class Page:
+            def on(self, _, handler):
+                handlers.append(handler)
+
+            def goto(self, _):
+                if at_load:
+                    handlers[0](session)
+
+            @contextlib.contextmanager
+            def expect_request(self, matches, timeout=None):
+                yield
+                sent = [session] if later and not clicks else []
+                if len(clicks) > lost:
+                    sent.append(authorise)
+                if not any(matches(request) for request in sent):
+                    raise expired()
+
+            def get_by_role(self, *_, **__):
+                return SimpleNamespace(click=lambda: clicks.append(1))
+
+        expired = timeout
+        with contextlib.redirect_stderr(io.StringIO()) as output:
+            try:
+                fixture.open_sign_in(Page(), 2)[1]()
+            except timeout:
+                return len(clicks), "gave up"
+        return len(clicks), output.getvalue().splitlines()[-1]
+
+    def test_sign_in_waits_for_an_active_page_and_logs_which_click_was_sent(self):
+        self.assertEqual(self.sign_in(True, False, 0), (1, "Documenso sign-in 2: page active at load; click 1 sent."))
+        clicks, line = self.sign_in(False, True, 0)
+        self.assertEqual(clicks, 1)
+        self.assertRegex(line, r"page active [0-9]+ ms after load; click 1 sent\.$")
+
+    def test_a_lost_sign_in_click_is_repeated_only_until_the_request_leaves(self):
+        # The page's own session request must not pass for a click.
+        self.assertEqual(self.sign_in(False, False, 2), (3, "Documenso sign-in 2: page active not seen; click 3 sent."))
+        self.assertEqual(self.sign_in(True, False, 6), (6, "gave up"))
+
     def test_totp_rfc6238_six_digit_vector(self):
         with patch.object(fixture.time, "time", return_value=45):
             self.assertEqual(fixture.totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"), "287082")  # RFC 6238 SHA-1 vector, step 1
@@ -309,7 +356,7 @@ class FunctionalFixtureTests(unittest.TestCase):
         api = SimpleNamespace(sync_playwright=lambda: engine)
         def fail_click():
             handlers = dict((call.args[0], call.args[1]) for call in page.on.call_args_list)
-            self.assertEqual(set(handlers), {"pageerror", "requestfailed", "response"})
+            self.assertEqual(set(handlers), {"pageerror", "request", "requestfailed", "response"})
             handlers["pageerror"](Exception("PRIVATE_CALLBACK_TOKEN"))
             handlers["requestfailed"](SimpleNamespace(url="https://PRIVATE_CALLBACK_TOKEN"))
             handlers["response"](SimpleNamespace(url="https://documents.terrace.invalid/api/auth/opaque?PRIVATE_CALLBACK_TOKEN", status=503, request=SimpleNamespace(resource_type="fetch")))
