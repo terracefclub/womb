@@ -73,6 +73,8 @@ case ${1:-} in
       if systemctl is-active --quiet "$unit.service"; then running+=("$unit.service"); fi
     done
     systemctl restart terrace-application-inputs.service || fail 'the delivered secrets could not be composed; systemctl status terrace-application-inputs.service'
+    # Starts this step repeats must not count as a crash loop: systemd refuses the third within minutes.
+    systemctl reset-failed terrace-documenso.service podman-terrace-windmill-{server,worker}.service vaultwarden.service 2>/dev/null || true
     result=0
     for name in "${names[@]}"; do
       # In a subshell: one that fails stays closed, and the others still run.
@@ -80,7 +82,7 @@ case ${1:-} in
       ( "apply_$name" ) || code=$?
       case $code in 0) echo "$name: running" ;; 3) (( result )) || result=3 ;; *) result=1 ;; esac
     done
-    if (( ${#running[@]} )); then systemctl start "${running[@]}" || fail 'a service that was running did not start again; systemctl --failed'; fi
+    if (( ${#running[@]} )); then systemctl start "${running[@]}" || fail 'a service that was running did not start again. If its secrets or the list of people changed, run terrace-applications apply without names; otherwise systemctl --failed'; fi
     exit "$result"
     ;;
   status)

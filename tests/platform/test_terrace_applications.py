@@ -49,6 +49,7 @@ class Applications(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (0, "documenso: running\nvaultwarden: running\nwindmill: running\n"), result.stderr)
         self.assertEqual(self.markers(), ["documenso-new", "vaultwarden-new", "windmill-new"])
         calls = (self.root / "calls").read_text().splitlines()
+        self.assertLess(next(i for i, call in enumerate(calls) if call.startswith("reset-failed ")), calls.index("start terrace-documenso-migrate.service"))
         for name, service in [("documenso", "terrace-documenso"), ("vaultwarden", "vaultwarden"), ("windmill", "podman-terrace-windmill-server")]:
             self.assertLess(calls.index(f"start terrace-{name}-migrate.service"), calls.index(f"start {service}.service"))
 

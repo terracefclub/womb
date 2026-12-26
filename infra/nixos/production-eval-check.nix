@@ -16,8 +16,15 @@
   # The library rewrite (platform/security-fixes) reads the built system, which
   # would make these checks build stand-ins. They still require it enabled.
   extraModules = [{system.replaceDependencies.replacements = lib.mkForce [];}];
-  # Evaluating the Windmill source recipe builds its toolchain; a stand-in archive keeps this check free of builds.
-  appModules = extraModules ++ [{terrace.windmill.sourceBuild.image = stub;}];
+  # Evaluating the Documenso and Windmill source recipes builds parts of them; stand-in archives keep this check free of builds.
+  appModules =
+    extraModules
+    ++ [
+      {
+        terrace.documenso.sourceImage = stub;
+        terrace.windmill.sourceBuild.image = stub;
+      }
+    ];
   pin = builtins.fromJSON (builtins.readFile ../../platform/website-release-prod.json);
   release = {
     web = stub;
