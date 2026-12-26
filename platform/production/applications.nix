@@ -22,13 +22,15 @@
   });
   # One marker per release: a system with another release skips the service instead of failing.
   marker = name: "${state}/${name}-${builtins.substring 0 16 (builtins.hashString "sha256" (builtins.unsafeDiscardStringContext config.terrace.${name}.releaseIdentity))}";
+  # The directories a backup holds for one application (a name's prefix says which).
+  files = name: toString (lib.attrValues (lib.filterAttrs (key: _: lib.hasPrefix "${name}-" key) config.terrace.backup.extraPaths));
   certificate = {
     certificateFile = cfg.tls.certificateFile;
     certificateKeyFile = cfg.tls.keyFile;
   };
   tool = pkgs.writeShellApplication {
     name = "terrace-applications";
-    runtimeInputs = [pkgs.coreutils pkgs.systemd pkgs.util-linux];
+    runtimeInputs = [pkgs.coreutils pkgs.systemd pkgs.util-linux config.services.postgresql.package];
     text =
       ''
         adopted=/var/lib/terrace-production/adopted
@@ -37,6 +39,9 @@
         state=${state}
         ready=/run/terrace-vaultwarden-state/ready
         subjects=${bindings}/subjects.json
+        restore=/var/lib/terrace-restore
+        dumps=/var/lib/terrace-backup/dumps/postgresql
+        declare -A files=([documenso]="${files "documenso"}" [windmill]="${files "windmill"}" [vaultwarden]="${files "vaultwarden"}")
         declare -A marker=([documenso]=${marker "documenso"} [windmill]=${marker "windmill"} [vaultwarden]=${marker "vaultwarden"})
       ''
       + builtins.readFile ./applications/terrace-applications.sh;

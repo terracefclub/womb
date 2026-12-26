@@ -1,5 +1,6 @@
 """platform/production/applications/terrace-applications.sh with a stand-in systemctl. Run: python3 -B tests/platform/test_terrace_applications.py -v"""
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -14,6 +15,19 @@ case $1 in
   stop) [[ ! -e $ROOT/fail-stop ]] ;;
 esac
 """
+# The databases are files in $ROOT/databases.
+RUNUSER = """#!/usr/bin/env bash
+shift 3
+cd "$ROOT/databases" || exit 1
+case $1 in
+  psql)
+    query=${*: -1}
+    if [[ $query == *count* ]]; then name=${query##*= \\'}; if [[ -e ${name%\\'} ]]; then echo 1; else echo 0; fi
+    else read -r _ _ from _ _ to <<<"$query"; mv "$from" "$to"; fi ;;
+  pg_restore) input=$(cat); [[ $input != broken ]] || exit 1; echo "$input" >"${input%%:*}" ;;
+  dropdb) rm -f "$3" ;;
+esac
+"""
 
 
 class Applications(unittest.TestCase):
@@ -23,13 +37,14 @@ class Applications(unittest.TestCase):
         self.root = Path(temporary.name)
         for name in ["bin", "state"]:
             (self.root / name).mkdir()
-        for name, text in {"systemctl": SYSTEMCTL, "id": "#!/bin/sh\necho 0\n", "flock": '#!/bin/sh\ntest ! -e "$ROOT/locked-$2"\n'}.items():
+        for name, text in {"systemctl": SYSTEMCTL, "id": "#!/bin/sh\necho 0\n", "flock": '#!/bin/sh\ntest ! -e "$ROOT/locked-$2"\n', "runuser": RUNUSER}.items():
             (self.root / "bin" / name).write_text(text)
             (self.root / "bin" / name).chmod(0o755)
         for name in ["adopted", "subjects", "ready"]:
             (self.root / name).write_text("x")
         settings = f"adopted={self.root}/adopted lock={self.root}/lock backup_lock={self.root}/backup-lock state={self.root}/state ready={self.root}/ready subjects={self.root}/subjects\n"
         settings += "declare -A marker=(" + " ".join(f"[{name}]={self.root}/state/{name}-new" for name in ["documenso", "windmill", "vaultwarden"]) + ")\n"
+        settings += f"restore={self.root}/restore dumps=/dumps\ndeclare -A files=(" + " ".join(f"[{name}]='{self.root}/live/{name}'" for name in ["documenso", "windmill", "vaultwarden"]) + ")\n"
         self.script = self.root / "terrace-applications"
         self.script.write_text("set -euo pipefail\n" + settings + SCRIPT.read_text())
 
@@ -95,6 +110,58 @@ class Applications(unittest.TestCase):
         self.touch("active-vaultwarden.service")
         self.assertEqual(self.run_tool("apply", "documenso").returncode, 0)
         self.assertEqual((self.root / "calls").read_text().splitlines()[-1], "start vaultwarden.service")
+
+    def copy_and_live_data(self):
+        """The newer release's data on the host, and a verified copy of the older."""
+        for name in ["documenso", "windmill", "vaultwarden"]:
+            for base, text in [(self.root / "live" / name, "newer"), (self.root / "restore/files" / str(self.root / "live" / name)[1:], "older")]:
+                base.mkdir(parents=True)
+                (base / "file").write_text(text)
+            for path, text in [(self.root / "databases" / f"terrace_{name}", "newer"), (self.root / "restore/files/dumps" / f"terrace_{name}.dump", f"terrace_{name}: older")]:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+        (self.root / "restore/reconciliation.txt").write_text("OK\nRECONCILIATION OK\n")
+
+    def data(self, name, suffix=""):
+        return [(self.root / path).read_text().strip().split(": ")[-1] for path in [f"databases/terrace_{name}{suffix}", f"live/{name}{suffix and '.replaced'}/file"]]
+
+    def test_restore_puts_back_the_named_application_alone_and_keeps_what_it_replaced(self):
+        self.copy_and_live_data()
+        result = self.run_tool("restore", "documenso")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.data("documenso"), self.data("documenso", "_replaced"), self.data("windmill")), (["older"] * 2, ["newer"] * 2, ["newer"] * 2))
+        self.assertEqual(self.markers(), ["documenso-new"])
+        calls = (self.root / "calls").read_text().splitlines()
+        self.assertLess(next(i for i, call in enumerate(calls) if call.startswith("stop terrace-documenso.service")), calls.index("start terrace-documenso-migrate.service"))
+        again = self.run_tool("restore", "documenso")
+        self.assertEqual(again.returncode, 1)
+        self.assertIn("terrace_documenso_replaced is left from an earlier restore", again.stderr)
+
+    def test_restore_changes_nothing_without_a_verified_copy(self):
+        for spoil, message in [(lambda: (self.root / "restore/reconciliation.txt").write_text("RECONCILIATION OK\nRECONCILIATION FAILED: 1 mismatch(es)\n"), "holds no verified copy"),
+                               (lambda: (self.root / "restore/files/dumps/terrace_windmill.dump").unlink(), "the copy has no database of windmill")]:
+            with self.subTest(message):
+                self.copy_and_live_data()
+                self.touch("state/documenso-new")
+                spoil()
+                # The second name is the bad one: the first must not have been touched either.
+                result = self.run_tool("restore", "documenso", "windmill")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
+                self.assertEqual((self.data("documenso"), self.markers()), (["newer"] * 2, ["documenso-new"]))
+                self.assertNotIn("stop ", (self.root / "calls").read_text())
+                for name in ["live", "restore", "databases"]:
+                    shutil.rmtree(self.root / name)
+        self.assertEqual(self.run_tool("restore").returncode, 2)
+
+    def test_a_copy_that_does_not_load_leaves_the_present_database(self):
+        self.copy_and_live_data()
+        (self.root / "restore/files/dumps/terrace_documenso.dump").write_text("broken")
+        result = self.run_tool("restore", "documenso")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("the previous one is back in place", result.stderr)
+        self.assertEqual((self.data("documenso"), self.markers()), (["newer"] * 2, []))
+        self.assertNotIn("start terrace-documenso-migrate.service", (self.root / "calls").read_text())
 
     def test_unknown_names_and_status(self):
         self.assertEqual(self.run_tool("apply", "website").returncode, 2)
