@@ -1,5 +1,6 @@
 """tools/windmill-import-plan.py on a synthetic workspace export. Run: python3 -B tests/platform/test_windmill_import_plan.py -v"""
 import gzip
+import importlib.util
 import io
 import json
 from pathlib import Path
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 
 TOOL = Path(__file__).resolve().parents[2] / "tools/windmill-import-plan.py"
@@ -33,6 +35,33 @@ EXPORT = {
     "users/someone@example.org.user.json": {"role": "admin"},
     "settings.json": {"name": "Hosted"},
 }
+
+
+# Made up and joined here, so that a secret scanner does not take this file for a leak. No such value was ever issued.
+RANDOM = "q7Rz2Lk9" + "Vx4Tn8Bw3Hs6Yd1Mc5"
+HEXADECIMAL = "9f3a1c7e5b2d8f60" + "4a6c8e1b3d5f7092"
+CREDENTIALS = {
+    "sheet.py": [f'client = connect("{RANDOM}")', f'API_KEY = "{HEXADECIMAL}"', 'password = "correct horse battery"', "login(password='sunshine')", 'headers = {"X-Api-Key": "abcdef123"}',
+                 "# the password is hunter2222", "# token: moonlight", 'url = "postgres://club:sunshine@db.invalid/club"', 'send({"Authorization": "Bearer abc123def456"})',
+                 'KEY = """-----BEGIN PRIVATE KEY-----', 'bot = "xoxb-' + '12345678-abcdefgh"', 'secret: str = "moonlight-serenade"', 'password = "SunshineSecret!"', "DB_PASSWORD: sunshine99", 'if password == "hunter22x":',
+                 f"x @ https://{RANDOM}@packages.invalid/x"],
+    "mail.sh": ["export PGPASSWORD=sunshine", "curl -u " + "club:sunshine" + " https://a.invalid", "mysql --password=sunshine", "API_TOKEN=abc123def psql", f"echo {RANDOM}+/=="],
+}
+ORDINARY = {
+    "plain.py": ['token = wmill.get_variable("f/Members/password")', 'def main(token: str, password: str = ""):', 'password = os.environ["HOSTED_API_TOKEN"]', 'headers = {"Authorization": f"Bearer {token}"}',
+                 "from googleapiclient.discovery import build", 'service = build("sheets", "v4", credentials=credentials)', 'raise ValueError("the token is missing")', "# The password is stored in Vaultwarden.",
+                 'url = f"https://{user}:{password}@mail.invalid/"', 'TOKEN_FIELD = "refresh_token"', 'getUserAccountFromMemberList2026(some_long_identifier_name_2)', 'open("/var/lib/terrace/members/2026/list.csv")',
+                 '"""Basic authentication for club members."""', "print('=' * 40)", "scopes = ['https://www.googleapis.com/auth/spreadsheets.readonly']"],
+    "plain.sh": ['PGPASSWORD="$PASSWORD" psql', 'TOKEN=$(cat token)', 'curl -H "Authorization: Bearer $TOKEN" https://a.invalid', 'curl --user "$USER:$PASSWORD" https://a.invalid', "set -euo pipefail"],
+    "plain.ts": ['import { serve } from "https://deno.land/std@0.224.0/http/server.ts"', "export async function main(token: string, apiKey: string) {", 'const token: string = await wmill.getVariable("f/Members/token")', "headers: { Authorization: `Bearer ${token}` },"],
+}
+
+
+def tool():
+    spec = importlib.util.spec_from_file_location("windmill_import_plan", TOOL)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class ImportPlan(unittest.TestCase):
@@ -102,6 +131,64 @@ class ImportPlan(unittest.TestCase):
                 self.assertEqual(len(report["secretsToEnter"]), 3)
                 self.assertEqual(report["leftOut"], ["f/Members/unknown (no single source file in a known language)", "f/Members/unknown.xyz"])
                 self.assertEqual((self.directory / "plan/import.json").stat().st_mode & 0o777, 0o600)
+
+    def test_credentials_in_code_and_sentences_are_told_from_ordinary_lines(self):
+        scan = tool().scan
+        for files, wanted in [(CREDENTIALS, True), (ORDINARY, False)]:
+            for name, lines in files.items():
+                for line in lines:
+                    with self.subTest(line):
+                        self.assertEqual(bool(scan(line, name.endswith(".sh"))), wanted, scan(line, name.endswith(".sh")))
+
+    def test_an_item_with_a_credential_in_its_code_waits_for_a_person(self):
+        secret = "moonlight-serenade-77"
+        flow = {"value": {"modules": [{"value": {"type": "rawscript", "language": "bash", "content": f"set -e\nPGPASSWORD={secret} psql"}},
+                                      {"value": {"type": "forloopflow", "iterator": {"type": "javascript", "expr": f"login({{password: '{secret}'}})"}, "modules": []}}]}}
+        export = {"f/Members/sync.script.json": {"summary": f"The password is {secret}"}, "f/Members/sync.py": f'import x\npassword = "{secret}"\n', "f/Members/bill.flow.json": flow,
+                  "f/Members/locked.script.json": {"lock": f"x @ https://club:{secret}@packages.invalid/x\ny==1 --hash=sha256:{HEXADECIMAL * 2}"}, "f/Members/locked.py": "def main(): pass\n",
+                  "f/Members/fine.script.json": {"lock": f"y==1 --hash=sha256:{HEXADECIMAL * 2}"}, "f/Members/fine.py": "def main(): pass\n",
+                  "f/Members/sheet.variable.json": {"value": RANDOM, "is_secret": False}, "f/Members/note.resource.json": {"resource_type": "x", "value": {"line": f"the token is {secret}", RANDOM: 1}}}
+        result = self.run_tool(export)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        plan, report = (json.loads((self.directory / "plan" / name).read_text()) for name in ["import.json", "report.json"])
+        for value in [secret, RANDOM]:
+            self.assertNotIn(value, json.dumps([plan, report]) + result.stdout)
+        self.assertEqual([call["body"]["path"] for call in plan if "/scripts/" in call["route"] or "/flows/" in call["route"]], ["f/Members/fine"])
+        self.assertEqual(report["codeToRead"], [
+            "f/Members/bill.modules.value.content:2 (value given to a credential's name)", "f/Members/bill.modules.value.iterator.expr:1 (value given to a credential's name)",
+            "f/Members/locked.lock:1 (address with a password)", "f/Members/sync.py:2 (value given to a credential's name)"])
+        self.assertEqual(sorted(report["secretsToEnter"]), ["f/Members/note (a field's name)", "f/Members/sheet", "f/Members/sync.summary"])
+        # A person read the script and the sheet's number: both are planned as they are.
+        (self.directory / "plan").rename(self.directory / "first")
+        accepted = subprocess.run([sys.executable, "-I", "-B", str(TOOL), str(self.directory / "export.tar"), str(self.directory / "plan"), "--accept", "f/Members/sync.script.json", "f/Members/sheet.variable.json"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        by_path = {call["body"].get("path"): call["body"] for call in json.loads((self.directory / "plan/import.json").read_text())}
+        self.assertEqual((by_path["f/Members/sync"]["content"], by_path["f/Members/sheet"]["value"]), (export["f/Members/sync.py"], RANDOM))
+        self.assertNotIn("f/Members/bill", by_path)
+        for name in ["f/Members/sync", "f/Members/sync.py"]:
+            unknown = subprocess.run([sys.executable, "-I", "-B", str(TOOL), str(self.directory / "export.tar"), str(self.directory / "third"), "--accept", name], capture_output=True, text=True, timeout=60)
+            self.assertEqual((unknown.returncode, (self.directory / "third").exists()), (1, False))
+
+    def test_nothing_of_a_schema_or_a_namesake_slips_through(self):
+        token = "ghp_" + "synthetic0" * 3
+        lock = f"y==1 --hash=sha256:{HEXADECIMAL * 2}"
+        export = {"f/a/x.script.json": {"schema": {"properties": {"expr": token, "b": {"type": "rawscript", "content": token}}}}, "f/a/x.py": "def main(): pass\n",
+                  "kind.resource-type.json": {"schema": {"expr": token}}, "f/a/x.b.resource.json": {"resource_type": "x", "value": {"note": "the password is hunter2222"}},
+                  "f/a/x.variable.json": {"value": RANDOM, "is_secret": False}, "f/a/y.flow.json": {"value": {"modules": [{"value": {"type": "rawscript", "language": "python3", "content": "x", "lock": lock}}]}}}
+        self.run_tool(export)
+        accepted = subprocess.run([sys.executable, "-I", "-B", str(TOOL), str(self.directory / "export.tar"), str(self.directory / "other"), "--accept", "f/a/x.script.json"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        for directory in ["plan", "other"]:
+            written = (self.directory / directory / "import.json").read_text()
+            for value in [token, RANDOM, "hunter2222"]:
+                self.assertNotIn(value, written)
+            self.assertIn(lock, written)
+
+    def test_a_long_line_does_not_take_hours(self):
+        scan, started = tool().scan, time.monotonic()
+        for piece in ["pass", "password", "password ", "password='", "password=", "Bearer ", "Bearer a", "--user a", "://", "token: ", "a1B"]:
+            scan(piece * (200_000 // len(piece)), True)
+        self.assertLess(time.monotonic() - started, 60)
 
     def test_an_incomplete_compressed_or_repeated_archive_is_refused(self):
         self.run_tool(EXPORT)

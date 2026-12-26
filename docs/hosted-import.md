@@ -10,7 +10,7 @@ Export the hosted workspace as a tar archive with schedules and triggers include
 or plain secret values. Then, on a private computer:
 
 ```sh
-tools/windmill-import-plan.py EXPORT.tar PLAN_DIRECTORY
+tools/windmill-import-plan.py EXPORT.tar PLAN_DIRECTORY [--accept ITEM_FILE ...]
 ```
 
 It contacts nothing. `import.json` holds the API calls for Terrace's Windmill in the order they must run;
@@ -18,17 +18,26 @@ It contacts nothing. `import.json` holds the API calls for Terrace's Windmill in
 
 | Hosted item | What happens |
 | --- | --- |
-| Scripts, flows, folders, resource types | Planned with their code, lock file and input form; a script in an unknown language is left out and listed |
+| Scripts, flows, folders, resource types | Planned with their code, lock file and input form; a script in an unknown language is left out and listed. If a line of code or of a lock file seems to hold a credential, the whole script or flow is withheld and the line listed in `codeToRead` |
 | Variables | Plain values are planned. A secret, or a plain value with a name like `api_token`, is planned empty and listed in `secretsToEnter`: enter it again from its source, ideally after changing it there |
 | Resources, flow inputs, schedule arguments, form defaults | Fields named like credentials, private keys and addresses with a password are emptied and listed; references such as `$var:f/Members/password` stay |
+| Summaries, descriptions and other text | Emptied and listed in `secretsToEnter` when a sentence seems to give a credential ("the password is ...") or the text looks random |
 | Schedules | Planned switched off, so the hosted and the new copy never both run |
 | Triggers (webhooks, HTTP routes, queues) | Left out and listed: each needs its new address and its own authentication |
 | Users, groups, settings | Left out: people come from Terrace accounts and [approved bindings](windmill-host.md) |
 | Personal items (`u/...`) | Left out and listed: their owner copies them to a folder first |
 
 A script in a language other than Python or Bash is listed in `languagesToTest`: only those two have been run on
-Terrace's own Windmill build. The tool does not look for
-credentials in the code of scripts and flow steps, and cannot recognise one written in a sentence: read both.
+Terrace's own Windmill build.
+
+`codeToRead` gives a path, a line number and the reason, never the text. Read each line. If it holds a credential, move
+the credential to a secret variable in the hosted workspace, change it at its source, and export again. If it does not
+(a spreadsheet's number, a checksum), run the tool again with `--accept` and the item's file in the export, such as `f/Members/sync.script.json`. Accepting an item turns off this search
+for all of its text, so read all of it. The search looks for known token formats, values given to names such as `password` or
+`API_KEY`, passwords in addresses and on command lines, sentences, and long text that mixes letters and digits at random. It
+misses a short or lower-case password that no such name or word introduces, as in `login("club", "sunshine")`, one that is itself a
+plain name such as `my_password`, and checksums or tokens of no known format in a lock file. Still read the code.
+
 Job history is not exported, and
 other settings of a script or schedule (tags, limits, retries, handlers) are listed in `settingsToRepeat` to set again.
 A `.ts` file without another marker is taken as Bun. An archive that contains the workspace encryption key is refused.
