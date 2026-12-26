@@ -40,7 +40,8 @@ and stay readable in the builder's Nix store until its next garbage collection.
 
 ## Size
 
-**Smallest server: 18 GiB of memory and a 40 GiB disk.** `terrace-production adopt` refuses less.
+**Smallest server: 18 GiB of memory and a 40 GiB disk.** `terrace-production adopt` refuses less (it tolerates 8 percent, which the
+kernel and the file system take).
 
 | | Measured peak | Required | Why more than the peak |
 | --- | --- | --- | --- |
