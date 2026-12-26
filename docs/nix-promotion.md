@@ -234,7 +234,6 @@ makes a rollback fail once before `recover` finishes it. It keeps a job running
 while Windmill waits to close, and a job that is due while Windmill is closed must
 run once across a rollback; it reports each run to a program that no database
 restore reaches. A forced Windmill failure is repeated after an attempt that failed
-for another reason.
-
-Only the unit tests cover the time limit, a failed migration and a damaged local
-copy.
+for another reason. It hangs
+the switch until a 5 minute limit passes, fails Windmill's migration after it
+changed the database, and damages the restored copy before a rollback.

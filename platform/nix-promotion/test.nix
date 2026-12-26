@@ -55,6 +55,8 @@ in {
       # Holds the switch open, so the test can kill the command inside it.
       system.activationScripts.promotionProbe.text = ''
         if test -e /run/promotion-test-slow; then touch /run/promotion-test-switching; sleep 60; fi
+        # Once, and longer than any time limit of the test.
+        if test -e /run/promotion-test-hang; then rm /run/promotion-test-hang; sleep 900; fi
       '';
       # Priority 5 beats the test VM's own setting. It writes the menu and installs no boot loader.
       boot.loader.grub.device = lib.mkOverride 5 "nodev";
@@ -128,6 +130,10 @@ in {
                       -c "SELECT count(*) FROM v2_job_queue WHERE tag LIKE 'terrace-held:%' AND scheduled_for <= now()")"
                   } >/run/promotion-test-at-failure
                 fi
+                if test -e /run/promotion-test-damage; then
+                  rm /run/promotion-test-damage
+                  truncate -s 0 "/var/lib/terrace-promotion/staging/files/var/lib/terrace-backup/dumps/postgresql/terrace_$1.dump"
+                fi
                 ${pkgs.util-linux}/bin/runuser -u postgres -- ${pkgs.postgresql_18}/bin/psql -Xq -d "terrace_$1" -c 'CREATE TABLE promotion_marker (id int)'
                 case "$1" in
                   vaultwarden) touch /var/lib/vaultwarden/promotion-marker ;;
@@ -169,6 +175,15 @@ in {
             unitConfig.ConditionPathExists = ["/var/lib/promotion-adopted"];
           };
         in {
+          # Fails the new build's migration after it changed the database.
+          terrace-windmill-migrate.serviceConfig.ExecStartPost = pkgs.writeShellScript "migration-probe" ''
+            set -eu
+            test -e /run/promotion-test-fail-migration || exit 0
+            test "$(${pkgs.jq}/bin/jq -r .services.windmill.runtime /etc/terrace/promotion.json)" = nix || exit 0
+            ${pkgs.util-linux}/bin/runuser -u postgres -- ${pkgs.postgresql_18}/bin/psql -XAtq -d terrace_windmill \
+              -c 'SELECT max(version) FROM _sqlx_migrations' >/run/promotion-test-migrated
+            exit 1
+          '';
           terrace-documenso = adopted;
           vaultwarden = adopted;
           podman-terrace-windmill-server = adopted;

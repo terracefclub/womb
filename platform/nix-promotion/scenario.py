@@ -76,8 +76,8 @@ def evidence(name='evidence', change=None):
     return '/root/' + name + '.json'
 
 
-def command(service, *extra, target=None, proof='/root/evidence.json'):
-    parts = ['terrace-promote', service, '--system', target or SYSTEMS[service], '--evidence', proof, *extra]
+def command(service, *extra, target=None, proof='/root/evidence.json', program='terrace-promote'):
+    parts = [program, service, '--system', target or SYSTEMS[service], '--evidence', proof, *extra]
     if service == 'windmill' and bindings:
         parts += ['--bindings', bindings]
     return ' '.join(parts)
@@ -211,6 +211,14 @@ def killed(service, crash=False):
     assert 'Nothing new was started' in output and receipt()['outcome'] == 'rolled back'
     assert system() == before and witness(service) == expected
     settled(service, 'official')
+
+
+def short_limit():
+    """The installed command with the shortest time limit that the module allows."""
+    production.succeed('wrapper=$(readlink -f $(command -v terrace-promote)); settings=$(grep -o "/nix/store/[^ ]*-terrace-promote.json" $wrapper); '
+                       'jq ".deadlineMinutes = 5" $settings >/root/short.json; sed "s|$settings|/root/short.json|" $wrapper >/root/terrace-promote-short; '
+                       'chmod 0700 /root/terrace-promote-short; grep -q /root/short.json /root/terrace-promote-short')
+    return '/root/terrace-promote-short'
 
 
 def runs(name):
@@ -350,6 +358,27 @@ with timed('vaultwarden: a backup that fails after closing leaves the official s
 
 killed('vaultwarden', crash=True)
 forced_failure('vaultwarden')
+with timed('vaultwarden: a damaged local copy is fetched again for the way back'):
+    before, expected = system(), witness('vaultwarden')
+    production.succeed('touch /run/promotion-test-fail-vaultwarden /run/promotion-test-damage')
+    output = promote('vaultwarden', 1)
+    assert 'the local copy is damaged; fetching the snapshot again' in output, output
+    assert receipt()['outcome'] == 'rolled back'
+    clean('vaultwarden')
+    assert system() == before and witness('vaultwarden') == expected
+    settled('vaultwarden', 'official')
+    production.succeed('rm /run/promotion-test-fail-vaultwarden')
+with timed('vaultwarden: the time limit goes back'):
+    before, expected = system(), witness('vaultwarden')
+    limited = short_limit()
+    production.succeed('touch /run/promotion-test-hang')
+    promote('vaultwarden', 1, program=limited)
+    result = receipt()
+    assert result['outcome'] == 'rolled back' and result['reason'] == 'the time limit passed', result['reason']
+    assert result['closedSeconds'] >= 300
+    production.succeed('rm -f /run/promotion-test-hang')
+    assert system() == before and witness('vaultwarden') == expected
+    settled('vaultwarden', 'official')
 with timed('vaultwarden: a way back that fails stays closed, and recover finishes it'):
     production.succeed('touch /run/promotion-test-fail-vaultwarden /run/promotion-test-fail-always')
     assert 'NOT FINISHED' in promote('vaultwarden', 2)
@@ -407,6 +436,18 @@ with subtest('windmill: a session that the promotion ended stays ended after goi
     assert session() == '401'
     # The approval went back too, so the next attempt ends sessions again.
     production.fail('test -e /var/lib/terrace-windmill-inputs/subjects.json')
+with timed('windmill: a migration that fails after changing the database goes back'):
+    before, expected = system(), witness('windmill')
+    ledger = sql('SELECT max(version) FROM _sqlx_migrations', 'terrace_windmill')
+    production.succeed('touch /run/promotion-test-fail-migration')
+    promote('windmill', 1)
+    result = receipt()
+    assert result['outcome'] == 'rolled back' and 'start terrace-windmill-migrate' in result['reason'], result['reason']
+    assert int(production.succeed('cat /run/promotion-test-migrated')) > int(ledger)
+    assert sql('SELECT max(version) FROM _sqlx_migrations', 'terrace_windmill') == ledger
+    assert system() == before and witness('windmill') == expected
+    settled('windmill', 'official')
+    production.succeed('rm /run/promotion-test-fail-migration')
 with timed('windmill: a queued job runs once across a rollback'):
     queued_job_runs_once()
 success('windmill')
