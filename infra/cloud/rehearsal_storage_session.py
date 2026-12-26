@@ -98,7 +98,8 @@ def prepare(root, source, source_sha256, run, tfc_source, lock, runner, interrup
 
 
 def rehearsal_environment(path, lock):
-    return {"PATH": path, "HOME": str(Path.home()), "USER": os.environ["USER"], "LANG": "C.UTF-8", "TZ": "UTC",
+    # The rehearsal calls sudo by name, and only the wrapper is setuid. The controller path lists it last.
+    return {"PATH": str(Path(SUDO).parent) + ":" + path, "HOME": str(Path.home()), "USER": os.environ["USER"], "LANG": "C.UTF-8", "TZ": "UTC",
             "BUILD_LOCK": str(lock), "PYTHONDONTWRITEBYTECODE": "1"}
 
 
