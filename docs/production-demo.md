@@ -12,7 +12,7 @@ On the x86-64 Linux builder, from a clean checkout, with the website release tha
 BUILD_LOCK=$HOME/.falcon-heavy.lock platform/production-demo WEB_ARCHIVE CMS_ARCHIVE TFC_SOURCE RECEIPT_DIRECTORY
 ```
 
-It needs 28 GiB of available memory (it refuses to start with less), ten processor threads and 60 GB of free disk while
+A run takes about 40 minutes. It needs 16 GiB of available memory (it refuses to start with less; it used about 11), ten processor threads and 60 GB of free disk while
 it runs. On falcon all Nix builds together may use 23 GiB, so run it when no other large build runs. It costs nothing on Terrace's
 builder. Each run is new, never a cached result. It exits zero only when every step passed and
 no process of its machines, which the command watched while they ran, remains. `RECEIPT_DIRECTORY/receipt.json` records the revision, each step with its
@@ -49,7 +49,7 @@ kernel and the file system take).
 | Memory | 2.6 GiB | 18 GiB | Every service has a ceiling and all ceilings together must leave 25 percent free ([profile](production-profile.md#decisions-waiting-on-the-owner), item 4) |
 | Disk | 6.5 GiB: 3.7 GiB system, 2.8 GiB data and container images | 40 GiB | Room for several releases side by side and for data to grow |
 
-Measured on 2026-12-26 over four minutes: 20 visitors read every service (about 19,950 requests, none failed, 95 percent
+Measured on 2026-12-26 over four minutes: 20 visitors read every service (about 20,000 requests, none failed, 95 percent
 answered within 0.09 seconds) while one person at a time used each application and a backup ran. No process was
 ended for lack of memory. Largest: Keycloak 0.7 GiB, Documenso 0.5 GiB, PostgreSQL 0.3 GiB. The data was tiny and nobody ran a heavy
 Windmill script, so real use needs more than this peak. The gap also means that the ceilings could be lowered later, after
