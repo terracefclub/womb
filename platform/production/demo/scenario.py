@@ -169,11 +169,12 @@ def no_secret_on_disk(label):
     control = "terrace-demo-control-" + os.urandom(16).hex()
     app.succeed(f"echo {control} >/run/demo-scan/control && echo {control} >/var/tmp/demo-control && logger {control} && sync && systemd-run --quiet --unit=demo-scan-control /bin/sh -c '/run/current-system/sw/bin/sleep 1200; :' {control}")
     files = "find / -xdev \\( -path /nix -o -path /var/lib/postgresql \\) -prune -o -type f -print0 | xargs -0r sh -c 'grep -lF -D skip -f \"$0\" -- \"$@\"; test $? -le 1 || exit 255' {} | wc -l"
+    # A read that fails must fail the step: only grep's "nothing found" is an accepted failure (the driver sets pipefail).
     for where, command in {
         "files": files,
-        "raw disk": "dd if=/dev/vda iflag=direct bs=4M status=none | tr '\\0' '\\n' | grep -acF -f {} || true",
-        "journal": "journalctl --namespace='*' -o export --no-pager 2>/dev/null | grep -acF -f {} || true",
-        "process arguments": "cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' '\\n' | grep -cF -f {} || true",
+        "raw disk": "dd if=/dev/vda iflag=direct bs=4M status=none | tr '\\0' '\\n' | { grep -acF -f {} || test $? -eq 1; }",
+        "journal": "journalctl --namespace='*' -o export --no-pager 2>/dev/null | { grep -acF -f {} || test $? -eq 1; }",
+        "process arguments": "(cat /proc/[0-9]*/cmdline 2>/dev/null || true) | tr '\\0' '\\n' | { grep -acF -f {} || test $? -eq 1; }",
     }.items():
         # Keycloak keeps the applications' client secrets in its database, so the raw disk holds those by design.
         values = "disk" if where == "raw disk" else "values"
