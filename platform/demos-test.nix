@@ -8,7 +8,11 @@
 in {
   name = "terrace-synthetic-demos";
   nodes = {
-    server = {lib, ...}: {
+    server = {
+      config,
+      lib,
+      ...
+    }: {
       imports = [module];
       terrace.demos.enable = true;
       systemd.tmpfiles.rules = map (dir: "f ${dir}/unrelated-marker 0600 root root - retained") [
@@ -19,6 +23,13 @@ in {
       environment.systemPackages = [pkgs.curl pkgs.jq haTest];
       virtualisation.memorySize = 4096;
       virtualisation.cores = 2;
+      # Frigate has hung once while stopping (CI run 51451564177); dump every
+      # thread's Python stack into the journal if a stop times out again.
+      # Only where Frigate is on, or the other specialisations grow a stub unit.
+      systemd.services.frigate = lib.mkIf (config.terrace.demos.enable && config.terrace.demos.frigate.enable) {
+        environment.PYTHONFAULTHANDLER = "1";
+        serviceConfig.TimeoutStopFailureMode = "abort";
+      };
       specialisation.demos-off.configuration.terrace.demos.enable = lib.mkForce false;
       specialisation.ha-only.configuration.terrace.demos.frigate.enable = lib.mkForce false;
       specialisation.frigate-only.configuration.terrace.demos.homeAssistant.enable = lib.mkForce false;
