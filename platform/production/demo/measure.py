@@ -60,7 +60,10 @@ def main(output, stop):
     names, tick = {}, 0
     while True:
         if tick % 10 == 0:
-            names = containers()
+            try:
+                names = containers()
+            except (OSError, subprocess.SubprocessError):
+                pass  # a busy moment: the names of ten seconds ago still fit
         meminfo = {line.split(":")[0]: int(line.split()[1]) // 1024 for line in Path("/proc/meminfo").read_text().splitlines()}
         peak["totalMiB"] = meminfo["MemTotal"]
         peak["usedMiB"] = max(peak["usedMiB"], meminfo["MemTotal"] - meminfo["MemAvailable"])
