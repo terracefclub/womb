@@ -291,7 +291,7 @@ in {
         # An extra run on the same day. The default policy keeps every recent run,
         # so this one must survive the later pruning.
         # Typed by hand it waits, like the unit, for a tool that migrates applications, and holds that lock while it runs.
-        source.succeed("systemd-run --quiet --unit=release-step flock /run/terrace-test-release.lock sleep 600")
+        source.succeed("systemd-run --quiet --unit=release-step flock /run/terrace-test-release.lock /run/current-system/sw/bin/sleep 600")
         source.wait_until_fails("flock -n /run/terrace-test-release.lock true", timeout=30)
         source.succeed("systemd-run --quiet --unit=hand-backup --property=RemainAfterExit=yes /run/current-system/sw/bin/terrace-backup run primary")
         source.succeed("sleep 5; test ! -e /var/lib/terrace-backup/dumps && test \"$(systemctl show hand-backup.service -p SubState --value)\" = running")
