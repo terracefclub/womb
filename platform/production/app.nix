@@ -107,6 +107,10 @@ in {
   config = {
     assertions = [
       {
+        assertion = cfg.instance != "production" || cfg.diskGiB >= 80;
+        message = "Terrace production app host needs a disk of at least 80 GiB (terrace.production.diskGiB; docs/production-demo.md, Size).";
+      }
+      {
         assertion = lib.hasPrefix "sftp:" app.backup.primary.repository && builtins.match "[^\n]+( [^\n]+)+(\n[^\n]+)*\n?" app.backup.primary.knownHosts != null;
         message = "Terrace production app backup needs an sftp: repository and a pinned known_hosts entry.";
       }
@@ -156,6 +160,7 @@ in {
     terrace.production = {
       enable = true;
       role = "app";
+      diskGiB = lib.mkIf (cfg.instance == "production") (lib.mkDefault 80);
       secrets.features = lib.optional app.backup.secondary.enable "secondary-backup";
       publicHostnames = [app.webHostname app.cmsHostname app.identityHostname];
       publicTCPPorts = [22 443];

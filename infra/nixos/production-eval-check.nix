@@ -512,6 +512,11 @@
   leaseWith = changes: import ./lease-host.nix (leaseInputs // changes);
   lease = leaseWith {};
   leaseSystems = lease.systems;
+  fullLease =
+    (leaseWith {
+      applications = true;
+      extraModules = appModules;
+    }).systems.v0;
   pairRun = lib.concatStrings (lib.replicate 32 "b");
   pairedWith = changes:
     import ./lease-host.nix ((removeAttrs leaseInputs ["previous"]) // {pairStorageRun = pairRun;} // changes);
@@ -675,6 +680,7 @@
     (rejects "bootstrap unit is never started at boot" (app {systemd.services.terrace-identity-bootstrap-admin.serviceConfig.ExecStopPost = lib.mkForce "";}))
     # Capacity and scope.
     (rejects "with 25 percent headroom the host needs 18432 MiB" (app {terrace.production.memoryMiB = lib.mkForce 15360;}))
+    (rejects "disk of at least 80 GiB" (app {terrace.production.diskGiB = 40;}))
     (rejects "with 25 percent headroom the host needs 9216 MiB" (rehearsal {terrace.production.memoryMiB = lib.mkForce 8192;}))
     # Documenso, Windmill and Vaultwarden: the Nix builds only, inputs and container configuration in memory,
     # podman without a socket or any other container, loopback listeners.
@@ -893,6 +899,8 @@
         && target.sftp.port == leaseInputs.backupPort
         && target.repository == "sftp:tr-app-w-bbbbbbbb@127.0.0.1:repository/app"
         && cfg.environment.etc."terrace/backup/primary-known-hosts".text == "[127.0.0.1]:22433 ${operatorKey}\n") "Paired app install release, backup or safety contract differs")
+      # A lease of the full profile, for a demonstration on a rented server.
+      (lib.assertMsg (violations "app" fullLease == [] && fullLease.config.terrace.production.app.applications.enable) "Full lease host violations: ${toString (violations "app" fullLease)}")
     ]
     [
       # The lease host: V0 to V3 and V5 hold every invariant; V4 breaks exactly one, its failing unit.
