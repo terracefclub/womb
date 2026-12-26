@@ -3,7 +3,6 @@
 import contextlib
 import json
 import os
-import re
 import shlex
 import time
 from typing import Any
@@ -12,7 +11,6 @@ STORE = "/root/store"
 ENV = f"export TERRACE_SECRETS_STORE={STORE} SOPS_AGE_KEY_FILE=/root/escrow/escrow.age TERRACE_SECRETS_SCRATCH=/dev/shm TERRACE_ESCROW_RECIPIENT={ESCROW_RECIPIENT}; "
 STAGE = "/dev/shm/terrace-stage-app"
 CA = "/etc/terrace-rehearsal-ca.pem"
-RESTORE = "/var/lib/terrace-restore"
 KNOWN_HOSTS = "/root/app_known_hosts"
 SSH = f"ssh -i /root/.ssh/operator -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={KNOWN_HOSTS} operator@app "
 WRITERS = ["postgresql", "keycloak", "nginx", "terrace-cms", "terrace-web", *APPLICATIONS]
@@ -98,12 +96,6 @@ def deploy(system):
     assert app.succeed("readlink -f /run/current-system").strip() == system
 
 
-def health(label):
-    app.wait_until_succeeds("systemctl start terrace-identity-health.service", timeout=120)
-    code, out = app.execute("terrace-production health 2>&1")
-    assert code == 0, f"{label}: health exit {code}: {out.strip()[-800:]}"
-
-
 def no_secret_on_disk(label):
     """Search the raw disk, files and journal for every delivered secret, with a planted control the same search must find."""
     app.succeed("rm -rf /run/demo-scan && install -d -m 0700 /run/demo-scan && "
@@ -172,8 +164,7 @@ def demonstrate():
         health("first installation")
         measure()
     with step("only SSH and HTTPS answer from outside, on every service name"):
-        listeners = {line for line in app.succeed("ss -H -ltn | awk '{print $4}'").split() if not re.match(r"(127\.0\.0\.1|\[::1\]|\[::ffff:127\.0\.0\.1\])(%\w+)?:", line)}
-        assert listeners == {"0.0.0.0:22", "0.0.0.0:443", "[::]:22", "[::]:443"}, f"public listeners {listeners}"
+        public_listeners()
         for port in [443, 22]:
             operator.succeed(f"timeout 5 bash -c '</dev/tcp/app/{port}'")
         for port in [80, 5432, 8088, 9000, 13048, 13050, 18001, 18222]:
@@ -216,19 +207,15 @@ def demonstrate():
         assert ledgers() == new
         kept(after, "refusal")
     with step("the way back on the same server: the applications' data restored from the backup taken before the update"):
-        app.succeed(f"umask 077; terrace-backup-restore --target primary --snapshot {snapshot} --dest {RESTORE} >/var/tmp/restore.log 2>&1", timeout=1800)
-        code, out = app.execute("terrace-applications restore documenso vaultwarden windmill 2>&1", timeout=1800)
-        assert code == 0, f"terrace-applications restore: exit {code}: {out.strip()[-600:]}"
+        restore_in_place(snapshot)
         expect(WRITERS, "active", "after the restore in place")
         assert ledgers() == old
         kept(before, "restore in place")
-    use_everything("rolled back")
+    use_everything("rolled back", restored=True)
     with step("memory and disk of the whole run"):
         receipt["measured"] = measured() | {"load": load}
-        # What the restore set aside, once the older releases are seen to work.
-        app.succeed(f"touch /run/demo-measure-stop; rm -rf {RESTORE} /var/lib/*.replaced")
-        for name in LEDGERS:
-            app.succeed(f"runuser -u postgres -- dropdb terrace_{name}_replaced")
+        app.succeed("touch /run/demo-measure-stop")
+        discard_replaced()
         health("rolled back")
 
     with step("no secret in files, on the raw disk, in the journal or in process arguments"):
@@ -256,7 +243,7 @@ def demonstrate():
         assert app.succeed("terrace-applications status").count(": migrated for this release") == 3
         expect(WRITERS, "active", "after the restore")
         kept(before, "restore")
-    use_everything("restored")
+    use_everything("restored", restored=True)
     with step("first backup of the replacement, timers armed, health passes, no secret on its disk"):
         backup()
         app.succeed("terrace-production arm-timers && terrace-production arm-timers --in-service")

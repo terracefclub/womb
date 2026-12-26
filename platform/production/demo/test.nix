@@ -40,28 +40,13 @@
     nix --extra-experimental-features nix-command key convert-secret-to-public <$out/deploy.sec >$out/deploy.pub
   '';
   public = file: lib.removeSuffix "\n" (builtins.readFile "${keys}/${file}");
-  python = pkgs.python3.withPackages (ps: [ps.playwright]);
-  browser = name: program:
-    pkgs.writeShellScriptBin "demo-${name}-browser" ''
-      export SSL_CERT_FILE=${trust} NODE_EXTRA_CA_CERTS=${trust} TERRACE_BROWSER_BINARY=${pkgs.chromium}/bin/chromium
-      exec ${python}/bin/python3 ${program} "$@"
-    '';
-  users = pkgs.runCommand "terrace-demo-users" {} ''
-    mkdir $out
-    cp -r ${contract}/. $out/
-    cp ${../rehearsal-users.ts} $out/rehearsal-users.ts
-  '';
   extension = pkgs.writeText "terrace-demo-leaf.ext" ''
     basicConstraints=critical,CA:FALSE
     keyUsage=critical,digitalSignature,keyEncipherment
     extendedKeyUsage=serverAuth
     subjectAltName=${lib.concatMapStringsSep "," (name: "DNS:${name}") (lib.attrValues names)}
   '';
-  secrets = pkgs.writeShellApplication {
-    name = "demo-secrets";
-    runtimeInputs = [tool pkgs.openssl pkgs.bun pkgs.jq pkgs.python3 pkgs.coreutils];
-    text = "ca=${ca} extension=${extension} users=${users}\n" + builtins.readFile ./secrets.sh;
-  };
+  device = import ./device.nix {inherit pkgs contract ca extension;};
   tool = pkgs.callPackage ../package.nix {};
   deploy = pkgs.writeShellApplication {
     name = "terrace-deploy";
@@ -134,28 +119,8 @@ in {
       };
       networking.hosts.${nodes.app.networking.primaryIPAddress} = lib.attrValues names;
       environment = {
-        systemPackages = [
-          tool
-          deploy
-          secrets
-          pkgs.age
-          pkgs.curl
-          pkgs.jq
-          pkgs.nssTools
-          pkgs.openssl
-          pkgs.python3
-          pkgs.sops
-          pkgs.ssh-to-age
-          (browser "documenso" ../../documenso/functional-browser.py)
-          (browser "windmill" ../../windmill-functional/functional-browser.py)
-          (browser "vaultwarden" ../../vaultwarden/browser.py)
-        ];
-        etc = {
-          "terrace-rehearsal-ca.pem".source = "${ca}/ca.pem";
-          "terrace-demo-load.py".source = ./load.py;
-          "windmill-roster".source = import ../../windmill-functional/roster-package.nix {inherit pkgs;};
-          "documenso-signing-proof.py".source = ../../documenso/signing-proof.py;
-        };
+        systemPackages = device.packages ++ [device.secrets tool deploy pkgs.age pkgs.sops pkgs.ssh-to-age];
+        etc = lib.mapAttrs (_: source: {inherit source;}) (device.etc // {"terrace-rehearsal-ca.pem" = "${ca}/ca.pem";});
       };
       services.openssh = {
         enable = true;

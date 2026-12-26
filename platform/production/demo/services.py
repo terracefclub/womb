@@ -6,9 +6,11 @@
 # CLOSURE_MIB (the system, when it is not on the measured disk).
 # Labels and errors carry names and counts, never values.
 import json
+import re
 import shlex
 import time
 
+RESTORE = "/var/lib/terrace-restore"
 DEVICE = {name: f"/root/{name}-functional" for name in ["documenso", "windmill", "vaultwarden"]}
 APPLICATIONS = ["terrace-documenso", "vaultwarden", "podman-terrace-windmill-server", "podman-terrace-windmill-worker"]
 
@@ -93,8 +95,9 @@ def create_everything():
         browser("vaultwarden", "create")
 
 
-def use_everything(label):
-    """Sign in to each service through Keycloak and open the data made earlier; Windmill also runs a new job."""
+def use_everything(label, restored=False):
+    """Sign in to each service through Keycloak and open the data made earlier; Windmill also runs a new job. RESTORED:
+    the database is an older one than at the last use."""
     with step(f"{label}: website and CMS, sign-in and protocol checks"):
         assert app.succeed(f"SSL_CERT_FILE={CA} python3 /etc/gateway-protocol.py content", timeout=240).strip().startswith("Imported-content checks passed")
         phase = "-" + label.replace(" ", "")
@@ -102,8 +105,8 @@ def use_everything(label):
     with step(f"{label}: Documenso, sign-in, original and signed documents, signature valid"):
         browser("documenso", "verify", "--signing")
     with step(f"{label}: Windmill, sign-in, earlier jobs readable, new Python job run by an operator"):
-        # The restored database predates the newest session, which must therefore be refused.
-        browser("windmill", "verify", "--roster", "--ce", "--source-keycloak", *(["--sessions-ended"] if label != "updated" else []))
+        # A restored database predates the newest session, which must therefore be refused.
+        browser("windmill", "verify", "--roster", "--ce", "--source-keycloak", *(["--sessions-ended"] if restored else []))
     with step(f"{label}: Vaultwarden, sign-in, items and attachments decrypted"):
         browser("vaultwarden", "restore")
 
@@ -122,6 +125,33 @@ def newest_snapshot():
 def backup():
     app.succeed("systemctl start terrace-backup.service", timeout=900)
     return newest_snapshot()
+
+
+def public_listeners():
+    """The addresses other machines can reach. Only SSH and HTTPS may be among them."""
+    lines = app.succeed("ss -H -ltn | awk '{print $4}'").split()
+    found = {line for line in lines if not re.match(r"(127\.0\.0\.1|\[::1\]|\[::ffff:127\.0\.0\.1\])(%\w+)?:", line)}
+    assert found == {"0.0.0.0:22", "0.0.0.0:443", "[::]:22", "[::]:443"}, f"public listeners {found}"
+
+
+def health(label):
+    app.wait_until_succeeds("systemctl start terrace-identity-health.service", timeout=120)
+    code, out = app.execute("terrace-production health 2>&1")
+    assert code == 0, f"{label}: health exit {code}: {out.strip()[-800:]}"
+
+
+def restore_in_place(snapshot):
+    """Each application's data as it was in SNAPSHOT; what was there is set aside."""
+    app.succeed(f"umask 077; terrace-backup-restore --target primary --snapshot {snapshot} --dest {RESTORE} >/var/tmp/restore.log 2>&1", timeout=1800)
+    code, out = app.execute("terrace-applications restore documenso vaultwarden windmill 2>&1", timeout=1800)
+    assert code == 0, f"terrace-applications restore: exit {code}: {out.strip()[-600:]}"
+
+
+def discard_replaced():
+    """What the restore set aside, once the older data is seen to work."""
+    app.succeed(f"rm -rf {RESTORE} /var/lib/*.replaced")
+    for name in LEDGERS:
+        app.succeed(f"runuser -u postgres -- dropdb terrace_{name}_replaced")
 
 
 def measure():
