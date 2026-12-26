@@ -33,6 +33,7 @@ CP = """#!/usr/bin/env bash
 PATH=/run/current-system/sw/bin:/usr/bin:/bin
 cp "$@"; [[ ! -e $ROOT/fail-cp ]]
 """
+SYNC = "#!/bin/sh\necho sync >>\"$ROOT/calls\"\n"
 SNAPSHOT = "0123abcd"
 
 
@@ -43,7 +44,7 @@ class Applications(unittest.TestCase):
         self.root = Path(temporary.name)
         for name in ["bin", "state"]:
             (self.root / name).mkdir()
-        for name, text in {"systemctl": SYSTEMCTL, "id": "#!/bin/sh\necho 0\n", "flock": '#!/bin/sh\ntest ! -e "$ROOT/locked-$2"\n', "runuser": RUNUSER, "cp": CP}.items():
+        for name, text in {"systemctl": SYSTEMCTL, "id": "#!/bin/sh\necho 0\n", "flock": '#!/bin/sh\ntest ! -e "$ROOT/locked-$2"\n', "runuser": RUNUSER, "cp": CP, "sync": SYNC}.items():
             (self.root / "bin" / name).write_text(text)
             (self.root / "bin" / name).chmod(0o755)
         for name in ["adopted", "subjects", "ready"]:
@@ -141,6 +142,7 @@ class Applications(unittest.TestCase):
         self.assertEqual((self.data("documenso"), self.data("documenso", "_replaced"), self.data("windmill")), (["older"] * 2, ["newer"] * 2, ["newer"] * 2))
         self.assertEqual(self.markers(), ["documenso-new"])
         calls = (self.root / "calls").read_text().splitlines()
+        self.assertEqual(calls[:calls.index("start terrace-documenso-migrate.service")].count("sync"), 3)
         self.assertLess(next(i for i, call in enumerate(calls) if call.startswith("stop terrace-documenso.service")), calls.index("start terrace-documenso-migrate.service"))
         again = self.restore("documenso")
         self.assertEqual(again.returncode, 1)
@@ -161,7 +163,7 @@ class Applications(unittest.TestCase):
                 self.assertNotIn("stop ", (self.root / "calls").read_text())
                 for name in ["live", "restore", "databases"]:
                     shutil.rmtree(self.root / name)
-        for arguments in [[], ["documenso"], ["--snapshot", SNAPSHOT], ["--snapshot", "latest", "documenso"]]:
+        for arguments in [[], ["documenso"], ["--snapshot", SNAPSHOT], ["--snapshot", "latest", "documenso"], ["--snapshot", SNAPSHOT, "documenso", "documenso"]]:
             self.assertEqual(self.run_tool("restore", *arguments).returncode, 2)
 
     def test_restore_refuses_the_copy_of_another_snapshot(self):

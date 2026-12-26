@@ -77,11 +77,14 @@ replace_data() {
   read -ra paths <<<"${files[$1]}"
   # The files first, beside the present ones: a full disk shows here, before anything is replaced.
   for path in "${paths[@]}"; do cp -a "$restore/files$path" "$path.restoring" || return 1; done
+  # On the disk before anything is renamed: a power failure must not leave an open application with empty files.
+  sync || return 1
   rename_database "$database" "${database}_replaced" || return 1
   as_postgres pg_restore --create --exit-on-error -d postgres <"$(dump_of "$1")" || return 1
   for path in "${paths[@]}"; do
     { mv "$path" "$path.replaced" && mv "$path.restoring" "$path"; } || return 1
   done
+  sync
 }
 restore_data() {
   local paths repeat="its data may be half replaced and it stays closed; run the same restore again once the cause is gone"
@@ -148,6 +151,7 @@ case ${1:-} in
       names=(documenso vaultwarden windmill)
     fi
     for name in "${names[@]}"; do [[ -n ${marker[$name]:-} ]] || usage; done
+    [[ -z $(printf '%s\n' "${names[@]}" | sort | uniq -d) ]] || usage
     [[ -s $adopted ]] || fail 'this host is not adopted; run terrace-production adopt first'
     # The same lock as terrace-production activate and rollback: never migrate during a switch.
     umask 077
