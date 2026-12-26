@@ -77,7 +77,7 @@ def vaultwarden_verdict(scan, artifacts):
     server, webvault = scan['vaultwarden'], scan['webvault']
     require(server['passed'] is True, 'the release gate did not pass for vaultwarden')
     require(webvault['passed'] is True, 'the release gate did not pass for the Vaultwarden web vault')
-    require(webvault['subject']['storePath'] == artifacts[0], 'the release gate judged another web vault')
+    require(artifacts == [webvault['subject']['storePath']], 'the release gate judged another web vault')
     # The older of the two, so that neither result can be staler than promotion allows.
     evaluated = min(datetime.date.fromisoformat(part['evaluated']) for part in (server, webvault))
     return {'passed': True, 'evaluated': evaluated.isoformat(),
