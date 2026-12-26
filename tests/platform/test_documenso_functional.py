@@ -103,14 +103,14 @@ class FunctionalFixtureTests(unittest.TestCase):
             @contextlib.contextmanager
             def expect_request(self, matches, timeout=None):
                 yield
-                sent = [session] if later and not clicks else []
+                sent = [session] if later else []
                 if len(clicks) > lost:
                     sent.append(authorise)
                 if not any(matches(request) for request in sent):
                     raise expired()
 
             def get_by_role(self, *_, **__):
-                return SimpleNamespace(click=lambda: clicks.append(1))
+                return SimpleNamespace(click=lambda: clicks.append(1), wait_for=lambda: None)
 
         expired = timeout
         with contextlib.redirect_stderr(io.StringIO()) as output:
@@ -129,7 +129,7 @@ class FunctionalFixtureTests(unittest.TestCase):
     def test_a_lost_sign_in_click_is_repeated_only_until_the_request_leaves(self):
         # The page's own session request must not pass for a click.
         self.assertEqual(self.sign_in(False, False, 2), (3, "Documenso sign-in 2: page active not seen; click 3 sent."))
-        self.assertEqual(self.sign_in(True, False, 6), (6, "gave up"))
+        self.assertEqual(self.sign_in(False, True, 6), (6, "gave up"))
 
     def test_totp_rfc6238_six_digit_vector(self):
         with patch.object(fixture.time, "time", return_value=45):

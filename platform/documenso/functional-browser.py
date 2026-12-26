@@ -101,6 +101,8 @@ def open_sign_in(page, ordinal):
     button = page.get_by_role("button", name="Terrace", exact=True)
 
     def start():
+        # A missing button fails here once, not on every repeated click.
+        button.wait_for()
         attempt = until_sent(page, button.click, "/api/auth/oauth/authorize/", "sign-in click")
         print("Documenso sign-in " + str(ordinal) + ": page active " + active + "; click " + str(attempt) + " sent.", file=sys.stderr)
     return response, start
