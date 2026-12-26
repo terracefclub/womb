@@ -157,8 +157,9 @@ building it, and [`tools/webvault-audit.py`](../tools/webvault-audit.py) scans
 the npm packages in `package-lock.json` with the same Grype and database. Its
 findings are judged like any other service's, with
 `platform/vulnerability-exceptions/webvault.json`, and a pull request rescans it
-when the web vault derivation or that file changes. The server's `vaultwarden`
-verdict, which [promotion](nix-promotion.md) reads, does not include it.
+when the web vault derivation or that file changes. The daily trunk scan covers it
+with every other service. It has its own verdict beside the server's
+`vaultwarden`, and [promotion evidence](nix-promotion.md#evidence) needs both.
 
 The inventory is every lockfile entry that is not dev-only, plus `webpack`,
 `path-browserify`, `process` and `url`, which the bundle carries although they
