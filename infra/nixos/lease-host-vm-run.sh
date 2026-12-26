@@ -159,16 +159,12 @@ echo "$ARCHIVE_SHA  $(basename "$ARCHIVE")" >"$E/archive.sha256"
 # randomized delay plus 1 minute accuracy), the sweep at 03:30 (1 minute accuracy), and the weekly check on Sundays at
 # 05:30 (up to 30 minutes' randomized delay plus 1 minute accuracy). The conservative blackout windows below are unchanged. Wait instead of
 # failing a step at its guard.
+blackout() {
+  local minute=$((10#$(date -u +%H) * 60 + 10#$(date -u +%M)))
+  (( minute >= 45 && minute < 230 )) || { [[ $(date -u +%u) == 7 ]] && (( minute >= 180 && minute < 365 )); }
+}
 timer_window() {
-  local minute day
-  while :; do
-    minute=$((10#$(date -u +%H) * 60 + 10#$(date -u +%M))) day=$(date -u +%u)
-    if (( minute >= 45 && minute < 230 )) || { (( day == 7 )) && (( minute >= 180 && minute < 365 )); }; then
-      echo "$(date -u +%FT%TZ) waiting: the host steps would meet a writer timer"; sleep 300
-    else
-      return 0
-    fi
-  done
+  while blackout; do echo "$(date -u +%FT%TZ) waiting: the host steps would meet a writer timer"; sleep 300; done
 }
 stage timer-window timer_window
 gate
@@ -176,7 +172,13 @@ install -d -m 0700 "$OUT"
 # The fixture is this shell's own child (the lock is taken on a descriptor), so a signal reaches it directly.
 fixture() {
   exec 9>>"$LOCK"
-  flock -w 28800 9 || { exec 9>&-; return 75; }
+  # The wait for the lock may end inside a window: give it back and wait again.
+  while :; do
+    flock -w 28800 9 || { exec 9>&-; return 75; }
+    blackout || break
+    flock -u 9
+    timer_window
+  done
   fixture_started=1
   "$@" & child=$!
   local rc
