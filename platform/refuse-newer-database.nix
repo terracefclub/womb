@@ -13,7 +13,9 @@
 pkgs.writeShellScript "${unit}-refuse-newer" ''
   set -euo pipefail
   query() { ${pkgs.util-linux}/bin/runuser -u postgres -- ${postgresql}/bin/psql -XAtqw -v ON_ERROR_STOP=1 -d ${database}; }
-  test "$(echo "SELECT to_regclass('public.${table}') IS NOT NULL" | query)" = t || exit 0
+  # Assigned first: a query that fails inside a condition would count as "no table" and let the server start.
+  exists=$(echo "SELECT to_regclass('public.${table}') IS NOT NULL" | query)
+  test "$exists" = t || exit 0
   unknown=$(query <${pkgs.writeText "${unit}-unknown.sql" ''SELECT count(*) FROM public."${table}" WHERE NOT (${known});''})
   if test "$unknown" != 0; then
     # The units drop their own output because it could carry a value; this line cannot.
