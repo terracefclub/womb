@@ -163,8 +163,9 @@ class ImportPlan(unittest.TestCase):
         accepted = subprocess.run([sys.executable, "-I", "-B", str(TOOL), str(self.directory / "export.tar"), str(self.directory / "plan"), "--accept", "f/Members/sync.script.json", "f/Members/sheet.variable.json"], capture_output=True, text=True, timeout=60)
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
         by_path = {call["body"].get("path"): call["body"] for call in json.loads((self.directory / "plan/import.json").read_text())}
-        self.assertEqual((by_path["f/Members/sync"]["content"], by_path["f/Members/sheet"]["value"]), (export["f/Members/sync.py"], RANDOM))
-        self.assertNotIn("f/Members/bill", by_path)
+        for name in ["f/Members/sync", "f/Members/sync.py"]:
+            self.assertEqual((by_path[name]["content"], by_path["f/Members/sheet"]["value"]), (export["f/Members/sync.py"], RANDOM))
+            self.assertNotIn("f/Members/bill", by_path)
         unknown = subprocess.run([sys.executable, "-I", "-B", str(TOOL), str(self.directory / "export.tar"), str(self.directory / "third"), "--accept", "f/Members/sync"], capture_output=True, text=True, timeout=60)
         self.assertEqual((unknown.returncode, (self.directory / "third").exists()), (1, False))
 

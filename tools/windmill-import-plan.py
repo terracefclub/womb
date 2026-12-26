@@ -255,6 +255,8 @@ def main(archive, output, accept):
     files = read(archive)
     if unknown := [name for name in accept if name not in files]:
         raise Refused(f"{len(unknown)} --accept file(s) are not in the archive")
+    if any(not name.endswith(".json") for name in accept):
+        raise Refused("--accept takes an item's .json file, not its code")
     calls, report = plan(files, accept)
     output = Path(output)
     output.mkdir(mode=0o700)
