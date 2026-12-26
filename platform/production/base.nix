@@ -160,6 +160,7 @@
         busy=(${lib.escapeShellArgs (["terrace-switch" "terrace-backup" "terrace-backup-check"] ++ lib.optionals (cfg.role == "app") ["terrace-cms-migrate" "terrace-cms-sweep"])})
         quiesce=(${lib.escapeShellArgs (lib.optionals (cfg.role == "app") ["terrace-cms" "terrace-web"])})
         cms_marker=${lib.escapeShellArg (lib.optionalString (cfg.role == "app") "/var/lib/terrace-cms/migrated-revision")}
+        release_lock=${lib.escapeShellArg (lib.optionalString (config.terrace.backup.releaseLock != null) config.terrace.backup.releaseLock)}
         memory_mib=${toString cfg.memoryMiB}
         disk_gib=${toString cfg.diskGiB}
         meminfo=/proc/meminfo

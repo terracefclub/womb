@@ -70,6 +70,7 @@
     ${lib.toShellVar "MAX_AGE" (toString (cfg.staleAfterHours * 3600))}
     ${lib.toShellVar "RESTORE_TARGET" (toString cfg.recovery.restoreTargetSeconds)}
     ${lib.toShellVar "MAX_CHECK_AGE" (toString (cfg.check.staleAfterDays * 86400))}
+    ${lib.toShellVar "RELEASE_LOCK" (nullToEmpty cfg.releaseLock)}
     ${lib.toShellVar "UPLOAD_LIMIT_KIB" (nullToEmpty cfg.uploadLimitKiB)}
   '';
 
@@ -345,6 +346,12 @@ in {
       description = "A target is stale when its last successful run is older than this. Drives `terrace-backup age` and the freshness unit.";
     };
 
+    releaseLock = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      description = "Lock file that a tool which migrates applications holds while it runs. Every backup, also one started by hand, holds it from the first dump to the end of the upload.";
+    };
+
     uploadLimitKiB = mkOption {
       type = types.nullOr types.ints.positive;
       default = null;
@@ -432,6 +439,8 @@ in {
     users.groups.terrace-restore = {};
 
     environment.systemPackages = [backupScript restoreScript];
+    # The backup unit sees /run read-only, so the file exists before it.
+    systemd.tmpfiles.rules = lib.optional (cfg.releaseLock != null) "f ${cfg.releaseLock} 0600 root root - -";
 
     systemd.services.terrace-backup = {
       description = "Encrypted off-site backup (database dumps, media, Headscale state)";

@@ -164,9 +164,18 @@
       http://127.0.0.1:${toString port}/api/version 2>/dev/null
   '';
   gateway = config.services.nginx.virtualHosts.${cfg.hostname}.locations."/";
+  refuseNewer = import ./refuse-newer-database.nix {
+    inherit pkgs;
+    postgresql = config.services.postgresql.package;
+    unit = "terrace-windmill-migrate";
+    database = user;
+    table = "_sqlx_migrations";
+    known = "version <= ${toString pin.latestMigration}";
+  };
   migration = pkgs.writeShellScript "terrace-windmill-migrate" ''
     set -euo pipefail
     rm -f ${marker} ${ready}
+    ${refuseNewer}
     cleanup() { ${pkgs.podman}/bin/podman rm --force --ignore --cidfile "$RUNTIME_DIRECTORY/id" >/dev/null 2>&1 || true; }
     trap cleanup EXIT
     echo 'Windmill migration stage: image load' >&2
