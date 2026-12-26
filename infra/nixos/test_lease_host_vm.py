@@ -26,14 +26,17 @@ docs/cloud-rehearsal.md, "VM rehearsal of the host steps", says how to rerun it 
 
 import argparse
 import base64
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import secrets
+import shlex
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from unittest.mock import patch
 
@@ -103,6 +106,13 @@ def prepare_and_build(args, run, evidence, facts):
     return run / "gcroot-install", run / "gcroot-variants", install_outputs
 
 
+def operator_ssh(args, run):
+    return ["ssh", "-F", "/dev/null", "-i", str(run / steps.OPERATOR_KEY), "-o", "IdentitiesOnly=yes",
+            "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={run / steps.KNOWN_HOSTS}",
+            "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HostKeyAlgorithms=ssh-ed25519", "-o", "ConnectTimeout=10",
+            "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-p", str(args.port), "operator@127.0.0.1"]
+
+
 def boot_installed(args, run, process, qmp, facts):
     """The provider's reboot into the disk: a reset; then the installed system must answer the pinned operator key."""
     with native.qmp_commands(qmp) as ask:
@@ -111,10 +121,7 @@ def boot_installed(args, run, process, qmp, facts):
     install.require(subprocess.run([sys.executable, "-B", str(HERE / "lease_host_steps.py"), "pin", str(run),
                                     "--address", "127.0.0.1", "--port", str(args.port)],
                                    stdout=subprocess.DEVNULL, check=False).returncode == 0, "pin refused")
-    ssh = ["ssh", "-F", "/dev/null", "-i", str(run / steps.OPERATOR_KEY), "-o", "IdentitiesOnly=yes",
-           "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={run / steps.KNOWN_HOSTS}",
-           "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HostKeyAlgorithms=ssh-ed25519", "-o", "ConnectTimeout=10",
-           "-p", str(args.port), "operator@127.0.0.1"]
+    ssh = operator_ssh(args, run)
     native.await_fact(process, 600, lambda: install.remote(ssh, 20, "true"))
     facts["installedBootSeconds"] = round(time.monotonic() - start)
     # Read-only: the firmware used the removable loader path (no variable names this disk).
@@ -123,6 +130,36 @@ def boot_installed(args, run, process, qmp, facts):
     facts["installedLoaderImage"] = loader
     install.require(loader is not None and loader.lower() == "\\efi\\boot\\bootx64.efi",
                     "installed system did not boot from the fallback loader")
+
+
+@contextmanager
+def caches_returned(ssh):
+    """Drop the guest's clean file caches above 2 GiB while the host steps run; its balloon then hands the memory back.
+
+    The guest is as large as the rented server, but the builder limits what one user's processes may hold together.
+    """
+    loop = ("while sleep 5; do while read -r name size _; do if [[ $name == Cached: ]] && ((size > 2097152)); "
+            "then echo 1 >/proc/sys/vm/drop_caches; fi; done </proc/meminfo; done")
+    command = [*ssh, "sudo -n bash -c " + shlex.quote(loop)]
+    done = threading.Event()
+    sessions = []
+
+    def keep():
+        while not done.is_set():  # the host restarts once
+            sessions.append(subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                             stderr=subprocess.DEVNULL))
+            sessions[-1].wait()
+            done.wait(15)
+    keeper = threading.Thread(target=keep, daemon=True)
+    keeper.start()
+    try:
+        yield
+    finally:
+        done.set()
+        for session in sessions:
+            if session.poll() is None:
+                session.terminate()
+        keeper.join(timeout=30)
 
 
 def run_driver(args, run, variants, evidence, facts):
@@ -237,7 +274,8 @@ def exercise(args, run, evidence, facts):
             stage("installed-boot")
             boot_installed(args, run, process, qmp, facts)
             stage("host-steps")
-            code = run_driver(args, run, variants_out, evidence, facts)
+            with caches_returned(operator_ssh(args, run)):
+                code = run_driver(args, run, variants_out, evidence, facts)
             install.require(code == 0, f"host steps driver exit {code}")
             stage("complete")
     finally:

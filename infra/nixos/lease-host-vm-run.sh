@@ -171,15 +171,28 @@ timer_window() {
 stage timer-window timer_window
 gate
 install -d -m 0700 "$OUT"
+# The guest is a process of this user, whose processes together may use only so much: above memory.high the kernel holds
+# them all back, and steps then fail on time limits (seen 2026-12-26 beside another project's 7 GB build). An 18 GiB
+# guest that hands its file caches back needs about 9 GiB with its browsers.
+room() {
+  local slice=/sys/fs/cgroup/user.slice/user-$(id -u).slice high
+  high=$(cat "$slice/memory.high" 2>/dev/null) || return 0
+  [[ $high != max ]] || return 0
+  (( high - $(cat "$slice/memory.current") + $(awk '$1 == "inactive_file" {print $2}' "$slice/memory.stat") >= 10 * 1024 ** 3 ))
+}
+wait_for_room() {
+  while ! room && (( ! interrupted )); do echo "$(date -u +%FT%TZ) waiting: other processes of this user hold the memory the guest needs"; sleep 60; done
+}
 # The fixture is this shell's own child (the lock is taken on a descriptor), so a signal reaches it directly.
 fixture() {
   exec 9>>"$LOCK"
-  # The wait for the lock may end inside a window: give it back and wait again.
+  # The wait for the lock may end at a bad moment: give it back and wait again.
   while :; do
     flock -w 28800 9 || { exec 9>&-; return 75; }
     (( ! interrupted )) || { exec 9>&-; return 130; }
-    blackout || break
+    if room && ! blackout; then break; fi
     flock -u 9
+    wait_for_room
     timer_window
   done
   fixture_started=1
