@@ -27,6 +27,7 @@ NIX_FILE = ROOT / "tools/service-closures.nix"
 BEFORE_REWRITE = ("--arg", "beforeRewrite", "true")
 EXCEPTIONS = ROOT / "platform/vulnerability-exceptions"
 GATE = runpy.run_path(str(ROOT / "tools/closure-release-gate.py"))
+WEBVAULT = runpy.run_path(str(ROOT / "tools/webvault-audit.py"))
 # Versionless local wrappers, hooks and model data: no advisory can name them.
 UNVERSIONED = {
     "podman": ["podman-helper-binary-wrapper"],
@@ -40,7 +41,7 @@ UNVERSIONED = {
 SHARED_INPUTS = (".github/workflows/services.yml", "platform/flake.lock", "platform/security-fixes",
                  "tools/closure-release-gate.py", "tools/closure-sbom-audit.py", "tools/closure-scanner.nix",
                  "tools/nix-runtime-closure", "tools/service-closures.nix", "tools/service-scan-ci",
-                 "tools/service-scan.py")
+                 "tools/service-scan.py", "tools/webvault-audit.py")
 
 
 def contents(path):
@@ -74,7 +75,9 @@ def unchanged(base, names, evaluate_inputs=closure_inputs, root=ROOT):
 
 
 def evaluate(service, directory, today, exceptions=EXCEPTIONS):
-    """Judge one completed closure audit with that service's exception file."""
+    """Judge one completed audit with that service's exception file."""
+    if service == "webvault":
+        return GATE["judge_index"](*WEBVAULT["findings"](directory), exceptions / f"{service}.json", today)
     return GATE["judge"](directory, exceptions / f"{service}.json", today, closure_only=True)
 
 
@@ -158,6 +161,13 @@ def renamed():
 
 def audit(service, args):
     """Build one root and run the existing offline closure audit on it."""
+    if service == "webvault":
+        # Static files: fetch the pinned source and scan its lockfile, without building.
+        link = args.output / "roots" / service
+        subprocess.run(["nix", "build", "--impure", "-f", str(NIX_FILE), "webvault.src",
+                        "--out-link", str(link)], check=True)
+        args.db_dir = args.output / ".scan-db"
+        return WEBVAULT["audit"](link.resolve(strict=True), args, args.output / service)
     # Some roots have several outputs: realise them, then scan the default one.
     subprocess.run(["nix", "build", "--impure", "-f", str(NIX_FILE), service,
                     "--out-link", str(args.output / "roots" / service)], check=True)

@@ -19,4 +19,6 @@ browser. It is synthetic proof and does not establish production cutover
 readiness.
 
 To change the client version, update the revision and hash in `web-source.nix`
-together with `webvaultVersion`, then rerun the check.
+together with `webvaultVersion`, then rerun the check. The
+[vulnerability scan](service-inventory.md#web-vault-packages) reads the new
+lockfile: each finding needs its own exception again.

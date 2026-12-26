@@ -109,7 +109,7 @@ its checks always report) and on `trunk` pushes that change `platform/`,
 `infra/nixos/` or `tools/`: the VM tests that need no private input
 (`single-node`, `relay`, `backup`, `demos`, `identity`, `identity-restore` and
 the host monitor), the production profile evaluation and the build tool tests.
-It scans every deployed service closure on every pull request, on pushes to
+It scans every deployed service closure and the web vault's npm lockfile on every pull request, on pushes to
 `trunk`, weekly and on demand.
 
 A pull request fails only for what it introduces. It scans only the services whose
@@ -151,6 +151,32 @@ tools/service-scan-ci /absolute/new/private/directory --base /path/to/base-check
 python3 -B tools/test_service_scan.py
 ```
 
+### Web vault packages
+
+The [web vault](vaultwarden-source-webvault.md) is static JavaScript with no
+runtime closure. The `webvault` service fetches its pinned source without
+building it, and [`tools/webvault-audit.py`](../tools/webvault-audit.py) scans
+the npm packages in `package-lock.json` with the same Grype and database. Its
+findings are judged like any other service's, with
+`platform/vulnerability-exceptions/webvault.json`, and a pull request rescans it
+when the web vault derivation or that file changes. The server's `vaultwarden`
+verdict, which [promotion](nix-promotion.md) reads, does not include it.
+
+The inventory is every lockfile entry that is not dev-only, plus `webpack`,
+`path-browserify`, `process` and `url`, which the bundle carries although they
+are listed as dev dependencies.
+
+- It over-counts: the lockfile covers all of the upstream monorepo, so packages
+  of the CLI and desktop apps, build tools and binaries for other platforms are
+  scanned. A finding in one still needs an exception that says why.
+- It under-counts: any other dev dependency whose code reaches the bundle (the
+  four were found in the built source maps of 2026.10.1+0; recheck on an
+  upgrade), JavaScript copied into the source tree, the Rust crates inside the
+  `@bitwarden/sdk-internal` WebAssembly and the licensed fonts and images.
+- That recheck can miss some: a package that ships its own source maps appears
+  in the bundle's maps under its original paths (such as `../src/index.ts`), not
+  under `node_modules`, so compare those paths too.
+
 ### Findings by service, 2026-12-22
 
 Critical and High findings at womb `5c46b4e`, from `tools/service-scan-ci` with
@@ -173,6 +199,7 @@ Windmill and Documenso are tracked by their own audits.
 | K3s | nixpkgs | `single-node` (CI) | 27 / 10 |
 | sops-install-secrets | pinned sops-nix | production proof (builder only) | 8 / 1 |
 | Vaultwarden | nixpkgs server and web vault, built from source | functional check (builder); weekly alert proof | 26 / 10 |
+| Vaultwarden web vault (2026-12-26) | npm packages bundled into static files | functional check (builder) | 22 / 22 |
 | Home Assistant | nixpkgs | `demos` (CI); no identity-provider login | 36 / 16 |
 | Frigate | nixpkgs with local patches | `demos` (CI); no identity-provider login | 46 / 16 |
 | nginx for Frigate | local Nix composition | `demos` (CI) | 34 / 15 |
@@ -183,5 +210,4 @@ Windmill and Documenso are tracked by their own audits.
 | Website and CMS applications | prebuilt bundles from the TFC source, not built by Nix | website checks (builder) | [release audit](release-audit.md) |
 
 Open gaps: no upgrade test for Keycloak or Vaultwarden; restoring Home
-Assistant and Frigate is covered only by the [full rehearsal](full-rehearsal.md);
-the static web vault has no runtime closure, so its JavaScript is not scanned.
+Assistant and Frigate is covered only by the [full rehearsal](full-rehearsal.md).
