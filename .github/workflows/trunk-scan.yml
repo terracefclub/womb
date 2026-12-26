@@ -34,10 +34,10 @@ jobs:
         if: env.DRILL != 'off'
         run: |
           mkdir -p "$RUNNER_TEMP/service-scan/report"
-          version=1.0.0
-          [[ $DRILL != fail-changed ]] || version=1.0.1
-          printf '{"planted":{"passed":false,"stale":[],"scopes":{"closure":{"unexcepted":[{"advisory":"CVE-0000-0000","packageType":"nix","package":"drill","version":"%s"}],"expired":[],"unexceptedCount":1}}}}' \
-            "$version" > "$RUNNER_TEMP/service-scan/report/services.json"
+          advisory=CVE-0000-0000
+          [[ $DRILL != fail-changed ]] || advisory=CVE-0000-0001
+          printf '{"planted":{"passed":false,"stale":[],"scopes":{"closure":{"unexcepted":[{"advisory":"%s","packageType":"nix","package":"drill","version":"1.0.0"}],"expired":[],"unexceptedCount":1}}}}' \
+            "$advisory" > "$RUNNER_TEMP/service-scan/report/services.json"
           if [[ $DRILL == pass ]]; then echo status=0; else echo status=1; fi >> "$GITHUB_OUTPUT"
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         if: env.DRILL == 'off'
