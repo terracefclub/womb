@@ -70,7 +70,8 @@ def job(name, seconds, wait=None):
                'path': 'f/synthetic/' + name}
 
     def probe(call):
-        status, _ = call('POST', f'/w/terrace/jobs/run/preview?scheduled_in_secs={int(seconds)}', request)
+        # This instance stops a job after 30 s (windmill/bootstrap.ts), too soon for the one that waits.
+        status, _ = call('POST', f'/w/terrace/jobs/run/preview?scheduled_in_secs={int(seconds)}&timeout=600', request)
         assert status in (200, 201), status
     recovery.inspect('/var/lib/terrace-windmill-inputs', 18001, probe)
 

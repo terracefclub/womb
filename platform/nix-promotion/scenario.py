@@ -248,6 +248,7 @@ def queued_job_runs_once():
     production.sleep(20)
     production.fail('grep -qF "... pause the regular backups" /root/queued.log')
     assert visit('windmill') == '200', 'closed while a job runs'
+    production.succeed(running)
     # Due after the closing, and long before the new worker is up.
     production.succeed('python3 -B /etc/promotion-people/people.py job queued 60', timeout=60)
     production.succeed('touch /run/promotion-test-release')
@@ -257,8 +258,11 @@ def queued_job_runs_once():
     result = receipt()
     assert result['outcome'] == 'rolled back' and 'site-check failed' in result['reason'], result['reason']
     assert result['heldJobs'] >= 1
-    at_failure = production.succeed('cat /run/promotion-test-at-failure').split('\n')
-    assert 'blocker' in at_failure and 'queued' not in at_failure, 'the new build ran the queued job'
+    seen = production.succeed('cat /run/promotion-test-at-failure')
+    print(seen)
+    at_failure = seen.split('\n')
+    assert 'blocker' in at_failure, 'the blocking job did not finish'
+    assert 'queued' not in at_failure, 'the new build ran the queued job'
     assert any(line.startswith('held ') and int(line.split()[1]) >= 1 for line in at_failure), 'the job was not due yet'
     production.wait_until_succeeds('grep -qx queued /root/job-runs', timeout=300)
     production.sleep(60)

@@ -126,6 +126,10 @@ in {
                   # What has run by now, and how many due jobs wait, with the new worker up.
                   {
                     cat /root/job-runs 2>/dev/null || true
+                    # For the reader of a failed run: where the test's jobs are.
+                    ${pkgs.util-linux}/bin/runuser -u postgres -- ${pkgs.postgresql_18}/bin/psql -XAtq -d terrace_windmill \
+                      -c "SELECT 'queue', now(), j.runnable_path, q.tag, q.running, q.scheduled_for FROM v2_job_queue q JOIN v2_job j USING (id)" \
+                      -c "SELECT 'done', j.runnable_path, j.tag, c.started_at, c.completed_at, c.worker, c.status FROM v2_job_completed c JOIN v2_job j USING (id) WHERE j.runnable_path IN ('f/synthetic/blocker', 'f/synthetic/queued')"
                     echo "held $(${pkgs.util-linux}/bin/runuser -u postgres -- ${pkgs.postgresql_18}/bin/psql -XAtq -d terrace_windmill \
                       -c "SELECT count(*) FROM v2_job_queue WHERE tag LIKE 'terrace-held:%' AND scheduled_for <= now()")"
                   } >/run/promotion-test-at-failure
