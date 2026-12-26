@@ -761,7 +761,8 @@ class Demonstration(StepHarness):
     def setUp(self):
         super().setUp()
         self.d.inputs["device"] = DEVICE
-        (self.dir.run / steps.DEVICE / "documenso-functional").mkdir(parents=True, mode=0o700)
+        (self.dir.run / steps.DEVICE).mkdir(mode=0o700)
+        (self.dir.run / steps.DEVICE / "documenso-functional").mkdir(mode=0o700)
 
     def test_services_get_every_name_they_need(self):
         services = steps.load_services(self.d)
@@ -838,6 +839,51 @@ class Demonstration(StepHarness):
         inputs.write_text(json.dumps(base))
         with self.assertRaisesRegex(steps.Refused, "variants"):
             steps.check_run(self.dir.run, "127.0.0.1", 2222, self.dir.variants)
+
+    def services(self, **changes):
+        """Stand-ins for services.py: every check passes, `app` and `operator` succeed with OUTPUT."""
+        output = changes.pop("output", "closed until terrace-applications apply\n" * 3)
+        machine = mock.Mock()
+        machine.succeed.return_value = output
+        real = steps.load_services(self.d)
+        names = {name: mock.Mock(return_value={}) for name in real if callable(real[name])}
+        self.d.services = real | names | {"app": machine, "operator": machine, "step": real["step"]} | changes
+        return self.d.services
+
+    def forward(self, alive):
+        def start(name, _argv, *_rest):
+            self.d.processes[name] = (mock.Mock(poll=mock.Mock(return_value=None if alive else 255), pid=1), None)
+            if alive:
+                (self.d.work / steps.HTTPS_SOCKET).write_text("")
+        for patch in (mock.patch.object(self.d, "start_background", side_effect=start),
+                      mock.patch.object(self.d, "stop_background", return_value=True),
+                      mock.patch.object(self.d, "settled", return_value={})):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_the_first_step_opens_closed_applications_behind_a_closed_port(self):
+        self.forward(alive=True)
+        self.services()
+        self.d.address = "203.0.113.10"
+        with mock.patch.object(steps.socket, "create_connection", side_effect=OSError):
+            steps.step_a1(self.d)
+        self.assertTrue(self.d.applications_open)
+        with mock.patch.object(steps.socket, "create_connection"):
+            self.fails(steps.step_a1, self.d, text="TCP 443")
+        self.services(output="closed until terrace-applications apply\n" * 2)
+        self.fails(steps.step_a1, self.d, text="every application is closed")
+
+    def test_a_forward_that_dies_fails_the_step(self):
+        self.forward(alive=False)
+        self.fails(steps.open_device_forward, self.d, text="forward came up")
+
+    def test_the_restore_needs_the_backup_before_the_load(self):
+        self.forward(alive=True)
+        services = self.services()
+        self.fails(steps.step_a4, self.d, text="a backup was taken")
+        self.d.snapshot = "abc"
+        steps.step_a4(self.d)
+        services["restore_in_place"].assert_called_once_with("abc")
 
     def test_the_clean_up_removes_the_forwards_socket(self):
         socket_path = self.d.work / steps.HTTPS_SOCKET
