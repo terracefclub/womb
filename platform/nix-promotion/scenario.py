@@ -309,6 +309,8 @@ with timed('documenso: abort goes back'):
     production.succeed('rm /run/promotion-test-slow; terrace-promote abort')
     production.wait_until_succeeds('test -e /root/abort.exit', timeout=900)
     assert production.succeed('cat /root/abort.exit').strip() == '1' and receipt()['reason'] == 'stopped on request'
+    # An activation that outlived the abort would switch again within its minute.
+    production.sleep(60)
     settled('documenso', 'official')
 success('documenso')
 

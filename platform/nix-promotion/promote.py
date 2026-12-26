@@ -162,7 +162,7 @@ class Host:
             if data is not None:
                 supplied.write(data.encode())
                 supplied.seek(0)
-            child = subprocess.Popen(command, stdin=source or supplied, stdout=output, stderr=subprocess.DEVNULL,
+            child = subprocess.Popen(command, stdin=source or supplied, stdout=output, stderr=subprocess.DEVNULL, start_new_session=True,
                                      env={**os.environ, **env} if env else None)
             while True:
                 try:
@@ -171,18 +171,27 @@ class Host:
                 except subprocess.TimeoutExpired:
                     aborted = self.abort is not None and self.abort.exists()
                     if aborted or time.monotonic() > end:
-                        child.terminate()
-                        try:
-                            child.wait(timeout=20)
-                        except subprocess.TimeoutExpired:
-                            child.kill()
-                            child.wait()
+                        self.stop_group(child)
                         raise Failed('stopped on request' if aborted else f'{program(command[0])} took too long') from None
             output.seek(0)
             text = output.read().decode('utf-8', 'replace')
         if check and code:
             raise Failed(f'{program(command[0])} failed ({" ".join(command[1:3])})'[:160])
         return text if check else (code, text)
+
+    @staticmethod
+    def stop_group(child):
+        """Stop the command and everything it started. A leftover activation would finish after the way back."""
+        for sign, patience in ((signal.SIGTERM, 20), (signal.SIGKILL, 20)):
+            end = time.monotonic() + patience
+            while time.monotonic() < end:
+                child.poll()
+                try:
+                    os.killpg(child.pid, sign)
+                except (ProcessLookupError, PermissionError):
+                    return
+                time.sleep(0.2)
+        raise Failed('a stopped command left a process behind')
 
     def sql(self, query, database='postgres', timeout=60):
         return self.run('runuser', '-u', 'postgres', '--', 'psql', '-XAtqw', '-v', 'ON_ERROR_STOP=1', '-h', '/run/postgresql',
@@ -324,6 +333,8 @@ class Promotion:
 
     def verify(self, manifest, returning=False):
         with self.step('check: the running program is the intended one'):
+            if self.manifest(CURRENT.resolve()) != manifest:
+                raise Failed('another system is active')
             self.running_artifact(manifest)
         with self.step('check: sign in through the identity provider, write one test record and read it back'):
             self.functional(manifest)

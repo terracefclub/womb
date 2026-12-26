@@ -490,6 +490,14 @@ class HostTest(unittest.TestCase):
             with self.assertRaisesRegex(promote.Failed, 'on request'):
                 host.run('sleep', '30')
 
+    def test_stopping_a_command_stops_what_it_started(self):
+        with tempfile.TemporaryDirectory() as directory:
+            late = Path(directory) / 'late'
+            with self.assertRaisesRegex(promote.Failed, 'too long'):
+                promote.Host(None).run('sh', '-c', f'(sleep 2; touch {late}) & wait', timeout=0.6)
+            time.sleep(2.5)
+            self.assertFalse(late.exists())
+
     def test_failure_shows_no_output(self):
         with self.assertRaises(promote.Failed) as caught:
             promote.Host(None).run('sh', '-c', 'echo private; echo private >&2; exit 1')
