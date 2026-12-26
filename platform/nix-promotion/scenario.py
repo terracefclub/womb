@@ -76,8 +76,8 @@ def evidence(name='evidence', change=None):
     return '/root/' + name + '.json'
 
 
-def command(service, *extra, target=None, proof='/root/evidence.json'):
-    parts = ['terrace-promote', service, '--system', target or SYSTEMS[service], '--evidence', proof, *extra]
+def command(service, *extra, target=None, proof='/root/evidence.json', program='terrace-promote'):
+    parts = [program, service, '--system', target or SYSTEMS[service], '--evidence', proof, *extra]
     if service == 'windmill' and bindings:
         parts += ['--bindings', bindings]
     return ' '.join(parts)
@@ -106,6 +106,7 @@ def settled(service, runtime):
     production.succeed(f'test ! -e {STATE}/staging && test ! -e {STATE}/journal.json')
     production.succeed('test -z "$(find /var/lib/terrace-promotion-gate -type f)"')
     assert sql("SELECT count(*) FROM pg_database WHERE datname LIKE '%_promoted'", 'postgres') == '0'
+    assert sql("SELECT count(*) FROM v2_job_queue WHERE tag LIKE 'terrace-held:%'", 'terrace_windmill') == '0', 'a job is still held'
     assert production.succeed('systemctl list-units --state=failed --plain --no-legend').strip() == ''
 
 
@@ -148,7 +149,7 @@ def forced_failure(service):
     fail_after_checks(service)
     # On a busy host another step can fail first. Going back must be right after any failure, but only the
     # last check leaves data to remove, so the case is repeated until that check was the cause.
-    for attempt in range(3):
+    for attempt in range(4):
         with timed(service + ': promotion with a failing check goes back by itself'):
             output = promote(service, 1)
         result = receipt()
@@ -210,6 +211,66 @@ def killed(service, crash=False):
     assert 'Nothing new was started' in output and receipt()['outcome'] == 'rolled back'
     assert system() == before and witness(service) == expected
     settled(service, 'official')
+
+
+def short_limit():
+    """The installed command with the shortest time limit that the module allows."""
+    production.succeed('wrapper=$(readlink -f $(command -v terrace-promote)); settings=$(grep -o "/nix/store/[^ ]*-terrace-promote.json" $wrapper); '
+                       'jq ".deadlineMinutes = 5" $settings >/root/short.json; sed "s|$settings|/root/short.json|" $wrapper >/root/terrace-promote-short; '
+                       'chmod 0700 /root/terrace-promote-short; grep -q /root/short.json /root/terrace-promote-short')
+    return '/root/terrace-promote-short'
+
+
+def runs(name):
+    return int(production.succeed('grep -cx ' + name + ' /root/job-runs || true').strip())
+
+
+def queued_job_runs_once():
+    """A job that is queued at the snapshot and due while closed runs once, although the queue is restored.
+
+    It also shows the wait for a running job, which the service stays open for."""
+    running = ('test "$(runuser -u postgres -- psql -XAtq -d terrace_windmill -c '
+               "'SELECT count(*) FROM v2_job_queue WHERE running')" + '" = 1')
+    production.succeed('touch /root/job-runs; systemd-run --quiet --unit=promotion-jobs python3 -B /etc/promotion-jobs.py')
+    production.wait_for_open_port(18950)
+    before, expected = system(), witness('windmill')
+    fail_after_checks('windmill')
+    production.succeed('rm -f /root/queued.exit /run/promotion-test-release /run/promotion-test-at-failure')
+    in_background(command('windmill'), 'queued')
+    # Not earlier: the first test record of the promotion needs the only worker. The promotion is
+    # frozen while the blocking job starts, so it cannot reach the wait before that.
+    production.wait_until_succeeds('grep -qF "... load the new image" /root/queued.log || test -e /root/queued.exit', timeout=900)
+    production.succeed('systemctl kill --signal=STOP terrace-promote-run.service')
+    production.succeed('python3 -B /etc/promotion-people/people.py job blocker 0 wait', timeout=60)
+    production.wait_until_succeeds(running, timeout=120)
+    production.succeed('systemctl kill --signal=CONT terrace-promote-run.service')
+    production.wait_until_succeeds('grep -qF "... wait until no Windmill job is running" /root/queued.log', timeout=900)
+    production.sleep(20)
+    production.fail('grep -qF "... pause the regular backups" /root/queued.log')
+    assert visit('windmill') == '200', 'closed while a job runs'
+    production.succeed(running)
+    # Due after the closing, and long before the new worker is up.
+    production.succeed('python3 -B /etc/promotion-people/people.py job queued 60', timeout=60)
+    production.succeed('touch /run/promotion-test-release')
+    production.wait_until_succeeds('test -s /root/queued.exit', timeout=2400)
+    print(production.succeed('cat /root/queued.log'))
+    assert production.succeed('cat /root/queued.exit').strip() == '1'
+    result = receipt()
+    assert result['outcome'] == 'rolled back' and 'site-check failed' in result['reason'], result['reason']
+    assert result['heldJobs'] >= 1
+    seen = production.succeed('cat /run/promotion-test-at-failure')
+    print(seen)
+    at_failure = seen.split('\n')
+    assert 'blocker' in at_failure, 'the blocking job did not finish'
+    assert 'queued' not in at_failure, 'the new build ran the queued job'
+    assert any(line.startswith('held ') and int(line.split()[1]) >= 1 for line in at_failure), 'the job was not due yet'
+    production.wait_until_succeeds('grep -qx queued /root/job-runs', timeout=300)
+    production.sleep(60)
+    assert (runs('blocker'), runs('queued')) == (1, 1), 'a job ran twice'
+    assert system() == before and witness('windmill') == expected
+    clean('windmill')
+    settled('windmill', 'official')
+    production.succeed('rm /run/promotion-test-fail-windmill; systemctl stop promotion-jobs.service')
 
 
 def success(service):
@@ -301,6 +362,28 @@ with timed('vaultwarden: a backup that fails after closing leaves the official s
 
 killed('vaultwarden', crash=True)
 forced_failure('vaultwarden')
+with timed('vaultwarden: a damaged local copy is fetched again for the way back'):
+    before, expected = system(), witness('vaultwarden')
+    production.succeed('touch /run/promotion-test-fail-vaultwarden /run/promotion-test-damage')
+    output = promote('vaultwarden', 1)
+    assert 'the local copy is damaged; fetching the snapshot again' in output, output
+    assert receipt()['outcome'] == 'rolled back'
+    clean('vaultwarden')
+    assert system() == before and witness('vaultwarden') == expected
+    settled('vaultwarden', 'official')
+    production.succeed('rm /run/promotion-test-fail-vaultwarden')
+with timed('vaultwarden: the time limit goes back'):
+    before, expected = system(), witness('vaultwarden')
+    limited = short_limit()
+    production.succeed('touch /run/promotion-test-hang')
+    promote('vaultwarden', 1, program=limited)
+    result = receipt()
+    assert result['outcome'] == 'rolled back' and result['reason'] == 'the time limit passed', result['reason']
+    assert result['closedSeconds'] >= 300
+    # The probe removes its file when it starts to hang, so the limit cut off a switch that hung.
+    production.succeed('test ! -e /run/promotion-test-hang')
+    assert system() == before and witness('vaultwarden') == expected
+    settled('vaultwarden', 'official')
 with timed('vaultwarden: a way back that fails stays closed, and recover finishes it'):
     production.succeed('touch /run/promotion-test-fail-vaultwarden /run/promotion-test-fail-always')
     assert 'NOT FINISHED' in promote('vaultwarden', 2)
@@ -350,11 +433,28 @@ killed('windmill')
 assert session() == '401'
 production.succeed('python3 -B /etc/promotion-people/people.py session-again', timeout=60)
 assert session() == '200'
+# The first attempt fails for another reason after it ended the session, so the case is repeated.
+production.succeed('touch /run/promotion-test-fail-once-windmill')
 forced_failure('windmill')
+production.fail('test -e /run/promotion-test-fail-once-windmill')
 with subtest('windmill: a session that the promotion ended stays ended after going back'):
     assert session() == '401'
     # The approval went back too, so the next attempt ends sessions again.
     production.fail('test -e /var/lib/terrace-windmill-inputs/subjects.json')
+with timed('windmill: a migration that fails after changing the database goes back'):
+    before, expected = system(), witness('windmill')
+    ledger = sql('SELECT max(version) FROM _sqlx_migrations', 'terrace_windmill')
+    production.succeed('touch /run/promotion-test-fail-migration')
+    promote('windmill', 1)
+    result = receipt()
+    assert result['outcome'] == 'rolled back' and 'start terrace-windmill-migrate' in result['reason'], result['reason']
+    assert int(production.succeed('cat /run/promotion-test-migrated')) > int(ledger)
+    assert sql('SELECT max(version) FROM _sqlx_migrations', 'terrace_windmill') == ledger
+    assert system() == before and witness('windmill') == expected
+    settled('windmill', 'official')
+    production.succeed('rm /run/promotion-test-fail-migration')
+with timed('windmill: a queued job runs once across a rollback'):
+    queued_job_runs_once()
 success('windmill')
 with subtest('all three services run the Nix builds'):
     assert {row['runtime'] for row in manifest('/run/current-system').values()} == {'nix'}
