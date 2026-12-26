@@ -34,7 +34,7 @@ trap 'kill "$watcher" 2>/dev/null || true' EXIT
 code=0
 CHECK_TIMEOUT=${CHECK_TIMEOUT:-14400} CHECK_BUILD_TIMEOUT=${CHECK_BUILD_TIMEOUT:-14400} \
   ./run-check --impure --file production-demo.nix --argstr runId "$run" --argstr webArchive "$web_archive" --argstr cmsArchive "$cms_archive" \
-  --argstr tfcSource "$tfc_source" >"$receipts/out-path" 2> >(tee "$receipts/run.log" >&2) || code=$?
+  --argstr tfcSource "$tfc_source" 2>&1 >"$receipts/out-path" | tee "$receipts/run.log" >&2 || code=$?
 kill "$watcher" 2>/dev/null || true
 remaining=$(machines)
 seen=false

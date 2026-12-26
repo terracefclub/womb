@@ -84,7 +84,7 @@ def browser(service, phase, *flags):
 
 
 def use_everything(label):
-    """Sign in to each service through Keycloak, open the data made earlier and do new work."""
+    """Sign in to each service through Keycloak and open the data made earlier; Windmill also runs a new job."""
     with step(f"{label}: website and CMS, sign-in and protocol checks"):
         assert app.succeed(f"SSL_CERT_FILE={CA} python3 /etc/gateway-protocol.py content", timeout=240).strip().startswith("Imported-content checks passed")
         phase = "-" + label.replace(" ", "")
@@ -147,10 +147,14 @@ def health(label):
     assert code == 0, f"{label}: health exit {code}: {out.strip()[-800:]}"
 
 
+def newest_snapshot():
+    snapshots = json.loads(app.succeed("terrace-backup restic primary snapshots --json 2>/dev/null"))
+    return max(snapshots, key=lambda item: item["time"])["id"]
+
+
 def backup():
     app.succeed("systemctl start terrace-backup.service", timeout=900)
-    newest = max(json.loads(app.succeed("terrace-backup restic primary snapshots --json 2>/dev/null")), key=lambda item: item["time"])
-    return newest["id"]
+    return newest_snapshot()
 
 
 def no_secret_on_disk(label):
@@ -190,13 +194,14 @@ def measure(action):
 def busy():
     """Visitors on every service while people work and a backup runs."""
     operator.succeed(f"rm -f /root/load.json; systemd-run --unit=demo-load -p StandardOutput=file:/root/load.json --setenv=PATH=/run/current-system/sw/bin python3 /etc/terrace-demo-load.py {CA} 240 20")
+    earlier = newest_snapshot()
     app.succeed("systemctl start --no-block terrace-backup.service")
     browser("documenso", "verify", "--signing")
     browser("windmill", "verify", "--roster", "--ce", "--source-keycloak")
     browser("vaultwarden", "restore")
     operator.wait_until_succeeds("! systemctl is-active --quiet demo-load.service", timeout=400)
     app.wait_until_succeeds("test \"$(systemctl show terrace-backup.service -p ActiveState --value)\" = inactive", timeout=600)
-    assert state("terrace-backup", "Result") == "success"
+    assert state("terrace-backup", "Result") == "success" and newest_snapshot() != earlier, "no backup finished under load"
     load = json.loads(operator.succeed("cat /root/load.json"))
     assert load["requests"] > 1000 and sum(load["failures"].values()) <= load["requests"] // 100, f"synthetic visitors: {load}"
     return load
