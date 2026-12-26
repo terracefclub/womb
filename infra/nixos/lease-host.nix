@@ -36,6 +36,8 @@
   release ? null,
   previous ? null,
   identityContract ? null,
+  # Documenso, Windmill and Vaultwarden too, for a demonstration of the full profile (docs/production-demo.md).
+  applications ? false,
   # The Womb commit being built (`git rev-parse HEAD`), recorded in each system manifest; informational.
   wombRevision ? null,
   # Evaluation checks add modules here to stay free of builds.
@@ -82,11 +84,18 @@
       PermitListen = "127.0.0.1:22433";
     };
     environment.systemPackages = lib.optional paired pkgs.python3;
-    environment.etc = lib.optionalAttrs paired {"terrace/pair-app-ca.pem".source = runCa;};
+    environment.etc = lib.optionalAttrs paired {"terrace/pair-app-ca.pem".source = runCa;} // lib.optionalAttrs applications {"terrace/run-ca.pem".source = runCa;};
+    terrace.documenso = lib.optionalAttrs applications {identityCaFile = "/etc/terrace/run-ca.pem";};
+    terrace.windmill = lib.optionalAttrs applications {identityCaFile = "/etc/terrace/run-ca.pem";};
+    terrace.vaultwarden = lib.optionalAttrs applications {identityCaFile = "/etc/terrace/run-ca.pem";};
     sops.secrets = lib.optionalAttrs paired {"rehearsal/users-json".mode = "0400";};
     terrace.production = {
       instance = "rehearsal";
-      memoryMiB = 15360;
+      # A 16 GB server; the applications need the next size.
+      memoryMiB =
+        if applications
+        then 18432
+        else 15360;
       inherit operatorKeys escrowRecipient;
       deploy.trustedKeys = deployKeys;
       # Manual TLS (the default mode); the expiry check verifies against the run CA.
@@ -95,6 +104,12 @@
         webHostname = "web.terrace.invalid";
         cmsHostname = "cms.terrace.invalid";
         identityHostname = "identity.terrace.invalid";
+        applications = lib.optionalAttrs applications {
+          enable = true;
+          documentsHostname = "documents.terrace.invalid";
+          automationHostname = "windmill.terrace.invalid";
+          vaultHostname = "vault.terrace.invalid";
+        };
         # Bind the migration ledger to the release on the first boot.
         releaseMigrations = first.migrations;
         backup.primary = {
