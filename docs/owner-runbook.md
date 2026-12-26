@@ -95,7 +95,7 @@ Hidden (moderated) content, reports, the record that someone was erased, and aud
 | 1.10, 1.11 Retention and time limits | As in the two tables above. Set in the platform configuration (`terrace.website.lifecycleRetention`, `terrace.backup.retention`, `terrace.backup.recovery`) |
 | 1.12 Email | None is sent. A person copies the invitation link from a private file and sends it |
 | 1.13 Old contact and donation forms | Not rebuilt. The only new form is the membership application |
-| 1.15, 1.26 Server size and budget | The existing plan, under US$80 a month (`docs/access-relay.md`); the size is picked when the first server is created |
+| 1.15, 1.26 Server size and budget | The existing plan, under US$80 a month (`docs/access-relay.md`); the full setup needs at least 18 GiB of memory and a 40 GiB disk ([measured](production-demo.md#size)). Nothing is rented until you ask for it |
 | 1.16 The old Hetzner server | Left exactly as it is |
 | 1.19 Web addresses | The new website lives on a `prod.` address, not the bare domain, with a staging copy and a test copy for each proposed change (your decision). Built and tested, not hosted anywhere yet: how to use them is 6.36, what is left is 6.37 |
 | 1.21 Previewing drafts | Editors use the admin screens; the staging copy is where a draft can be looked at once published there |
@@ -985,9 +985,9 @@ The member system is a dedicated Terrace Keycloak with approval required for eve
     - Worked if: `terrace-demo status` shows both services within their limits. Real hardware is Part 10.
 - [ ] **6.22 Measure the combined stack.** Required: at least 25 percent free memory and no out-of-memory events under representative load, before adding each of Documenso, Windmill and Vaultwarden, one at a time.
     - Who: Claude can do this for you
-    - Status: NOT YET BUILT
-    - Sizing inputs from the production profile: the core app role needs 9216 MiB of host memory and the relay 2048 MiB; adding the three deferred services needs 9216 MiB more.
-    - GAP: only per-component measurements exist (for example, in the 2026-11-19 website check, CMS 81.9 MiB, web 47.5 MiB and PostgreSQL 125.4 MiB; PostgreSQL sampled peaks of 25 and 29 clients in the full rehearsal) and test-VM sizing; no combined production peak. See G-24.
+    - Status: MEASURED IN A VM for four minutes with synthetic use (2026-12-26, [size](production-demo.md#size)): peak 2.6 GiB of memory and 6.5 GiB of disk for the full setup.
+    - Smallest server for the full setup: 18 GiB of memory and a 40 GiB disk; the setup refuses to start on less. The relay needs 2 GiB of memory.
+    - GAP: no week-long measurement and no real use. See G-24.
     - Worked if: a recorded week of the combined workload shows the headroom.
 - [ ] **6.23 Health, alerts and logs.** External probe, certificate expiry, capacity, backup age, bounded log retention.
     - Who: Claude can do this for you
@@ -1527,7 +1527,7 @@ Nothing below runs against production yet because no production host exists. The
     - Worked if: each update has a passing VM or release check and a rollback path before it is deployed, and the document's step 13 ends with your U7.
 - [ ] **9.8 Capacity.** Memory, disk and PostgreSQL connection headroom against the 25 percent rule; backup repository size (`terrace_backup_repository_bytes`) against the storage allowance (about $5 per month).
     - Who: Claude can do this for you
-    - Status: NOT YET BUILT (G-24, G-23)
+    - Status: measured once in a VM (6.22); nothing watches it over time (G-24, G-23)
     - Worked if: no out-of-memory events and storage growth is inside the allowance.
 - [ ] **9.9 Credential rotation.** Rotate only with consumers mapped and a recoverable backup. `docs/credential-rotation.md` (Womb PR 71, written 2026-11-24 against `f68cb59`) is the source: an inventory of every credential, procedures R1 to R18, the dangerous rotations (its section 3) and five compromise cases A to E (its section 4). It was written by reading the tools and modules; no procedure in it was run as written on a host, though named VM checks exercise parts of R1, R3, R4, R5, R7 and R10, and the promotion drill (Womb PR 81, a VM, synthetic data) ran R7 and R8 as written (below). Do not rotate from this summary: open the document and its procedure, take the saved copy of the host's store file it asks for first, and prove that your escrow key opens it (`terrace-secrets check` does not decrypt; run `sops decrypt` with the escrow identity, as the document says). Ask Claude: "Plan the rotation of <credential> from docs/credential-rotation.md, listing every consumer and the backup state first."
     - Who: Claude can do this for you; You approve
@@ -1664,7 +1664,7 @@ Each row is a GAP (no documented procedure), a NOT YET BUILT item, or a conflict
 | G-21 | Real Storage Box and B2 never tested; scheduled backup is not quiescent; K3s datastore and PV data not covered; provider image restore undocumented (7.1, 7.9, 7.10, 7.11) | GAP | A real-target drill, a quiesce procedure, K3s and PV coverage or exclusion, provider-image procedure or drop |
 | G-22 | Procedure to promote a restore into service (7.8). Written in Womb `docs/restore-promotion.md` (PR 70) from the rehearsals' code. **Run as written in one VM drill, five passes of five (Womb PR 81, `6b0dbe0`, 2026-11-25):** the app as a planned replacement and the relay as a lost original under the production profile, small synthetic data, then the retired original app booted before and after R7 and R8; five passes out of five at `f5fd61c`, 230 assertions each; the strengthened form (at `510b8d3`) failed once in three runs on a test timing fault, since fixed, after an earlier 155-assertion form had passed three times; run by hand on the build machine, not in CI; five passes are not a failure rate. The drill's choices at D1 to D6 and D2b were its own to proceed, not yours. **Not exercised, never on a real host or provider:** provider-console fencing; DNS; a real escrow retrieval; the secondary backup target; ACME on the replacement; step 18; the relay's step 2; the erasure replay and CMS administrator sign-in; Headscale peers on a replaced relay; old tokens and sessions; an app snapshot taken with writes in flight; acceptance with the media copy skipped; a whole regenerated store; the daily, weekly and monthly retention rules; real data sizes and times; a clean-up policy for a successful restore directory (G-70). The restore onto a replacement pair also ran on Hetzner in lease 5 with synthetic data (6.4) | GAP (procedure run in a VM drill; not on a host) | Your decisions D1 to D6 and D2b (D-43) and D-47; the parts left out; G-52 to G-56, G-69, G-70 closed or accepted |
 | G-23 | Alert delivery, external probes, certificate expiry, log retention and redaction (6.23, 7.6, 8.7) | VM PROOF ONLY (2026-12-20) | Complete the [live monitoring checklist](monitor-external.md#acceptance-before-activation) and verify log retention and redaction |
-| G-24 | Combined-stack capacity measurement (6.22, 9.8) | NOT YET BUILT | A week-long measured run with at least 25 percent headroom |
+| G-24 | Combined-stack capacity measurement (6.22, 9.8) | Four minutes of synthetic use measured in a VM; no long run | A week-long measured run with at least 25 percent headroom |
 | G-25 | Documenso signing mail delivery and production signing certificate (6.18) | NOT YET BUILT | Mail transport (G-20) and a certificate decision |
 | G-26 | Membership workflow cutover: webhook mapping and authentication, legacy sheet rows, QuickBooks email, delivery ledger, Windmill ten-SSO-user limit (6.19, 8.10) | NOT YET BUILT | Your operator access (1.17), a sandbox rehearsal, reconciliation of legacy rows |
 | G-27 | Existing Vaultwarden instance inspection and data migration (6.20) | GAP | Inspect the live instance, a protected copy and a migration test |

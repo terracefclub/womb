@@ -40,7 +40,18 @@ and stay readable in the builder's Nix store until its next garbage collection.
 
 ## Size
 
-MEASURED
+**Smallest server: 18 GiB of memory and a 40 GiB disk.** `terrace-production adopt` refuses less.
+
+| | Measured peak | Required | Why more than the peak |
+| --- | --- | --- | --- |
+| Memory | 2.6 GiB | 18 GiB | Every service has a ceiling and all ceilings together must leave 25 percent free ([profile](production-profile.md#decisions-waiting-on-the-owner), item 4) |
+| Disk | 6.5 GiB: 3.7 GiB system, 2.8 GiB data and container images | 40 GiB | Room for several releases side by side and for data to grow |
+
+Measured on 2026-12-26 over four minutes: 20 visitors read every service (about 19,950 requests, none failed, 95 percent
+answered within 0.09 seconds) while one person at a time used each application and a backup ran. No process was
+ended for lack of memory. Largest: Keycloak 0.7 GiB, Documenso 0.5 GiB, PostgreSQL 0.3 GiB. The data was tiny and nobody ran a heavy
+Windmill script, so real use needs more than this peak. The gap also means that the ceilings could be lowered later, after
+longer use, to fit a 16 GB server.
 
 ## What it does not show
 
