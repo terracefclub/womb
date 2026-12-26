@@ -11,7 +11,7 @@ set -euo pipefail
 : "${BUILD_LOCK:?set the shared build lock path}"
 [[ $# == 4 && -f $1 && -f $2 && -d $3 && ! -e $4 ]] || { sed -n 2,9p "$0" >&2; exit 2; }
 web_archive=$(realpath "$1") cms_archive=$(realpath "$2") tfc_source=$(realpath "$3")
-# With less, the machines freeze for tens of seconds and one of them can die in the middle of a run.
+# On a builder short of memory the machines freeze and one can die in the middle of a run.
 available=$(($(sed -n 's/^MemAvailable: *\([0-9]*\) kB$/\1/p' /proc/meminfo) / 1048576))
 ((available >= 28)) || { echo "production-demo: $available GiB of memory is available, 28 GiB is needed; try again when the builder is quieter." >&2; exit 75; }
 install -d -m 0700 "$4"

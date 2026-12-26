@@ -27,6 +27,10 @@ def step(name):
     started = time.monotonic()
     with subtest(name):
         yield
+        # Only free memory goes back to the builder (test.nix), so empty the file caches.
+        for machine in (operator, app):
+            if machine.booted:
+                machine.succeed("sync; echo 3 >/proc/sys/vm/drop_caches")
     receipt["steps"].append({"name": name, "seconds": round(time.monotonic() - started, 1)})
 
 
@@ -167,7 +171,7 @@ def no_secret_on_disk(label):
     files = "find / -xdev \\( -path /nix -o -path /var/lib/postgresql \\) -prune -o -type f -print0 | xargs -0r sh -c 'grep -lF -D skip -f \"$0\" -- \"$@\"; test $? -le 1 || exit 255' {} | wc -l"
     for where, command in {
         "files": files,
-        "raw disk": "tr '\\0' '\\n' </dev/vda | grep -acF -f {} || true",
+        "raw disk": "dd if=/dev/vda iflag=direct bs=4M status=none | tr '\\0' '\\n' | grep -acF -f {} || true",
         "journal": "journalctl --namespace='*' -o export --no-pager 2>/dev/null | grep -acF -f {} || true",
         "process arguments": "cat /proc/[0-9]*/cmdline 2>/dev/null | tr '\\0' '\\n' | grep -cF -f {} || true",
     }.items():

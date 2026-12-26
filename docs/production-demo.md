@@ -12,7 +12,8 @@ On the x86-64 Linux builder, from a clean checkout, with the website release tha
 BUILD_LOCK=$HOME/.falcon-heavy.lock platform/production-demo WEB_ARCHIVE CMS_ARCHIVE TFC_SOURCE RECEIPT_DIRECTORY
 ```
 
-It needs 28 GiB of available memory (it refuses to start with less), ten processor threads and 60 GB of free disk while it runs. It costs nothing on Terrace's
+It needs 28 GiB of available memory (it refuses to start with less), ten processor threads and 60 GB of free disk while
+it runs. On falcon all Nix builds together may use 23 GiB, so run it when no other large build runs. It costs nothing on Terrace's
 builder. Each run is new, never a cached result. It exits zero only when every step passed and
 no process of its machines, which the command watched while they ran, remains. `RECEIPT_DIRECTORY/receipt.json` records the revision, each step with its
 duration, the memory and disk measurement, and what remained; it holds no
