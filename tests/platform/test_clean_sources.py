@@ -3,7 +3,8 @@
 1. The Windmill evidence source (platform/windmill-evidence-source.nix) evaluates to the same store path with and
    without a planted __pycache__, in a scratch copy, and to the store path of a plain copy of a clean tree.
 2. No Nix file under platform/ or infra/ copies a whole directory by path literal (`./dir`, `../dir`) other than
-   through a filter: a plain directory copy takes ignored files with it.
+   through a filter: a plain directory copy takes ignored files with it. Not a copy: `import` of the directory, or a
+   file name joined to it (`./dir + "/file"`). platform/clean-source.nix is the filter for everything else.
 Run: python3 -B tests/platform/test_clean_sources.py -v  (part 1 needs nix-instantiate and is skipped without it)
 """
 from pathlib import Path
@@ -15,8 +16,15 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 NIX = shutil.which("nix-instantiate")
-# Directory path literals that are filtered (by the file named) before anything is copied.
-FILTERED = {("platform/windmill-evidence-source.nix", "./windmill")}
+# Directory path literals that are filtered before anything is copied, or only ever joined with a file name.
+FILTERED = {
+    ("platform/windmill-evidence-source.nix", "./windmill"),
+    # The monitor's `source` option and the release pins: only named files are read from them.
+    ("platform/monitor.nix", "../tools"),
+    ("platform/monitor-observer.nix", "../tools"),
+    ("infra/nixos/production-eval-check.nix", "../../tools"),
+    ("platform/website-pinned-releases.nix", "./."),
+}
 
 
 def store_path(expression, directory):
@@ -44,6 +52,23 @@ class CleanSources(unittest.TestCase):
             # The check has teeth: an unfiltered copy does change.
             self.assertNotEqual(store_path('toString (builtins.path { path = ./windmill; name = "windmill"; })', work), clean)
 
+    @unittest.skipUnless(NIX, "nix-instantiate not on PATH")
+    def test_the_shared_filter_matches_a_clean_copy_and_ignores_caches(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            work = Path(scratch)
+            shutil.copy(ROOT / "platform/clean-source.nix", work)
+            (work / "tree").mkdir()
+            (work / "tree/kept.py").write_text("kept")
+            filtered = "toString (import ./clean-source.nix ./tree)"
+            plain = 'toString (builtins.path { path = ./tree; name = "tree"; })'
+            clean = store_path(filtered, work)
+            self.assertEqual(clean, store_path(plain, work))
+            for planted in ("__pycache__/kept.pyc", "node_modules/planted.js", "result-planted"):
+                (work / "tree" / planted).parent.mkdir(exist_ok=True)
+                (work / "tree" / planted).write_text("planted")
+            self.assertEqual(store_path(filtered, work), clean)
+            self.assertNotEqual(store_path(plain, work), clean)
+
     def test_no_unfiltered_directory_copies(self):
         literal = re.compile(r"(?<![\w/.-])(\.\.?(?:/[\w.-]+)+)(?![\w/.-])")
         found = []
@@ -54,7 +79,11 @@ class CleanSources(unittest.TestCase):
                     continue
                 for match in literal.finditer(line):
                     target = (path.parent / match.group(1)).resolve()
-                    if target.is_dir() and (relative, match.group(1)) not in FILTERED and "getFlake" not in line:
+                    before, after = line[:match.start()].rstrip(), line[match.end():].lstrip()
+                    if (before.endswith(("import", "import ./clean-source.nix", "clean")) or after.startswith('+ "')
+                            or (relative, match.group(1)) in FILTERED or "getFlake" in line):
+                        continue
+                    if target.is_dir():
                         found.append(f"{relative}:{number}: {line.strip()}")
         self.assertEqual(found, [], "a directory copied by path literal takes ignored files with it; filter it (see platform/windmill-evidence-source.nix)")
 
