@@ -1195,7 +1195,7 @@ Everything in this subsection is PROVEN IN VM REHEARSAL on synthetic data (Womb 
 
 ### 6F. Switching Vaultwarden, Documenso and Windmill to the Nix builds, with a way back
 
-**Nothing here is waiting for you.** No Terrace production server exists, and none is built until the team is ready. The official builds in the tests stand in for the services hosted elsewhere today. This part shows, in the periodic demonstrations, that a running service can be switched and put back safely. It is also the procedure for a future cutover on a host that already runs the official builds. A host installed with the Nix builds from the start does not need it. Design, limits and exit codes: `docs/nix-promotion.md`. Status of every step here: TESTED IN CODE ONLY, except where a step says otherwise. The VM test (`platform/nix-promotion-check`) has not completed yet. It has never run on a real host.
+**Nothing here is waiting for you.** No Terrace production server exists, and none is built until the team is ready. The official builds in the tests stand in for the services hosted elsewhere today. This part shows, in the periodic demonstrations, that a running service can be switched and put back safely. It is also the procedure for a future cutover on a host that already runs the official builds. A host installed with the Nix builds from the start does not need it. Design, limits and exit codes: `docs/nix-promotion.md`. Status of every step here: PROVEN IN VM REHEARSAL on 2026-12-26, except where a step says otherwise. In that test (`platform/nix-promotion-check`) all three services were switched one after the other. Before that, each was made to fail and went back by itself with its data. It has never run on a real host.
 
 - [ ] **6.38 For a future cutover: get ready, on a day before the first move.**
     1. **The host must already run these services from this repository, with the official builds.** On any other host the command refuses to start.
@@ -1224,7 +1224,9 @@ Everything in this subsection is PROVEN IN VM REHEARSAL on synthetic data (Womb 
 
     | Service | Whole command | Closed to people |
     | --- | --- | --- |
-    | all | not measured yet | not measured yet |
+    | Vaultwarden | 45 seconds | 33 seconds |
+    | Documenso | 2 minutes | 88 seconds |
+    | Windmill | 2 minutes | 90 seconds |
 
     These times are from the virtual machine with very little data. Yours will be longer, because the snapshot and the copy grow with the data. After 60 minutes closed, the command goes back by itself.
 - [ ] **6.40 Stop it, or understand that it went back.**
