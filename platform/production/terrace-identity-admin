@@ -991,7 +991,10 @@ def cmd_client_secret(config, args):
     still = consumers_current(entry["consumers"], delivered)
     if still:
         raise Refused(f"still not on the delivered value: {', '.join(still)}")
-    print(f"Consumers on the delivered value: {', '.join(c['unit'] for c in entry['consumers'])}.")
+    if entry["consumers"]:
+        print(f"Consumers on the delivered value: {', '.join(c['unit'] for c in entry['consumers'])}.")
+    else:
+        print("Its application takes the delivered value with: terrace-applications apply")
 
 
 # ---- realm reconciliation (G-39) --------------------------------------------

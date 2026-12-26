@@ -1,5 +1,5 @@
 // From Womb, pass the Documenso checkout after its patch-package postinstall.
-// node tests/platform/test_documenso_zod_bounds.cjs /absolute/path/to/documenso
+// node platform/documenso/source/checks/test_documenso_zod_bounds.cjs /absolute/path/to/documenso
 const assert = require('node:assert/strict')
 const { createRequire } = require('node:module')
 const path = require('node:path')

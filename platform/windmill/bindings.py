@@ -4,8 +4,9 @@ propose           pair every approved user with their Keycloak subject for revie
 approve DIGEST    accept exactly the reviewed proposal
 install           deliver the approved bindings to the server's runtime directory
 
-The approved file lives in the backed-up inputs directory. A replacement host
-installs it from there after a restore. Nothing derives it again.
+The approved file lives in the backed-up bindings directory (the inputs directory
+unless the host keeps them apart). A replacement host installs it from there
+after a restore. Nothing derives it again.
 """
 import hashlib
 import json
@@ -143,7 +144,8 @@ def server_stopped():
     return state in (b'inactive', b'failed')
 
 
-def propose(inputs, run=query, owner=0):
+def propose(inputs, run=query, owner=0, bindings=None):
+    bindings = bindings or inputs
     issuer, wanted = approvals(inputs, owner)
     rows = json.loads(run(KEYCLOAK_QUERY, wanted, 'keycloak'))
     found = {}
@@ -154,24 +156,25 @@ def propose(inputs, run=query, owner=0):
             f'{len(wanted - set(found))} approved address(es) have no enabled, verified Keycloak account')
     body = encode(issuer, found)
     parse(body)
-    replace(inputs, PROPOSED, body)
-    current = read(Path(inputs) / APPROVED, owner)
+    replace(bindings, PROPOSED, body)
+    current = read(Path(bindings) / APPROVED, owner)
     before = parse(current)[1] if current else {}
     return (f'Proposed {len(found)} bindings: {len(set(found) - set(before))} new, '
             f'{sum(before.get(email, subject) != subject for email, subject in found.items())} with a changed subject, '
             f'{len(set(before) - set(found))} removed.\n'
-            f'Review {Path(inputs) / PROPOSED} and approve SHA-256 {hashlib.sha256(body).hexdigest()}')
+            f'Review {Path(bindings) / PROPOSED} and approve SHA-256 {hashlib.sha256(body).hexdigest()}')
 
 
-def approve(inputs, digest, run=query, stopped=server_stopped, owner=0):
-    body = read(Path(inputs) / PROPOSED, owner)
+def approve(inputs, digest, run=query, stopped=server_stopped, owner=0, bindings=None):
+    bindings = bindings or inputs
+    body = read(Path(bindings) / PROPOSED, owner)
     require(body is not None, 'there is no proposal to approve')
     require(re.fullmatch('[0-9a-f]{64}', digest) and hashlib.sha256(body).hexdigest() == digest,
             'the digest does not match the current proposal')
     issuer, accounts = parse(body)
     expected, wanted = approvals(inputs, owner)
     require(issuer == expected and set(accounts) == wanted, 'the approved users changed after this proposal')
-    current = read(Path(inputs) / APPROVED, owner)
+    current = read(Path(bindings) / APPROVED, owner)
     before = parse(current)[1] if current else {}
     # A different subject is a different person, and without an approved binding
     # nothing shows who holds existing sessions. End them while the server cannot
@@ -182,12 +185,13 @@ def approve(inputs, digest, run=query, stopped=server_stopped, owner=0):
         run(REVOKE_QUERY, affected, 'terrace_windmill')
         require(run(SESSIONS_QUERY, affected, 'terrace_windmill') == '0', 'previous sessions remain')
         require(stopped(), 'the Windmill server started during approval; stop it and approve again')
-    replace(inputs, APPROVED, body)
-    (Path(inputs) / PROPOSED).unlink()
+    replace(bindings, APPROVED, body)
+    (Path(bindings) / PROPOSED).unlink()
     return f'Approved {len(accounts)} bindings. The next server start installs them.'
 
 
-def install(inputs, runtime, gid, owner=0):
+def install(inputs, runtime, gid, owner=0, bindings=None):
+    bindings = bindings or inputs
     runtime = Path(runtime)
     runtime.mkdir(mode=0o750, exist_ok=True)
     info = runtime.lstat()
@@ -195,8 +199,8 @@ def install(inputs, runtime, gid, owner=0):
     os.chown(runtime, -1, gid)
     runtime.chmod(0o750)
     try:
-        body = read(Path(inputs) / APPROVED, owner)
-        require(body is not None, 'no approved bindings; restore the inputs directory or propose and approve them')
+        body = read(Path(bindings) / APPROVED, owner)
+        require(body is not None, 'no approved bindings; restore their directory or propose and approve them')
         issuer, accounts = parse(body)
         expected, wanted = approvals(inputs, owner)
         require(issuer == expected, 'the bindings belong to a different issuer')
@@ -212,14 +216,14 @@ def install(inputs, runtime, gid, owner=0):
 
 
 def main(args):
-    inputs, runtime, gid, *command = args
+    inputs, bindings, runtime, gid, *command = args
     require(os.geteuid() == 0, 'run this command as root')
     if command == ['propose']:
-        return propose(inputs)
+        return propose(inputs, bindings=bindings)
     if len(command) == 2 and command[0] == 'approve':
-        return approve(inputs, command[1])
+        return approve(inputs, command[1], bindings=bindings)
     if command == ['install']:
-        return install(inputs, runtime, int(gid))
+        return install(inputs, runtime, int(gid), bindings=bindings)
     raise Rejected('use propose, approve DIGEST or install')
 
 

@@ -16,6 +16,15 @@
   # The library rewrite (platform/security-fixes) reads the built system, which
   # would make these checks build stand-ins. They still require it enabled.
   extraModules = [{system.replaceDependencies.replacements = lib.mkForce [];}];
+  # Evaluating the Documenso and Windmill source recipes builds parts of them; stand-in archives keep this check free of builds.
+  appModules =
+    extraModules
+    ++ [
+      {
+        terrace.documenso.sourceImage = stub;
+        terrace.windmill.sourceBuild.image = stub;
+      }
+    ];
   pin = builtins.fromJSON (builtins.readFile ../../platform/website-release-prod.json);
   release = {
     web = stub;
@@ -33,7 +42,7 @@
   };
   appParameters = {
     instance = "production";
-    memoryMiB = 15360;
+    memoryMiB = 20480;
     operatorKeys = ["${operatorKey} eval-only"];
     inherit escrowRecipient;
     app = {
@@ -50,7 +59,8 @@
   evaluateApp = parameters: extra:
     import ./production-config.nix {
       role = "app";
-      inherit release hardwareModule extraModules;
+      inherit release hardwareModule;
+      extraModules = appModules;
       identityContract = stub;
       localModule = {
         imports = [extra];
@@ -147,7 +157,7 @@
   };
 
   inventory = (builtins.fromJSON (builtins.readFile ../../platform/production/inventory.json)).secrets;
-  delivered = role: features: lib.sort lib.lessThan (map (entry: entry.name) (lib.filter (entry: builtins.elem role entry.roles && entry.delivered && entry.feature == "core" && !(builtins.elem (entry.omittedBy or "") features)) inventory));
+  delivered = role: features: lib.sort lib.lessThan (map (entry: entry.name) (lib.filter (entry: builtins.elem role entry.roles && entry.delivered && (entry.feature == "core" || builtins.elem entry.feature features) && !(builtins.elem (entry.omittedBy or "") features)) inventory));
   # Units allowed to start at boot, each for the stated reason; everything that
   # writes application state is wanted by terrace-production.target instead.
   allowedBoot = {
@@ -213,6 +223,7 @@
       then [
         "postgresql" # loopback 5432 and a local socket
         "keycloak" # loopback 8088 and 9000
+        "vaultwarden" # loopback 18222; only with the applications
       ]
       else [
         "headscale" # loopback 8080, 9090, 50443; STUN UDP 3478
@@ -225,7 +236,10 @@
     ["network-online.target" "network.target" "network-pre.target" "systemd-logind.service" "sysinit.target" "multi-user.target" "local-fs.target" "remote-fs.target" "nss-lookup.target" "nss-user-lookup.target" "time-sync.target" "systemd-journald.socket" "sops-install-secrets.service" "terrace-production.target" "systemd-journald-sync@terrace-apps.service" "systemd-journald@terrace-apps.service"]
     ++ (
       if role == "app"
-      then ["postgresql.service" "postgresql.target" "postgresql-setup.service" "keycloakPostgreSQLInit.service" "terrace-website-inputs.service" "terrace-cms.service" "terrace-cms-migrate.service" "keycloak.service"]
+      then
+        ["postgresql.service" "postgresql.target" "postgresql-setup.service" "keycloakPostgreSQLInit.service" "terrace-website-inputs.service" "terrace-cms.service" "terrace-cms-migrate.service" "keycloak.service"]
+        # The applications' own preparation units and the volatile journal of the vault.
+        ++ map (name: name + ".service") ["terrace-application-inputs" "terrace-documenso-inputs" "terrace-documenso-image" "terrace-documenso-database" "terrace-windmill-db" "terrace-vaultwarden-inputs" "terrace-vaultwarden-database" "terrace-vaultwarden-guard" "terrace-vaultwarden-bootstrap" "podman-terrace-windmill-server" "systemd-journald@terrace-vaultwarden" "systemd-journald-sync@terrace-vaultwarden"]
       else ["headscale.service"]
     );
   # Packages that bring their own unit files, accepted for the stated reason.
@@ -251,6 +265,7 @@
   violations = role: system: let
     cfg = system.config;
     p = cfg.terrace.production;
+    applications = role == "app" && p.app.applications.enable;
     services = cfg.systemd.services;
     sops = lib.attrValues cfg.sops.secrets ++ lib.attrValues cfg.sops.templates;
     bootServices = bootUnits cfg "services";
@@ -274,11 +289,13 @@
     strayPulls = lib.unique (lib.subtractLists (profileUnits ++ allowedPulls role ++ interfaceDevices ++ acmePulls) (lib.concatMap (name: pullsOf (cfg.systemd.services.${name} or {})) (allowedServices ++ p.writers ++ p.writerHelpers)));
     etcUnits = lib.filter (name: lib.hasPrefix "systemd/system/" name || lib.hasPrefix "systemd/user/" name) (lib.attrNames cfg.environment.etc);
     socketUnits = lib.filter (name: (cfg.systemd.sockets.${name}.listenStreams or []) != [] || (cfg.systemd.sockets.${name}.listenDatagrams or []) != []) (lib.attrNames cfg.systemd.sockets);
+    # The vault's settings without a secret, written by the NixOS module itself.
+    vaultSettings = lib.findFirst (path: lib.hasSuffix "-vaultwarden.env" (toString path) && !(builtins.elem path (lib.toList cfg.services.vaultwarden.environmentFile))) null (lib.toList (services.vaultwarden.serviceConfig.EnvironmentFile or []));
     unitFiles = lib.concatLists (lib.mapAttrsToList (unit: service: let
       env = lib.toList (service.serviceConfig.EnvironmentFile or []);
       credentials = map (entry: lib.last (lib.splitString ":" entry)) (lib.toList (service.serviceConfig.LoadCredential or []));
     in
-      map (path: "${unit}:${toString path}") (lib.filter storePath (env ++ credentials)))
+      map (path: "${unit}:${toString path}") (lib.filter (path: storePath path && !(applications && unit == "vaultwarden" && path == vaultSettings)) (env ++ credentials)))
     services);
     vhosts = cfg.services.nginx.virtualHosts;
     acmeMode = p.tls.mode == "acme";
@@ -340,9 +357,9 @@
     ++ check "enabled services: ${toString (lib.subtractLists (allowedEnabled role) enabledServices)}" (subset enabledServices (allowedEnabled role))
     ++ check "listening sockets: ${toString (lib.subtractLists allowedSockets socketUnits)}" (subset socketUnits allowedSockets)
     ++ check "unit dependencies: ${toString strayPulls}" (strayPulls == [])
-    ++ check "systemd packages: ${toString (map lib.getName cfg.systemd.packages)}" (subset (map lib.getName cfg.systemd.packages) allowedSystemdPackages)
+    ++ check "systemd packages: ${toString (map lib.getName cfg.systemd.packages)}" (subset (map lib.getName cfg.systemd.packages) (allowedSystemdPackages ++ lib.optional applications "podman"))
     ++ check "unit files through environment.etc: ${toString etcUnits}" (etcUnits == [])
-    ++ check "container or VM daemons" (lib.all (name: lib.isOption (system.options.virtualisation.${name}.enable or null) && !cfg.virtualisation.${name}.enable) p.forbiddenDaemons)
+    ++ check "container or VM daemons" (lib.all (name: lib.isOption (system.options.virtualisation.${name}.enable or null) && cfg.virtualisation.${name}.enable == (applications && builtins.elem name ["podman" "containers"])) p.forbiddenDaemons)
     ++ check "sudo rules" (lib.all (rule: subset (rule.users or []) ["root"] && subset (rule.groups or []) ["wheel"]) cfg.security.sudo.extraRules)
     ++ check "store paths in EnvironmentFile or LoadCredential: ${toString unitFiles}" (unitFiles == [])
     ++ check "kernel debug or emergency access" (!cfg.systemd.enableEmergencyMode && !(lib.any (param: builtins.elem param ["debug" "single" "emergency" "rd.debug" "systemd.debug-shell" "systemd.debug_shell"] || lib.hasPrefix "init=" param || lib.hasPrefix "systemd.unit=" param || lib.hasPrefix "rd.systemd.unit=" param) cfg.boot.kernelParams))
@@ -391,6 +408,16 @@
       # Both the CMS and the website start only for the migrated release (requireMigration, platform/website.nix).
       ++ check "migration gate on the CMS and website" (lib.all (unit: lib.any (command: lib.hasInfix "terrace-require-cms-migration" (toString command)) (lib.toList (services.${unit}.serviceConfig.ExecStartPre or []))) ["terrace-cms" "terrace-web"])
     )
+    ++ lib.optionals applications (
+      # Containers and the vault listen on loopback; nginx is their only way in. Podman offers no socket.
+      check "application listeners" (cfg.virtualisation.oci-containers.containers.terrace-documenso.ports
+        == ["127.0.0.1:13050:3000"]
+        && !(lib.any (option: lib.hasPrefix "--network" option || lib.hasPrefix "--publish" option) cfg.virtualisation.oci-containers.containers.terrace-documenso.extraOptions)
+        && lib.all (name: cfg.virtualisation.oci-containers.containers.${name}.ports == [] && cfg.virtualisation.oci-containers.containers.${name}.environment.SERVER_BIND_ADDR == "127.0.0.1") ["terrace-windmill-server" "terrace-windmill-worker"]
+        && cfg.services.vaultwarden.config.ROCKET_ADDRESS == "127.0.0.1")
+      ++ check "application containers confined" (lib.all (container: !container.privileged && subset ["--cap-drop=ALL" "--read-only" "--security-opt=no-new-privileges"] container.extraOptions && lib.any (lib.hasPrefix "--memory=") container.extraOptions && container.pull == "never") (lib.attrValues cfg.virtualisation.oci-containers.containers))
+      ++ check "applications wait for an explicit migration" (lib.all (unit: lib.hasPrefix "/var/lib/terrace-applications/" (toString (services.${unit}.unitConfig.ConditionPathExists or ""))) ["terrace-documenso" "podman-terrace-windmill-server" "podman-terrace-windmill-worker" "vaultwarden"])
+    )
     ++ lib.optionals (role == "relay") (
       check "relay listeners" (cfg.services.headscale.address == "127.0.0.1" && lib.hasPrefix "127.0.0.1:" cfg.services.headscale.settings.metrics_listen_addr && lib.hasPrefix "127.0.0.1:" cfg.services.headscale.settings.grpc_listen_addr)
       ++ check "relay headscale backup" cfg.terrace.backup.headscale.enable
@@ -417,6 +444,8 @@
     static = violations "app" (app staticNetwork);
     relayRehearsal = violations "relay" (relayAs "rehearsal" {});
     rehearsal = violations "app" (rehearsal {});
+    # The full demonstration: the same rehearsal with Documenso, Windmill and Vaultwarden.
+    rehearsalApplications = violations "app" (rehearsal {terrace.production.app.applications.enable = true;});
     appAcme = violations "app" (appAcme {});
     # The owner's documented override for another CA's production directory.
     appOtherAuthority = violations "app" (appAcme {
@@ -448,7 +477,8 @@
   # Hetzner Cloud hardware (hetzner-hardware.nix with the cloud disk): the production app on it, DHCP included.
   hetznerApp = import ./production-config.nix {
     role = "app";
-    inherit release extraModules;
+    inherit release;
+    extraModules = appModules;
     identityContract = stub;
     hardwareModule = {
       imports = [install.nixosModules.hetzner-production-hardware];
@@ -463,7 +493,7 @@
   previousPin = builtins.fromJSON (builtins.readFile ../../platform/production/deploy-previous-release.json);
   spareKey = "terrace-eval-spare-1:" + lib.concatStrings (lib.replicate 43 "B") + "=";
   leaseInputs = {
-    inherit extraModules;
+    extraModules = appModules;
     disk = "/dev/sda";
     operatorKeys = ["${operatorKey} eval-only"];
     inherit escrowRecipient;
@@ -482,6 +512,11 @@
   leaseWith = changes: import ./lease-host.nix (leaseInputs // changes);
   lease = leaseWith {};
   leaseSystems = lease.systems;
+  fullLease =
+    (leaseWith {
+      applications = true;
+      extraModules = appModules;
+    }).systems.v0;
   pairRun = lib.concatStrings (lib.replicate 32 "b");
   pairedWith = changes:
     import ./lease-host.nix ((removeAttrs leaseInputs ["previous"]) // {pairStorageRun = pairRun;} // changes);
@@ -530,7 +565,7 @@
     (rejects "refuses test fixture units: gateway-test-inputs" (app {systemd.services.gateway-test-inputs.script = "true";}))
     (rejects "test-only override" (app {systemd.services.terrace-web.environment.NODE_EXTRA_CA_CERTS = "/etc/ssl/rehearsal.pem";}))
     # Synthetic hostnames and addresses in production mode.
-    (rejects "refuses a synthetic or reserved hostname (web.terrace.invalid)" (app {terrace.production.app.webHostname = lib.mkForce "web.terrace.invalid";}))
+    (rejects "refuses a synthetic or reserved hostname (web.terrace.invalid " (app {terrace.production.app.webHostname = lib.mkForce "web.terrace.invalid";}))
     (rejects "refuses a synthetic or reserved hostname (cms.example.org)" (app {terrace.production.app.cmsHostname = lib.mkForce "cms.example.org";}))
     (rejectsRelay "public IPv4" (relayAs "production" {terrace.production.relay.publicIPv4 = lib.mkForce "10.0.0.8";}))
     # Boot units, gated units and target pulls.
@@ -644,7 +679,32 @@
     (rejects "bootstrap unit is never started at boot" (app {systemd.services.terrace-identity-bootstrap-admin.wantedBy = ["multi-user.target"];}))
     (rejects "bootstrap unit is never started at boot" (app {systemd.services.terrace-identity-bootstrap-admin.serviceConfig.ExecStopPost = lib.mkForce "";}))
     # Capacity and scope.
-    (rejects "with 25 percent headroom the host needs 9216 MiB" (app {terrace.production.memoryMiB = lib.mkForce 8192;}))
+    (rejects "with 25 percent headroom the host needs 18432 MiB" (app {terrace.production.memoryMiB = lib.mkForce 15360;}))
+    (rejects "disk of at least 40 GiB" (app {terrace.production.diskGiB = 20;}))
+    (rejects "with 25 percent headroom the host needs 9216 MiB" (rehearsal {terrace.production.memoryMiB = lib.mkForce 8192;}))
+    # Documenso, Windmill and Vaultwarden: the Nix builds only, inputs and container configuration in memory,
+    # podman without a socket or any other container, loopback listeners.
+    (rejects "only a rehearsal may leave them out" (app {terrace.production.app.applications.enable = false;}))
+    (rejects "Vaultwarden together" (app {terrace.vaultwarden.enable = lib.mkForce false;}))
+    (rejects "never an upstream image" (app {terrace.documenso.runtime = lib.mkForce "upstream";}))
+    (rejects "never an upstream image" (app {terrace.windmill.sourceBuild.enable = lib.mkForce false;}))
+    (rejects "never an upstream image" (app ({pkgs, ...}: {services.vaultwarden.webVaultPackage = lib.mkOverride 10 pkgs.hello;})))
+    (rejects "composed in memory" (app {terrace.windmill.inputsDirectory = lib.mkForce "/var/lib/terrace-windmill-inputs";}))
+    (rejects "keeps container configuration in memory" (app {virtualisation.containers.storage.settings.storage.transient_store = lib.mkForce false;}))
+    (rejects "exactly the Documenso and Windmill containers" (app {virtualisation.oci-containers.containers.rogue.image = "rogue";}))
+    (rejects "no podman API socket" (app {systemd.sockets.podman.wantedBy = lib.mkOverride 10 ["sockets.target"];}))
+    (rejects "firewall must open exactly" (app {networking.firewall.interfaces.podman0.allowedTCPPorts = [5432];}))
+    (rejects "firewall must open exactly" (app {networking.firewall.interfaces.eth0.allowedTCPPorts = [5432];}))
+    (rejects "application listeners" (app {virtualisation.oci-containers.containers.terrace-documenso.ports = ["0.0.0.0:13050:3000"];}))
+    (rejects "application listeners" (app {services.vaultwarden.config.ROCKET_ADDRESS = lib.mkForce "0.0.0.0";}))
+    (rejects "store paths in EnvironmentFile" (app {services.vaultwarden.environmentFile = ["${stub}/other-vaultwarden.env"];}))
+    (rejects "application containers confined" (app {virtualisation.oci-containers.containers.terrace-windmill-worker.privileged = lib.mkForce true;}))
+    (rejects "applications wait for an explicit migration" (app {systemd.services.vaultwarden.unitConfig.ConditionPathExists = lib.mkForce [];}))
+    (rejects "runs no container or VM daemon" (rehearsal {virtualisation.podman.enable = true;}))
+    (rejects "K3s or the demos" (app {
+      options.terrace.demos.enable = lib.mkEnableOption "eval-only";
+      config.terrace.demos.enable = true;
+    }))
     (rejects "does not yet enable K3s" (app {services.k3s.enable = true;}))
     (rejects "per-host hardware module" (app {boot.loader.systemd-boot.enable = lib.mkForce false;}))
     # TLS (docs/tls.md): no plain-HTTP application, no test CA or test trust, port 80 only for the challenge and the redirect.
@@ -792,6 +852,7 @@
       (lib.assertMsg (positive.static == []) "Static-network app violations: ${toString positive.static}")
       (lib.assertMsg (positive.relayRehearsal == []) "Relay (rehearsal addressing) violations: ${toString positive.relayRehearsal}")
       (lib.assertMsg (positive.rehearsal == []) "Rehearsal instance violations: ${toString positive.rehearsal}")
+      (lib.assertMsg (positive.rehearsalApplications == []) "Rehearsal with the applications violations: ${toString positive.rehearsalApplications}")
       (lib.assertMsg (positive.appAcme == []) "Production app with ACME violations: ${toString positive.appAcme}")
       (lib.assertMsg (positive.appOtherAuthority == []) "Production app with another CA violations: ${toString positive.appOtherAuthority}")
       (lib.assertMsg (positive.relayAcmeRehearsal == []) "Relay with ACME (rehearsal addressing) violations: ${toString positive.relayAcmeRehearsal}")
@@ -838,6 +899,8 @@
         && target.sftp.port == leaseInputs.backupPort
         && target.repository == "sftp:tr-app-w-bbbbbbbb@127.0.0.1:repository/app"
         && cfg.environment.etc."terrace/backup/primary-known-hosts".text == "[127.0.0.1]:22433 ${operatorKey}\n") "Paired app install release, backup or safety contract differs")
+      # A lease of the full profile, for a demonstration on a rented server.
+      (lib.assertMsg (violations "app" fullLease == [] && fullLease.config.terrace.production.app.applications.enable) "Full lease host violations: ${toString (violations "app" fullLease)}")
     ]
     [
       # The lease host: V0 to V3 and V5 hold every invariant; V4 breaks exactly one, its failing unit.

@@ -215,7 +215,7 @@ in {
     npmFlags = ["--ignore-scripts"];
     dontNpmBuild = true;
     installPhase = let
-      command = "${pkgs.python3}/bin/python3 -B ${../../../tools/wasm-provenance.py}";
+      command = "${pkgs.python3}/bin/python3 -B ${./wasm-provenance.py}";
     in ''
       mkdir -p "$out"
       ${command} inventory --lock package-lock.json --node-modules node_modules > "$out/inventory.json"

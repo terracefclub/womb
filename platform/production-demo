@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# One demonstration of the full production profile: stand it up from nothing on disposable virtual machines, use every
+# service, back up, update, roll back, destroy, restore, tear down, and leave a receipt. docs/production-demo.md
+#
+#   BUILD_LOCK=/path/to/shared.lock platform/production-demo WEB_ARCHIVE CMS_ARCHIVE TFC_SOURCE RECEIPT_DIRECTORY
+#
+# The machines, their disks and every secret live in the build sandbox and end with it, on success, failure or timeout.
+# RECEIPT_DIRECTORY must not exist. It keeps receipt.json (names, durations and sizes only) and run.log, the build log.
+set -euo pipefail
+[[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'Run the demonstration on the x86_64 Linux builder.' >&2; exit 1; }
+: "${BUILD_LOCK:?set the shared build lock path}"
+[[ $# == 4 && -f $1 && -f $2 && -d $3 && ! -e $4 ]] || { sed -n 2,9p "$0" >&2; exit 2; }
+web_archive=$(realpath "$1") cms_archive=$(realpath "$2") tfc_source=$(realpath "$3")
+# On a builder short of memory the machines freeze and one can die in the middle of a run.
+available=$(($(sed -n 's/^MemAvailable: *\([0-9]*\) kB$/\1/p' /proc/meminfo) / 1048576))
+((available >= 16)) || { echo "production-demo: $available GiB of memory is available, 16 GiB is needed; try again when the builder is quieter." >&2; exit 75; }
+install -d -m 0700 "$4"
+receipts=$(realpath "$4")
+cd "$(dirname "$0")"
+revision=$(git rev-parse HEAD)
+[[ -z $(git status --porcelain) ]] || revision+=-modified
+# Every run is a new build, never a cached result.
+run=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')
+started=$(date +%s)
+# Processes of this run's machines, by the kernel parameter in their command line.
+machines() {
+  local process count=0
+  for process in /proc/[0-9]*; do
+    if tr '\0' ' ' 2>/dev/null <"$process/cmdline" | grep -q "terrace\.demo=$run"; then count=$((count + 1)); fi
+  done
+  echo "$count"
+}
+# Seen while they run, so that finding none afterwards means something.
+(while sleep 20; do if (($(machines))); then touch "$receipts/seen"; fi; done) &
+watcher=$!
+trap 'kill "$watcher" 2>/dev/null || true' EXIT
+code=0
+CHECK_TIMEOUT=${CHECK_TIMEOUT:-14400} CHECK_BUILD_TIMEOUT=${CHECK_BUILD_TIMEOUT:-14400} \
+  ./run-check --impure --file production-demo.nix --argstr runId "$run" --argstr webArchive "$web_archive" --argstr cmsArchive "$cms_archive" \
+  --argstr tfcSource "$tfc_source" 2>&1 >"$receipts/out-path" | tee "$receipts/run.log" >&2 || code=$?
+kill "$watcher" 2>/dev/null || true
+remaining=$(machines)
+seen=false
+if [[ -e $receipts/seen ]]; then seen=true; fi
+# A failed run has no build output; its receipt is the line the scenario printed.
+grep -ao 'PRODUCTION-DEMO {.*}' "$receipts/run.log" | tail -n 1 | cut -d' ' -f2- >"$receipts/scenario.json" || true
+[[ -s $receipts/scenario.json ]] || echo '{"passed": false, "steps": []}' >"$receipts/scenario.json"
+jq --arg revision "$revision" --argjson seconds "$(($(date +%s) - started))" --argjson exit "$code" --argjson remaining "$remaining" --argjson seen "$seen" \
+  '. + {revision: $revision, totalSeconds: $seconds, exit: $exit, machinesSeen: $seen, remaining: $remaining, passed: (.passed and $exit == 0 and $seen and $remaining == 0)}' \
+  "$receipts/scenario.json" >"$receipts/receipt.json"
+rm -f "$receipts/scenario.json" "$receipts/out-path" "$receipts/seen"
+jq '{revision, passed, totalSeconds, remaining, steps: (.steps | length), measured}' "$receipts/receipt.json"
+jq -e .passed "$receipts/receipt.json" >/dev/null

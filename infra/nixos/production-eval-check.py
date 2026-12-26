@@ -42,7 +42,7 @@ def main(chosen):
     if failed:
         return f"production-eval-check: FAILED part(s) {', '.join(map(str, failed))} (rerun one with its number as argument)"
     if not chosen:
-        print(f"PASS: production app, static-network app, Hetzner-hardware app, relay and rehearsal instance (app, relay and rehearsal also with ACME) hold every "
+        print(f"PASS: production app, static-network app, Hetzner-hardware app, relay and rehearsal instance (with and without the applications; app, relay and rehearsal also with ACME) hold every "
               f"invariant; the lease host and its variants V1 to V3, V5 and the release change too, V4 fails only for its broken unit; {rejected} rejected variants")
     return 0
 

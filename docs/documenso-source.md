@@ -220,9 +220,9 @@ Run the refusal tests without any VM, credentials or database.
 direnv exec . python3 -B tests/platform/test_documenso_source_restore.py -v
 ```
 
-The official-image check and production services still use the pinned
-upstream image and digest. `terrace.documenso.runtime = "source"` selects
-this candidate. The default is `upstream`. The recipe evaluates under pure
+The module's default runtime is `upstream`, the pinned published image, which
+the official-image check uses. `terrace.documenso.runtime = "source"` selects
+this build, as the [production profile](production-profile.md#applications) does. The recipe evaluates under pure
 flake evaluation, including its temporary libc substitution (import from
 derivation must stay enabled). The `documenso-*-check.nix` files still need
 `--impure` because they load the platform flake by path.
@@ -292,7 +292,7 @@ No scanner exclusions or advisory overrides were applied.
   applies its early exits to the source and both JavaScript builds. Once a
   collection exceeds its upper bound, parsing stops before visiting elements
   or running outer refinements. Nested diagnostics can therefore differ.
-  The runtime contract runs [eight regression checks](../tests/platform/test_documenso_zod_bounds.cjs)
+  The runtime contract runs [eight regression checks](../platform/documenso/source/checks/test_documenso_zod_bounds.cjs)
   against the actual packaged modules. Unbounded inputs still require caller
   limits. The package keeps its original version and scanner finding.
 - [CVE-2024-9410](https://www.cve.org/CVERecord?id=CVE-2024-9410) concerns
