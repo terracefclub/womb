@@ -109,6 +109,16 @@ Hidden (moderated) content, reports, the record that someone was erased, and aud
 
 ### 1B. Only you can do this
 
+- [ ] **Replace the key of the old hosted Windmill, and the passwords kept there. Do this soon.** This concerns today's live workspace (app.windmill.dev, `terrace-f-club`), not the new platform.
+    - What happened: its encryption key was in this public repository from 2026-02-09. The file is now removed, but it stays in the history and in any copy someone made, so removing it fixes nothing by itself.
+    - What it protects: the workspace's secret variables, and so the passwords and keys its resources point to, are stored locked with this key. The key alone does not sign anyone in; it opens any copy of those locked values. Treat all of them as seen.
+    - You do, in this order:
+        1. Sign in to the workspace as an admin. In **Workspace settings, Git sync**, turn the key off in the list of synced types (or turn the sync off), so the new key is never published again.
+        2. In **Workspace settings, Encryption**, enter a new key of 64 letters and digits (on a Mac this puts one on the clipboard: `LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 64 | pbcopy`), then **Save & Re-encrypt workspace**. Wait for the confirmation. Store the key in your password manager, never in a file in a repository.
+        3. Replace each credential at its source, then update it in **Variables** and **Resources**: the Google service account key (`f/Membership/gdrive_creds`: create a new key in Google Cloud, delete the old one), the GitLab token (`f/Membership/gitlab`: revoke it), the mail password (`u/tristanschrader/smtp`), and the Documenso webhook secret (`f/Membership/documenso_api_key_auth`: change it in Documenso too).
+        4. Look through the Variables and Resources pages and the user tokens for anything else there, and replace it the same way.
+    - Then: check that a signed membership document still reaches the spreadsheet and the accounting email.
+
 - [ ] **1.14 Off-site backup storage.** Needed before any real data.
     - What it is: a rented disk somewhere else that receives a locked (encrypted) copy every night. It holds the website and member-account databases, uploaded files, pending invitations and the private network's keys. The storage company cannot read any of it.
     - Why: if a server is deleted, breaks or is broken into, this copy is all that is left.

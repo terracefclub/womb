@@ -28,7 +28,6 @@ git_sync:
           - user
           - group
           - settings
-          - key
       use_individual_branch: false
 operator_settings:
   audit_logs: true
