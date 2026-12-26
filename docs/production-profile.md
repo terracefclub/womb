@@ -475,7 +475,7 @@ create` made. See [cloud rehearsal](cloud-rehearsal.md#production-lease-host-pre
 ## Verification
 
 - Evaluation check (no builds; builder, shared lock):
-  `nix eval --raw --impure --option builders "" --file infra/nixos/production-eval-check.nix`
+  `BUILD_LOCK=/path/to/shared-heavy.lock infra/nixos/production-eval-check.py`
   (also the Hetzner hardware module and the lease host with its variants)
 - Lease install plan tool (CI): `python3 -B infra/nixos/test_lease_install_plan.py -v`
 - VM proof (builder; the wrapper takes the shared lock itself):
