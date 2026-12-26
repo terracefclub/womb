@@ -19,6 +19,10 @@ in {
       environment.systemPackages = [pkgs.curl pkgs.jq haTest];
       virtualisation.memorySize = 4096;
       virtualisation.cores = 2;
+      # Frigate has hung once while stopping (CI run 51451564177); dump every
+      # thread's Python stack into the journal if a stop times out again.
+      systemd.services.frigate.environment.PYTHONFAULTHANDLER = "1";
+      systemd.services.frigate.serviceConfig.TimeoutStopFailureMode = "abort";
       specialisation.demos-off.configuration.terrace.demos.enable = lib.mkForce false;
       specialisation.ha-only.configuration.terrace.demos.frigate.enable = lib.mkForce false;
       specialisation.frigate-only.configuration.terrace.demos.homeAssistant.enable = lib.mkForce false;
