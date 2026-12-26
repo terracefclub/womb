@@ -49,7 +49,7 @@ def new(head, base):
 class CompareTests(unittest.TestCase):
     def test_added_vulnerable_package_fails(self):
         rows = new(judge([CURL, ZLIB]), judge([CURL]))
-        self.assertEqual(rows, {"web": [("finding", "CVE-2026-0002", "nix", "zlib", "")]})
+        self.assertEqual(rows, {"web": [("finding", "CVE-2026-0002", "nix", "zlib", "1.3")]})
 
     def test_database_update_passes_the_change_and_fails_trunk(self):
         # The same unchanged packages on both sides, one advisory newer.
@@ -59,7 +59,7 @@ class CompareTests(unittest.TestCase):
 
     def test_removing_a_needed_exception_fails(self):
         rows = new(judge([CURL]), judge([CURL], excepted=[CURL]))
-        self.assertEqual(rows, {"web": [("finding", "CVE-2026-0001", "nix", "curl", "")]})
+        self.assertEqual(rows, {"web": [("finding", "CVE-2026-0001", "nix", "curl", "8.0.0")]})
 
     def test_fixing_a_package_but_keeping_its_exception_fails(self):
         rows = new(judge([], excepted=[CURL]), judge([CURL], excepted=[CURL]))
@@ -69,8 +69,16 @@ class CompareTests(unittest.TestCase):
         upgraded = (*CURL[:3], "8.0.1")
         self.assertTrue(new(judge([upgraded], excepted=[CURL]), judge([CURL], excepted=[CURL])))
 
-    def test_upgrade_of_an_already_blocked_package_passes(self):
-        self.assertEqual(new(judge([(*CURL[:3], "8.0.1")]), judge([CURL])), {})
+    def test_swapping_one_blocked_version_for_another_fails(self):
+        for version in ("8.0.1", "7.0.0"):
+            with self.subTest(version=version):
+                self.assertEqual(new(judge([(*CURL[:3], version)]), judge([CURL])),
+                                 {"web": [("finding", "CVE-2026-0001", "nix", "curl", version)]})
+
+    def test_changed_version_is_judged_on_its_own_findings(self):
+        upgraded = (*CURL[:3], "8.0.1")
+        # Its own exception covers it; the base's finding does not.
+        self.assertEqual(new(judge([upgraded], excepted=[upgraded]), judge([CURL])), {})
 
     def test_another_blocked_version_beside_the_old_one_fails(self):
         other = (*CURL[:3], "7.0.0")
@@ -112,7 +120,7 @@ class IssueTests(unittest.TestCase):
         calls = self.track(1, [], judge([CURL]))
         self.assertEqual([call[1] for call in calls], ["list", "create"])
         issue = {"number": 7, "title": ISSUE["TITLE"], "body": calls[1][-1]}
-        self.assertIn("web: finding CVE-2026-0001 curl", issue["body"])
+        self.assertIn("web: finding CVE-2026-0001 curl 8.0.0", issue["body"])
         self.assertEqual([call[1] for call in self.track(1, [issue], judge([CURL]))], ["list", "edit"])
         self.assertEqual([call[1] for call in self.track(1, [issue], judge([CURL, ZLIB]))],
                          ["list", "edit", "comment"])
