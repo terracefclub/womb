@@ -11,6 +11,7 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -24,6 +25,10 @@ TOOLS_PATH = ":".join(sorted({os.path.dirname(BASH), *(os.path.dirname(shutil.wh
 REAL_STAT = shutil.which("stat") or "/bin/stat"
 PROPERTIES = ["User=terrace_cms", "EnvironmentFile=/run/secrets/rendered/terrace-website/cms.env", "ReadWritePaths=/var/lib/a /var/lib/b",
               "Environment=PATH=/nix/store/x/bin:/nix/store/y/bin"]
+
+
+# The script reads the lock it holds through /dev/fd, which names the file itself only on Linux.
+linux_only = unittest.skipUnless(sys.platform == "linux", "needs Linux /dev/fd; CI runs it")
 
 
 class CmsTool(unittest.TestCase):
@@ -80,6 +85,7 @@ class CmsTool(unittest.TestCase):
             self.assertEqual(result.stderr, "Usage: terrace-cms-tool roster-invite|wp-import ARGS...\n")
         self.assertFalse(self.calls.exists())
 
+    @linux_only
     def test_refuses_while_a_migration_runs_and_proceeds_otherwise(self):
         for state in ["active", "activating", "reloading", "deactivating"]:
             result = self.run_tool("wp-import", "dry-run", state=state)
@@ -88,6 +94,7 @@ class CmsTool(unittest.TestCase):
         for state in ["inactive", "failed"]:
             self.assertEqual(self.run_tool("wp-import", "dry-run", state=state).returncode, 0, state)
 
+    @linux_only
     def test_runs_the_tool_in_a_transient_unit_with_the_properties_and_arguments_unchanged(self):
         args = ["apply", "--file", "/var/lib/terrace-cms-operator/roster file.csv", "--confirm-production", "", "--unit=evil", "-p", "User=root", "--", "$(id)", "a\nb"]
         result = self.run_tool("roster-invite", *args)
@@ -100,6 +107,7 @@ class CmsTool(unittest.TestCase):
                                        "--description=Terrace CMS operator tool (roster-invite)"])
         self.assertEqual(options[7:], [item for prop in PROPERTIES for item in ("-p", prop)])
 
+    @linux_only
     def test_the_lock_file_is_owner_only_and_never_replaced(self):
         self.assertEqual(self.run_tool("wp-import", "dry-run").returncode, 0)
         self.assertEqual(self.lock.stat().st_mode & 0o777, 0o600)
@@ -145,6 +153,7 @@ class CmsTool(unittest.TestCase):
                 self.lock.unlink()
         self.assertEqual((target.read_text(), target.stat().st_mode & 0o777), ("keep", 0o644))
 
+    @linux_only
     def test_a_lock_owned_by_another_user_or_swapped_while_opening_is_refused(self):
         self.assertEqual(self.run_tool("wp-import", "dry-run").returncode, 0)
         kept = self.lock.stat().st_ino
@@ -167,6 +176,7 @@ class CmsTool(unittest.TestCase):
         self.assertFalse(self.calls.exists())
         self.assertTrue(self.lock.exists())
 
+    @linux_only
     def test_refuses_while_a_tool_unit_is_active_and_names_it(self):
         units = "terrace-cms-tool-wp-import-1 loaded active running /nix/store/x-run\\nterrace-cms-tool-roster-invite-2 loaded activating start /nix/store/x-run\\n"
         result = self.run_tool("roster-invite", "apply", units=units)
@@ -177,6 +187,7 @@ class CmsTool(unittest.TestCase):
         # Checked before the migration state: a tool unit is reported even while a migration runs.
         self.assertEqual(self.run_tool("roster-invite", "apply", units=units, state="active").returncode, 73)
 
+    @linux_only
     def test_passes_the_tools_exit_status_through(self):
         for status in ["0", "1", "2", "64"]:
             self.assertEqual(self.run_tool("wp-import", "dry-run", status=status).returncode, int(status))

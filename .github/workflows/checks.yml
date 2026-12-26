@@ -17,11 +17,48 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [membership-contract, check-supervision, oci-metadata, documenso-contract, vaultwarden-contract]
+        job: [membership-contract, check-supervision, oci-metadata, documenso-contract, vaultwarden-contract, python-unit]
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
           persist-credentials: false
+      - name: Run the remaining Python unit tests
+        if: matrix.job == 'python-unit'
+        run: |
+          failed=()
+          for test in \
+            infra/cloud/test_preview.py \
+            infra/cloud/test_rehearsal_apply.py \
+            infra/cloud/test_rehearsal_escrow.py \
+            infra/cloud/test_rehearsal_lease.py \
+            infra/cloud/test_rehearsal_lease_driver.py \
+            infra/cloud/test_rehearsal_provider_actions.py \
+            infra/cloud/test_rehearsal_sftp.py \
+            infra/cloud/test_rehearsal_storage_session.py \
+            infra/cloud/test_rehearsal_storage_target.py \
+            infra/nixos/test_rehearsal_services.py \
+            platform/full/test_restore_evidence.py \
+            platform/production/test_terrace_identity_admin.py \
+            platform/rehearsal/test-host.py \
+            platform/rehearsal/test_nix_migration.py \
+            tests/platform/test_bootstrap_identity.py \
+            tests/platform/test_documenso_functional.py \
+            tests/platform/test_documenso_mail_disk.py \
+            tests/platform/test_documenso_signing.py \
+            tests/platform/test_documenso_source_restore.py \
+            tests/platform/test_full_concurrent.py \
+            tests/platform/test_pg_sample.py \
+            tests/platform/test_restore_disk.py \
+            tests/platform/test_tls_check.py \
+            tests/platform/test_vaultwarden_attachments.py \
+            tests/platform/test_vaultwarden_browser.py \
+            tests/platform/test_vaultwarden_migration.py \
+            tests/platform/test_windmill_bindings.py \
+            tests/platform/test_windmill_diagnostics.py
+          do
+            python3 -B "$test" || failed+=("$test")
+          done
+          (( ${#failed[@]} == 0 )) || { printf 'failed: %s\n' "${failed[@]}"; exit 1; }
       - name: Validate the CI adapter
         if: matrix.job == 'check-supervision'
         run: |
@@ -128,4 +165,5 @@ jobs:
             python3 -B "infra/cloud/test_rehearsal_pair_$suite.py" -v
           done
       - name: Run the pinned contract environment
+        if: matrix.job != 'python-unit'
         run: python3 tools/github-ci.py "${{ matrix.job }}"

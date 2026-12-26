@@ -6,6 +6,7 @@
   sopsModule,
 }: let
   lib = pkgs.lib;
+  clean = import ../clean-source.nix;
   names = ["web.terrace.invalid" "cms.terrace.invalid" "identity.terrace.invalid"];
   storageUser = "tr-app-w-aaaa2222";
   fixture = "/run/terrace-pair-app-fixture";
@@ -61,7 +62,7 @@
       nativeBuildInputs = [pkgs.python3];
     } ''
       mkdir "$out"
-      PYTHONPATH=${../../infra/cloud}:${../../infra/nixos} python3 -B - "$out" <<'PY'
+      PYTHONPATH=${clean ../../infra/cloud}:${clean ../../infra/nixos} python3 -B - "$out" <<'PY'
       import json
       from pathlib import Path
       import shlex
@@ -432,7 +433,7 @@ in {
             app.shutdown()
             replacement.succeed(shlex.join(["${importReplacement}", exchange]) + " >/dev/null 2>&1", timeout=120)
         command = ["python3", "-I", "-B", "${./pair-app-probe-restore.py}",
-                   "${../../infra/cloud}", "${../../infra/nixos}", "${evidence}", "${fixture}",
+                   "${clean ../../infra/cloud}", "${clean ../../infra/nixos}", "${evidence}", "${fixture}",
                    "${toString primaryPort}", "${toString replacementRepositoryPort}", str(covered), str(taken)]
         result = replacement.succeed(shlex.join(command), timeout=1070).strip()
         assert re.fullmatch(r"Pair app restored and verified in [0-9]+\.[0-9]s\.", result)
