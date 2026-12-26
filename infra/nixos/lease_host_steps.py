@@ -69,6 +69,9 @@ DEPLOY_TOOL = ROOT / "platform/production/terrace-deploy.sh"
 ISSUER = "https://identity.terrace.invalid/realms/terrace"
 NAMES = ("web.terrace.invalid", "cms.terrace.invalid", "identity.terrace.invalid")
 APPLICATION_NAMES = ("documents.terrace.invalid", "windmill.terrace.invalid", "vault.terrace.invalid")
+# With the reason in the transcript when it fails.
+BACKUP_NOW = ("systemctl start terrace-backup.service || "
+              "{ journalctl -u terrace-backup.service -n 30 --no-pager -o cat; exit 1; }")
 HTTPS_SOCKET = "https/sock"               # under WORK: the near end of the device's HTTPS forward
 SERVICES = ROOT / "platform/production/demo/services.py"
 APPLICATION_UNITS = ("terrace-documenso.service", "vaultwarden.service", "podman-terrace-windmill-server.service",
@@ -1159,7 +1162,7 @@ def step_3_4(d):
     d.root("systemctl start terrace-cms.service terrace-web.service", 600)
     states = d.settled()
     d.root("terrace-backup init primary", 300)
-    backup = d.root("systemctl start terrace-backup.service", 1200)
+    backup = d.root(BACKUP_NOW, 1200)
     d.timings["backup-first"] = round(backup.seconds, 1)
     d.expect(d.root("systemctl show terrace-backup.service -p Result --value", 30).out.strip() == "success",
              "the backup succeeded")
@@ -1268,7 +1271,7 @@ def step_5_2(d):
     d.require_forward()
     # Step 6: quiesce, then the pre-update backup.
     d.quiesce()
-    backup = d.root("systemctl start terrace-backup.service", 1200)
+    backup = d.root(BACKUP_NOW, 1200)
     d.timings["backup-pre-update"] = round(backup.seconds, 1)
     d.expect(d.root("systemctl show terrace-backup.service -p Result --value", 30).out.strip() == "success",
              "the pre-update backup succeeded")
