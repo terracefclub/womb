@@ -25,9 +25,15 @@ case $1 in
     if [[ $query == *count* ]]; then name=${query##*= \\'}; if [[ -e ${name%\\'} ]]; then echo 1; else echo 0; fi
     else read -r _ _ from _ _ to <<<"$query"; mv "$from" "$to"; fi ;;
   pg_restore) input=$(cat); [[ $input != broken ]] || exit 1; echo "$input" >"${input%%:*}" ;;
-  dropdb) rm -f "$3" ;;
+  dropdb) [[ ! -e $ROOT/fail-dropdb ]] || exit 1; rm -f "$3" ;;
 esac
 """
+# While $ROOT/fail-cp exists, every copy ends as on a full disk.
+CP = """#!/usr/bin/env bash
+PATH=/run/current-system/sw/bin:/usr/bin:/bin
+cp "$@"; [[ ! -e $ROOT/fail-cp ]]
+"""
+SNAPSHOT = "0123abcd"
 
 
 class Applications(unittest.TestCase):
@@ -37,7 +43,7 @@ class Applications(unittest.TestCase):
         self.root = Path(temporary.name)
         for name in ["bin", "state"]:
             (self.root / name).mkdir()
-        for name, text in {"systemctl": SYSTEMCTL, "id": "#!/bin/sh\necho 0\n", "flock": '#!/bin/sh\ntest ! -e "$ROOT/locked-$2"\n', "runuser": RUNUSER}.items():
+        for name, text in {"systemctl": SYSTEMCTL, "id": "#!/bin/sh\necho 0\n", "flock": '#!/bin/sh\ntest ! -e "$ROOT/locked-$2"\n', "runuser": RUNUSER, "cp": CP}.items():
             (self.root / "bin" / name).write_text(text)
             (self.root / "bin" / name).chmod(0o755)
         for name in ["adopted", "subjects", "ready"]:
@@ -51,6 +57,9 @@ class Applications(unittest.TestCase):
     def run_tool(self, *arguments):
         environment = {"PATH": f"{self.root}/bin:/run/current-system/sw/bin:/usr/bin:/bin", "ROOT": str(self.root)}
         return subprocess.run(["bash", str(self.script), *arguments], env=environment, capture_output=True, text=True, timeout=60)
+
+    def restore(self, *names):
+        return self.run_tool("restore", "--snapshot", SNAPSHOT, *names)
 
     def touch(self, name):
         (self.root / name).touch()
@@ -120,20 +129,20 @@ class Applications(unittest.TestCase):
             for path, text in [(self.root / "databases" / f"terrace_{name}", "newer"), (self.root / "restore/files/dumps" / f"terrace_{name}.dump", f"terrace_{name}: older")]:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text)
-        (self.root / "restore/reconciliation.txt").write_text("OK\nRECONCILIATION OK\n")
+        (self.root / "restore/reconciliation.txt").write_text(f"restored snapshot {SNAPSHOT} from target primary into /restore/files\nRECONCILIATION OK\n")
 
     def data(self, name, suffix=""):
         return [(self.root / path).read_text().strip().split(": ")[-1] for path in [f"databases/terrace_{name}{suffix}", f"live/{name}{suffix and '.replaced'}/file"]]
 
     def test_restore_puts_back_the_named_application_alone_and_keeps_what_it_replaced(self):
         self.copy_and_live_data()
-        result = self.run_tool("restore", "documenso")
+        result = self.restore("documenso")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.data("documenso"), self.data("documenso", "_replaced"), self.data("windmill")), (["older"] * 2, ["newer"] * 2, ["newer"] * 2))
         self.assertEqual(self.markers(), ["documenso-new"])
         calls = (self.root / "calls").read_text().splitlines()
         self.assertLess(next(i for i, call in enumerate(calls) if call.startswith("stop terrace-documenso.service")), calls.index("start terrace-documenso-migrate.service"))
-        again = self.run_tool("restore", "documenso")
+        again = self.restore("documenso")
         self.assertEqual(again.returncode, 1)
         self.assertIn("terrace_documenso_replaced is left from an earlier restore", again.stderr)
 
@@ -145,21 +154,71 @@ class Applications(unittest.TestCase):
                 self.touch("state/documenso-new")
                 spoil()
                 # The second name is the bad one: the first must not have been touched either.
-                result = self.run_tool("restore", "documenso", "windmill")
+                result = self.restore("documenso", "windmill")
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(message, result.stderr)
                 self.assertEqual((self.data("documenso"), self.markers()), (["newer"] * 2, ["documenso-new"]))
                 self.assertNotIn("stop ", (self.root / "calls").read_text())
                 for name in ["live", "restore", "databases"]:
                     shutil.rmtree(self.root / name)
-        self.assertEqual(self.run_tool("restore").returncode, 2)
+        for arguments in [[], ["documenso"], ["--snapshot", SNAPSHOT], ["--snapshot", "latest", "documenso"]]:
+            self.assertEqual(self.run_tool("restore", *arguments).returncode, 2)
+
+    def test_restore_refuses_the_copy_of_another_snapshot(self):
+        self.copy_and_live_data()
+        for report, held in [("restored snapshot 99887766 from target primary into /restore/files\n", "snapshot 99887766"), ("", "of unknown name")]:
+            (self.root / "restore/reconciliation.txt").write_text(report + "RECONCILIATION OK\n")
+            result = self.restore("documenso")
+            self.assertEqual((result.returncode, self.data("documenso")), (1, ["newer"] * 2))
+            self.assertIn(held, result.stderr)
+
+    def test_a_restore_that_fails_puts_the_present_data_back(self):
+        self.copy_and_live_data()
+        self.touch("fail-cp")
+        result = self.restore("documenso")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("its present data is back in place and it is closed", result.stderr)
+        self.assertEqual((self.data("documenso"), self.markers()), (["newer"] * 2, []))
+        self.assertEqual([path.name for path in (self.root / "live").iterdir() if path.name.startswith("documenso")], ["documenso"])
+        (self.root / "fail-cp").unlink()
+        self.assertEqual(self.restore("documenso").returncode, 0)
+        self.assertEqual(self.data("documenso"), ["older"] * 2)
+
+    def test_a_restore_that_was_cut_off_stays_closed_until_it_is_repeated(self):
+        for database, files in [("terrace_documenso_replaced", "documenso"), ("terrace_documenso_replaced", "documenso.replaced")]:
+            with self.subTest(files):
+                self.copy_and_live_data()
+                self.touch("state/restoring-documenso")
+                (self.root / "databases/terrace_documenso").rename(self.root / "databases" / database)
+                if files != "documenso":
+                    (self.root / "live/documenso").rename(self.root / "live" / files)
+                (self.root / "live/documenso.restoring").mkdir()
+                result = self.run_tool("apply", "documenso", "windmill")
+                self.assertEqual((result.returncode, result.stdout), (1, "windmill: running\n"))
+                self.assertIn("run that restore again", result.stderr)
+                result = self.restore("documenso")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((self.data("documenso"), self.data("documenso", "_replaced")), (["older"] * 2, ["newer"] * 2))
+                self.assertEqual(self.markers(), ["documenso-new", "windmill-new"])
+                self.assertFalse((self.root / "live/documenso.restoring").exists())
+                for name in ["live", "restore", "databases"]:
+                    shutil.rmtree(self.root / name)
+
+    def test_a_restore_that_cannot_be_undone_says_so_and_stays_closed(self):
+        self.copy_and_live_data()
+        (self.root / "restore/files/dumps/terrace_documenso.dump").write_text("broken")
+        self.touch("fail-dropdb")
+        result = self.restore("documenso")
+        self.assertEqual((result.returncode, self.markers()), (1, ["restoring-documenso"]))
+        self.assertIn("could not be undone", result.stderr)
+        self.assertEqual(self.run_tool("apply", "documenso").returncode, 1)
 
     def test_a_copy_that_does_not_load_leaves_the_present_database(self):
         self.copy_and_live_data()
         (self.root / "restore/files/dumps/terrace_documenso.dump").write_text("broken")
-        result = self.run_tool("restore", "documenso")
+        result = self.restore("documenso")
         self.assertEqual(result.returncode, 1)
-        self.assertIn("the previous one is back in place", result.stderr)
+        self.assertIn("its present data is back in place", result.stderr)
         self.assertEqual((self.data("documenso"), self.markers()), (["newer"] * 2, []))
         self.assertNotIn("start terrace-documenso-migrate.service", (self.root / "calls").read_text())
 

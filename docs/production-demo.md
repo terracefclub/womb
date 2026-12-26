@@ -37,7 +37,7 @@ and stay readable in the builder's Nix store until its next garbage collection.
 6. The server starts with the release of each application before the current one, and a signed update brings the current
    ones. Each changes its database; all earlier data is unchanged and every service passes its browser check.
 7. For 30 minutes 40 visitors read every service, a script holding a 400 MB table is always running, one person works in each
-   application and backups follow each other. Memory and disk stay within the profile's limits.
+   application and a backup starts at most seven minutes after the last one ended. Memory and disk stay within the profile's limits.
 8. After a rollback the older releases refuse the newer databases and change nothing. The backup from before the update, put
    back on the same server, brings the older releases and their data back.
 9. No secret delivered to the server is in a file, in a log or in the arguments of a running process, nor on the raw disk.

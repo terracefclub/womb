@@ -143,7 +143,7 @@ def health(label):
 def restore_in_place(snapshot):
     """Each application's data as it was in SNAPSHOT; what was there is set aside."""
     app.succeed(f"umask 077; terrace-backup-restore --target primary --snapshot {snapshot} --dest {RESTORE} >/var/tmp/restore.log 2>&1", timeout=1800)
-    code, out = app.execute("terrace-applications restore documenso vaultwarden windmill 2>&1", timeout=1800)
+    code, out = app.execute(f"terrace-applications restore --snapshot {snapshot} documenso vaultwarden windmill 2>&1", timeout=1800)
     assert code == 0, f"terrace-applications restore: exit {code}: {out.strip()[-600:]}"
 
 
@@ -201,5 +201,6 @@ def busy():
         assert work_ended(name) == 0, f"{name} under load: {log[-600:]}"
         load["browserRounds"][name] = log.count(" passed.")
     assert load["requests"] > 200 * LOAD_MINUTES and sum(load["failures"].values()) <= load["requests"] // 100, f"synthetic visitors: {load}"
-    assert load["jobs"]["succeeded"] >= LOAD_MINUTES and not load["jobs"]["failed"], f"large scripts: {load}"
+    jobs = load["jobs"]
+    assert jobs["succeeded"] >= LOAD_MINUTES and not jobs["failed"] and not jobs["unfinished"] and jobs["refused"] * 100 <= jobs["succeeded"], f"large scripts: {load}"
     return load

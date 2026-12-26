@@ -253,9 +253,15 @@ older one on it: each release checks the database's list of migrations before an
 application starts. Put the applications back to the backup taken before the update, on the same server:
 
 ```sh
-sudo terrace-backup-restore --target primary --snapshot ID --dest /var/lib/terrace-restore
-sudo terrace-applications restore documenso windmill vaultwarden   # or only the one that needs it
+sudo rm -rf /var/lib/terrace-restore   # only if an older copy is there; terrace-backup-restore refuses to overwrite it
+sudo terrace-backup-restore --target primary --snapshot ID --dest /var/lib/terrace-restore &&
+  sudo terrace-applications restore --snapshot ID documenso windmill vaultwarden   # or only the one that needs it
 ```
+
+ID is the snapshot's full or short number as `terrace-backup restic primary snapshots` shows it, the same in both commands; `restore` refuses
+a copy of any other snapshot. A restore that fails puts the present data back and leaves the application closed until
+`terrace-applications apply NAME`. One that was cut off, for example by a power failure, keeps it closed until the
+same `restore` is run again.
 
 What people did in those applications after that backup is not in it. It is not deleted: the newer database stays as
 `terrace_NAME_replaced` and the newer files as `PATH.replaced`. Once everybody has checked the result, remove them, and
