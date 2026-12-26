@@ -510,7 +510,7 @@ def require_restore_fields(backup):
     if (not isinstance(pvc, dict) or set(pvc) != {"nodeUid", "volume"}
             or not isinstance(pvc["nodeUid"], str) or not re.fullmatch(uid, pvc["nodeUid"])
             or not isinstance(pvc["volume"], str) or not re.fullmatch(r"pvc-[a-f0-9-]{36}", pvc["volume"])
-            or type(backup.get("protocolAssertions")) is not int or backup["protocolAssertions"] != 198):
+            or type(backup.get("protocolAssertions")) is not int or backup["protocolAssertions"] != 200):
         raise Rejected("original volume or protocol witness rejected")
     replicas = backup.get("replicas")
     if not isinstance(replicas, list) or len(replicas) > 32:
