@@ -117,12 +117,14 @@ nixpkgs branches above had a fix on this date (`master` 537c71e, `staging-next`
 ### The two unpatched copies, checked 2026-12-25
 
 No update or rebuild removes them yet. The newest SQLite release, 3.55.0, is
-inside the affected range.
+inside the affected range. These are the copies in what this repository builds.
+Production still runs the official Windmill image, whose SQLite copies were not
+inspected.
 
 | Copy | Why it cannot be patched here | Is the flaw reachable? |
 | --- | --- | --- |
 | Headscale, `modernc.org/sqlite` v1.52.0 | SQLite translated from C into Go. The newest module, v1.64.0 (2026-12-01), predates any fixed SQLite release, and hand patching the translated code could not be reviewed against the upstream commits. | No path found. Headscale 0.29.8's source creates no FTS virtual table (no `fts4`, `fts5` or `virtual table` in its Go or SQL files), runs only its own queries and opens only its own database. Reaching the code means first replacing that database, which already takes control of the service account. |
-| Bun inside the Windmill image | nixpkgs ships Bun's release binary with SQLite linked in. Building Bun from source (JavaScriptCore, Zig) is not part of this repository, and Bun 1.5.0 (2026-12-18) also predates a fixed SQLite release. | Only through a Windmill script that uses `bun:sqlite` or `node:sqlite`. No script or check in this repository does. A script's author can already run any code in the worker, so the added risk is a script that opens a database file from an untrusted source and queries an FTS5 table in it. |
+| Bun inside the source-built Windmill image (a candidate, not yet deployed) | nixpkgs ships Bun's release binary with SQLite linked in. Building Bun from source (JavaScriptCore, Zig) is not part of this repository, and Bun 1.5.0 (2026-12-18) also predates a fixed SQLite release. | Bun's copy is reached only through a Windmill script that uses `bun:sqlite` or `node:sqlite` (a script that brings its own SQLite is its author's to patch). No script or check in this repository does. A script's author can already run any code in the worker, so the added risk is a script that opens a database file from an untrusted source and queries an FTS5 table in it. |
 
 Until a fixed release exists: do not let Windmill scripts open SQLite files from
 outside the organisation. Recheck both when Headscale or Bun is next updated, or
