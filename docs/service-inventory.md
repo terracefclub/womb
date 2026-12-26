@@ -111,11 +111,17 @@ the host monitor), the production profile evaluation and the build tool tests.
 It scans every deployed service closure on every pull request, on pushes to
 `trunk`, weekly and on demand.
 
-A pull request fails only for what it introduces: services that fail are scanned
+A pull request fails only for what it introduces. It scans only the services whose
+closure inputs or exception file differ from its base, because an unchanged closure
+under the same database cannot differ; a change to the scan tooling, the platform
+lock or `platform/security-fixes` scans them all. Inputs are compared by each
+service's store path before security rewrites, which evaluates without building.
+The scans of `trunk` cover every service. Services that fail are scanned
 again at its base with the same database, and a Critical or High finding (or an
 exception that no longer matches) that blocks the base too is left to trunk.
-Findings are matched by advisory and package, so another version of an already
-blocked package is not new, while a version that outgrows its exception is. Every
+Findings are matched by advisory, package and version: a change that brings in
+another version of a blocked package needs that version fixed or excepted, even
+when the advisory already blocked the old one. Every
 day `.github/workflows/trunk-scan.yml` scans `trunk` itself; when it fails, the
 run fails and opens or updates the one issue titled "Trunk vulnerability scan is
 failing", and a passing run closes it. To exercise that path without a finding,

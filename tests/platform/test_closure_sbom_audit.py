@@ -177,6 +177,29 @@ else:
                             self.assertEqual(audit["scan"](args), 1)
         return out, commands
 
+    def test_a_shared_database_directory_imports_each_pin_once(self):
+        archive = self.work / "db.tar.zst"
+        imports = []
+
+        def execute(command, env, work, output=None, timeout=180):
+            imports.append(env["GRYPE_DB_CACHE_DIR"])
+
+        def load(content, pin=None):
+            archive.write_bytes(content)
+            args = argparse.Namespace(db_archive=archive, db_sha256=sha(pin or content),
+                                      db_dir=self.work / ".scan-db")
+            audit["import_database"](args, Path(TOOLS), {}, self.work)
+
+        with patch.dict(audit["import_database"].__globals__, {"run": execute}):
+            load(b"first database")
+            load(b"first database")
+            self.assertEqual(imports, [str(self.work / ".scan-db" / "db")])
+            load(b"second database")
+            self.assertEqual(len(imports), 2)
+            # The archive is still checked against its pin when nothing is imported.
+            with self.assertRaises(ValueError):
+                load(b"tampered", pin=b"second database")
+
     def test_complete_run_binds_reports_and_counts_archive_separately(self):
         out, commands = self.staged_scan()
         receipt = json.loads((out / "summary.json").read_text())
