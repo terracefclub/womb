@@ -493,7 +493,7 @@
   previousPin = builtins.fromJSON (builtins.readFile ../../platform/production/deploy-previous-release.json);
   spareKey = "terrace-eval-spare-1:" + lib.concatStrings (lib.replicate 43 "B") + "=";
   leaseInputs = {
-    inherit extraModules;
+    extraModules = appModules;
     disk = "/dev/sda";
     operatorKeys = ["${operatorKey} eval-only"];
     inherit escrowRecipient;
