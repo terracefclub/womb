@@ -18,7 +18,7 @@
   };
   fixture = import ../full/fixture-package.nix {inherit pkgs contract;};
   roster = import ../windmill-functional/roster-package.nix {inherit pkgs;};
-  official = import ../vaultwarden/release.nix {inherit pkgs;};
+  officialWebVault = import ../vaultwarden/upstream-webvault.nix {inherit pkgs;};
   python = pkgs.python3.withPackages (ps: [ps.playwright]);
   browser = name: program:
     pkgs.writeShellScriptBin "migration-${name}-browser" ''
@@ -125,6 +125,12 @@ in {
           };
         };
       };
+      terrace.vaultwarden.release =
+        import ../vaultwarden/release.nix {inherit pkgs;}
+        // {
+          migrations = 48;
+          webvault = officialWebVault;
+        };
       systemd = {
         # A blank or replacement guest starts no writer before its restore.
         services =
@@ -247,7 +253,7 @@ in {
           "official": {
               "documenso": "${(lib.importJSON ../documenso/image.json).imageName}:${(lib.importJSON ../documenso/image.json).version}",
               "windmill": "${(lib.importJSON ../windmill/release.json).imageName}:${(lib.importJSON ../windmill/release.json).version}",
-              "webVault": "${official.webvault}/share/vaultwarden/vault/index.html",
+              "webVault": "${officialWebVault}/share/vaultwarden/vault/index.html",
               "windmillArchive": "${nodes.apps.virtualisation.oci-containers.containers.terrace-windmill-server.imageFile}",
           },
           "candidate": {
@@ -257,8 +263,14 @@ in {
               "windmillArchive": "${candidates.windmill}",
           },
       }
+      CANDIDATES = json.loads(${builtins.toJSON (builtins.toJSON {
+        documenso = ["${candidates.documenso.imageFile}"];
+        windmill = ["${candidates.windmill}"];
+        vaultwarden = ["${candidates.webVault}"];
+      })})
       DOCUMENSO_CANDIDATE = "nix:${candidates.documenso.imageFile}"
     ''
     + import ../test-trust.nix {inherit pkgs;}
+    + builtins.readFile ./retained.py
     + builtins.readFile ./scenario.py;
 }

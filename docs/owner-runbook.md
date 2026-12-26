@@ -1193,6 +1193,47 @@ Everything in this subsection is PROVEN IN VM REHEARSAL on synthetic data (Womb 
     7. To keep a sandbox running for each pull request: follow `docs/website-environments.md`, "A hosted sandbox machine" (a key pair for the website's CI, a protected GitHub environment that holds it, three repository variables). Until then each pull request is checked inside CI.
     8. The public launch itself (moving visitors from the current site) stays in Part 8 and needs its own decision.
 
+### 6F. Moving Vaultwarden, Documenso and Windmill to the Nix builds
+
+You approved this on condition that the cloud rehearsal passes first, then one service at a time. Design, limits and exit codes: `docs/nix-promotion.md`. Status of every step here: TESTED IN CODE ONLY, except where a step says otherwise. The VM test (`platform/nix-promotion-check`) has not completed yet. No real host has been promoted.
+
+- [ ] **6.38 Get ready, on a day before the first move.**
+    1. **The host must already run these services from this repository, with the official builds.** Status: NOT YET BUILT. The production profile refuses to enable the three services today, and what the current server runs has not been verified. Until this preparatory deployment is done and reviewed, the command below refuses to start. Ask Claude to prepare it.
+    2. Make one ordinary test account in Keycloak with a password and no second step. Approve it in all three services and add it to one Documenso team. Put its details in the file that `docs/nix-promotion.md` describes. Claude must not see the password.
+    3. Ask Claude to build the three systems, copy them to the host and write the evidence file from the finished cloud rehearsal and fresh vulnerability scans.
+    4. Choose a quiet hour and tell people that the service will be closed for a while. Documents, passwords and jobs written before it closes are kept.
+- [ ] **6.39 Move one service.** Do Vaultwarden first, then Documenso, then Windmill. Wait at least a day between them. SYSTEM is the path Claude gives you for that step.
+    1. Connect to the host and look first. This changes nothing:
+
+        ```sh
+        sudo terrace-promote vaultwarden --system SYSTEM --evidence evidence.json --dry-run
+        ```
+
+        You see one line per check, `PASS` or `REFUSE`, then the plan. Go on only if the end says `Every check passed. Nothing was changed.`
+    2. Run it for real:
+
+        ```sh
+        sudo terrace-promote vaultwarden --system SYSTEM --evidence evidence.json
+        ```
+
+        You see each step as it happens: the service closes, the snapshot, the switch, the checks, and `PROMOTED`. Visitors get an error page (503) for that service meanwhile. The other two stay open. Closing your laptop does not stop it; `sudo terrace-promote status` shows where it is.
+    3. Open the site from your own computer and sign in with your own account. The command cannot check the public address from outside, your second step or email.
+    4. For Documenso, use `documenso` in both commands with its own SYSTEM.
+    5. For Windmill, first run `sudo terrace-promote bindings --system SYSTEM`. It counts the people whose sign-in will be tied to their identity account and prints a code. If the count is what you expect, add `--bindings CODE` to both commands. Everyone may have to sign in to Windmill again. If the dry run says that jobs are due, first turn off the schedules whose work must not happen twice, such as sending email, and turn them on again afterwards.
+
+    | Service | Whole command | Closed to people |
+    | --- | --- | --- |
+    | all | not measured yet | not measured yet |
+
+    These times are from the virtual machine with very little data. Yours will be longer, because the snapshot and the copy grow with the data. After 60 minutes closed, the command goes back by itself.
+- [ ] **6.40 Stop it, or understand that it went back.**
+    - To stop: `sudo terrace-promote abort` in a second connection. It ends the current step within seconds, then goes back. Ctrl-C only stops the display.
+    - `ROLLED BACK` with the reason means: the official service is running again, with exactly the data from the moment it closed, it passed the same checks and it is open. Nothing people wrote is lost. For Windmill, everyone signs in again, personal API tokens must be made again, and jobs that ran while it was closed can run a second time. Nothing is urgent; give Claude the reason line.
+    - If the host restarts or the command is killed, the service stays closed on purpose. Run `sudo terrace-promote recover`. It puts the official service back, or finishes if every check had already passed.
+    - If it says `NOT FINISHED`, the service stays closed and its data is safe: the message says whether that is the untouched original or the off-site snapshot. Run `sudo terrace-promote recover` again, and ask Claude if it repeats. Do not start the service by hand.
+    - After `PROMOTED` there is no automatic way back. Keep the snapshot named in the receipt until you are satisfied, about a week. Removing it: `docs/nix-promotion.md`, "Rollback".
+    - What the virtual machine could not show (real data size, everyone's real sessions, public DNS, a reboot into the new system) is listed in `docs/nix-promotion.md`, "What only production can show".
+
 ## Part 7. Backups and recovery
 
 ### What is backed up

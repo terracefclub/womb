@@ -48,7 +48,8 @@ Enable them individually after measuring the combined stack and wiring
 production secrets, OIDC, backup ownership and application-level restore checks.
 [Production prerequisites](production-profile.md#decisions-waiting-on-the-owner),
 [all-services coverage](full-rehearsal.md#all-services-composition),
-[official-to-Nix migration, recovery and rollback](nix-migration-rehearsal.md).
+[official-to-Nix migration, recovery and rollback](nix-migration-rehearsal.md),
+[promotion command](nix-promotion.md).
 
 ## What has run
 

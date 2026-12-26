@@ -1,0 +1,214 @@
+# Promote a service from the official artifact to the Nix build
+
+`terrace-promote` moves one service on a running host: Vaultwarden, Documenso or
+Windmill. It takes a snapshot first, checks the result and puts the official
+service and its data back if anything is wrong. The
+[migration rehearsal](nix-migration-rehearsal.md) proves the artifacts. This
+command applies that move to a host that people use.
+
+It has only run on virtual machines with synthetic data. No production host has
+been promoted.
+
+## What must be true of the host first
+
+The command works on a host that runs the modules in this repository:
+`terrace.windmill`, `terrace.documenso` or `terrace.vaultwarden`, with
+`terrace.identity`, an enabled `terrace.backup` target and
+`terrace.promotion.enable = true`. Enabling the last one installs the command and
+its gates. It restarts the three services and nginx once and changes no artifact.
+
+**No such production host is recorded here.** The production profile
+(`platform/production/base.nix`) refuses to enable these three services, and
+[the inventory](service-inventory.md) lists what the existing server runs as
+unverified. On any other host the command refuses, because the system has no
+promotion manifest. So before the first promotion, the services must run from
+these modules with the official artifacts. That is a separate deployment with
+its own review.
+
+Two inputs stay outside Git:
+
+- **A test account.** An ordinary Keycloak account with a password and no second
+  step, approved in all three services and a member of one Documenso team. Put
+  `{"username": ..., "password": ..., "email": ...}` in
+  `/var/lib/terrace-promotion-inputs/account.json`, owned by root with mode 0400.
+- **The evidence file.** Written on the build machine by
+  `tools/nix-promotion-evidence` from the completed cloud rehearsal and fresh
+  release gate results.
+
+## Systems
+
+Build three systems, each with one more service changed:
+
+| Step | Setting added to the previous system |
+| --- | --- |
+| 1. Vaultwarden | `terrace.vaultwarden.release` back at its default, which has the source-built web vault |
+| 2. Documenso | `terrace.documenso.runtime = "source"` |
+| 3. Windmill | `terrace.windmill.sourceBuild.enable = true` |
+
+Windmill goes last because its database cannot go back without the snapshot. Copy
+each system to the host with the deploy path. Do not activate it. The command does.
+
+`terrace-production activate` is not used for this: it switches a whole system and
+does not restore a service's data.
+
+## Evidence
+
+On the build machine, with the run directory of the completed cloud rehearsal:
+
+```sh
+tools/source-image-scan-ci documenso "$scans/documenso" >documenso-gate.json
+tools/source-image-scan-ci windmill "$scans/windmill" >windmill-gate.json
+tools/service-scan-ci "$scans/services" vaultwarden
+tools/nix-promotion-evidence --rehearsal "$run" \
+  --documenso-gate documenso-gate.json --windmill-gate windmill-gate.json \
+  --service-scan "$scans/services/report/services.json" --output evidence.json
+```
+
+A rehearsal records the artifacts it used. One from before that change recorded
+none, so name its revision with `--rehearsed-checkout DIR`, a clean checkout. The
+artifacts are then rebuilt from it.
+
+If the artifacts change after the rehearsal, for example with a security update,
+the command refuses them. Rehearse again.
+
+## Commands
+
+```sh
+terrace-promote vaultwarden --system SYSTEM --evidence evidence.json --dry-run
+terrace-promote vaultwarden --system SYSTEM --evidence evidence.json
+terrace-promote bindings --system SYSTEM      # Windmill only, before its dry run
+terrace-promote windmill --system SYSTEM --evidence evidence.json --bindings SHA256
+terrace-promote status
+terrace-promote abort
+terrace-promote recover
+```
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Promoted, or the dry run passed |
+| 1 | Refused before any change, or rolled back. The official service runs |
+| 2 | Not finished. The service is closed, unless the message says that only tidying up is left. Run `terrace-promote recover` |
+| 3 | An earlier interrupted attempt is settled. Nothing new was started |
+| 4 | You stopped watching. The promotion continues |
+
+The work runs in its own systemd unit, so a dropped connection does not stop it.
+
+## What it checks first
+
+All of these only read. Any refusal stops the command.
+
+| Check | Refuses when |
+| --- | --- |
+| Nothing else is running | a backup, deployment or earlier attempt is active or unfinished |
+| System | the running system is not the boot default, or the new one is for another host, has another kernel, or changes anything else in `/etc`, a unit of another service, users, or the gateway of another site. New commands in the system path are not compared |
+| Service | the official service is not running, or its data directory is a link or a mount |
+| Artifact | its path or content hash is not the one in the evidence, or that rehearsal did not finish against a cloud host |
+| Release gate | the result failed, is older than 7 days, or judged another image file. For Vaultwarden the scan covers the server, which does not change. It does not cover the static web vault, and the host cannot match the scan to its own server |
+| Backup | `terrace-backup age` is not clean, or no verification has passed |
+| Disk space | less than the copies need plus 5 GiB |
+| Sign-in | the test account file, identity provider or a certificate is not usable, or a certificate expires within 7 days |
+| Alerts | one monitoring cycle, with no memory and no delivery, would report anything |
+| Windmill | a stored Python 3.13 version, a script, flow or app locked to it, or sign-in bindings that nobody reviewed. Jobs due while it would be closed are shown as a note |
+
+## What it does
+
+1. Signs in on the official service and writes one test record. If this fails,
+   nothing starts.
+2. Loads the new image while the old service answers.
+3. Pauses the regular backups. Closes the service: nginx answers 503 to everyone
+   but this command, including other programs on the host. A second gate stops the
+   units from starting, until the command starts them itself. Both survive a reboot.
+   For Windmill it first waits up to 10 minutes, still open, until no job runs.
+   A job that starts just then gets one more minute before it is cut off.
+4. Takes an encrypted off-site snapshot, tags it `rollback-hold`, restores it
+   next to the live data, requires `RECONCILIATION OK` and a time after the
+   closing. A rollback uses the restored copy, so it needs no network, unless a
+   power loss damaged the copy. Then it fetches the snapshot again.
+5. Switches with `switch-to-configuration test`. The official system stays the
+   boot default.
+6. Runs the service's own migration units, and for Windmill approves the reviewed
+   bindings. This ends sessions of people without an earlier binding.
+7. Compares stored data with digests taken before the snapshot, using the
+   [rehearsal's list](../platform/nix-migration/retained.py). Checks which program
+   runs, signs in through Keycloak, writes and reads one test record, runs
+   `terrace.promotion.extraChecks`, and asks monitoring again.
+8. Makes the new system the boot default, opens the service, deletes the restored
+   copy and writes a receipt in `/var/lib/terrace-promotion/receipts/`.
+
+The test record is a folder in Documenso and Vaultwarden, deleted again, and a
+worker job in Windmill, which stays in its history.
+
+Monitoring reports the closed service while it is closed. Expect that alert.
+
+## Rollback
+
+A failed check, `terrace-promote abort`, or 60 minutes after closing
+(`terrace.promotion.deadlineMinutes`) starts it:
+
+1. Close and stop the service. The official system starts at boot again.
+2. Rename the current database, restore the snapshot's, and replace the state
+   directories. Compare the digests again.
+3. Switch back to the official system.
+4. For Windmill, remove the binding approval and run
+   `terrace-windmill-end-sessions`. The snapshot holds sessions that were ended
+   later, and none may come back. Everyone signs in again, and personal API tokens
+   must be made again.
+5. Start the official service, repeat the checks, and only then open it. An alert
+   about something else, such as the backup that failed, is shown and recorded and
+   does not keep the service closed.
+
+The service was closed from before the snapshot, so nothing a person wrote is lost.
+
+**Windmill jobs can run twice.** The new worker runs whatever is due while the
+service is closed, and the restored queue holds those jobs again. The dry run says
+how many are due. Turn off schedules whose work must not happen twice, such as
+sending email, before you start.
+
+An interrupted run leaves a journal. The same command, or `recover`, reads it and
+rolls back, unless every check had already passed. Then it finishes. Each rollback
+step can repeat. If the rollback itself fails, the service stays closed, the
+snapshot stays off-site and `recover` tries again. After a kill the regular backups
+of the whole host stay paused until `recover` or a restart, so do not leave it.
+
+After a success there is no automatic way back, because people write new data. To
+return later, restore the held snapshot by hand as the rehearsal does, and accept
+the loss of newer Windmill data. The receipt names the snapshot. When you no
+longer need it:
+
+```sh
+terrace-backup restic TARGET tag --remove rollback-hold SNAPSHOT_ID
+```
+
+## What only production can show
+
+| Not proven | How the command detects or bounds it |
+| --- | --- |
+| Time with the real amount of data | Shows how long the last backup took. The limit ends in a rollback. The rollback's own steps have separate, longer limits |
+| Disk use with real data | Computed from the real database and file sizes before it starts |
+| Windmill's migration on real scripts and history | Stored people, scripts, secrets and job results are compared. A failure restores the snapshot. Whether each real workflow still gives the right result needs a person |
+| Real people's sessions | Documenso and Vaultwarden sessions are not touched. Windmill's end, by design. Only the test account's sign-in is checked |
+| Two-step sign-in, passkeys and real email | Not checked. The test account has no second step |
+| Public DNS and the network path | Checks go through the host's own nginx with the public name and certificate. Public DNS is shown as a note, not judged. Open each site from outside afterwards |
+| Real certificates | Verified and required to last 7 more days |
+| The boot loader | The new boot entry is written, but the virtual machine has none to install, so no test has rebooted into a promoted system |
+| Memory and speed under real load | Not checked. Watch the host for the first day |
+| Alerts reaching a person | No destination is chosen yet. The command asks the monitoring rules and delivers nothing |
+
+## Test
+
+```sh
+BUILD_LOCK=/absolute/lock CHECK_TIMEOUT=10800 CHECK_BUILD_TIMEOUT=10800 \
+  platform/nix-promotion-check TFC_SOURCE
+python3 -B tests/platform/test_nix_promotion.py
+```
+
+`platform/nix-promotion-check` needs the Linux builder with KVM. It starts the
+official services on one guest and a backup target on another. Then, for each
+service, it interrupts a promotion, forces a failure after the new build has
+stored data, checks that this data is gone, and promotes. It loses the whole
+machine without warning in the Vaultwarden interruption, kills the command in the
+other two, and uses `abort` once. It also makes the backup fail after closing, and
+makes a rollback fail once before `recover` finishes it.
+
+Only the unit tests cover the time limit, a failed migration, a damaged local copy
+and waiting for running jobs.
