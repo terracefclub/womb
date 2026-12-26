@@ -265,5 +265,6 @@ in {
   in
     lib.concatStrings (lib.mapAttrsToList (name: value: "${name} = ${builtins.toJSON value}\n") settings)
     + "CLOSURE_MIB = int(open('${closure}/total-nar-size').read()) // 1024 // 1024\n"
+    + builtins.readFile ./services.py
     + builtins.readFile ./scenario.py;
 }
