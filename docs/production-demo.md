@@ -12,7 +12,7 @@ On the x86-64 Linux builder, from a clean checkout, with the website release tha
 BUILD_LOCK=$HOME/.falcon-heavy.lock platform/production-demo WEB_ARCHIVE CMS_ARCHIVE TFC_SOURCE RECEIPT_DIRECTORY
 ```
 
-It needs 26 GiB of free memory, ten processor threads and 60 GB of free disk while it runs. It costs nothing on Terrace's
+It needs 28 GiB of available memory (it refuses to start with less), ten processor threads and 60 GB of free disk while it runs. It costs nothing on Terrace's
 builder. Each run is new, never a cached result. It exits zero only when every step passed and
 no process of its machines, which the command watched while they ran, remains. `RECEIPT_DIRECTORY/receipt.json` records the revision, each step with its
 duration, the memory and disk measurement, and what remained; it holds no
@@ -35,7 +35,7 @@ and stay readable in the builder's Nix store until its next garbage collection.
 6. A signed update to another build of each application, and the rollback, keep all data.
 7. No secret delivered to the server is in a file, in a log or in the arguments of a running process, nor on the raw disk.
    Left out: the database's files, the Nix store, and on the raw disk the sign-in secrets Keycloak keeps in its database.
-8. The server and its disk are destroyed. An empty replacement with a new key restores the backup: every record is unchanged, everybody signs
+8. The server and its disk are destroyed. An empty replacement with a new key restores the backup: the checked records are unchanged, everybody signs
    in again, the signed document and the password item open, and Windmill runs a new Python script.
 
 ## Size
