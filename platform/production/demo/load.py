@@ -4,6 +4,7 @@
 
 Prints one JSON object: requests, failures by service, and the 95th percentile of the response time. GET only.
 """
+import http.client
 import json
 import ssl
 import sys
@@ -33,7 +34,7 @@ def visit(context, stop, seconds, failures, lock):
                     response.read()
             except urllib.error.HTTPError as error:
                 problem = str(error.code)
-            except OSError as error:
+            except (OSError, http.client.HTTPException) as error:
                 problem = type(error).__name__
             with lock:
                 seconds.append(time.monotonic() - started)

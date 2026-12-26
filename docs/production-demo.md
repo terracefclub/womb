@@ -18,8 +18,10 @@ no process of its machines, which the command watched while they ran, remains. `
 duration, the memory and disk measurement, and what remained; it holds no
 secret. `run.log` is the machines' build and console log.
 
-The machines, their disks and all secrets exist only inside the build sandbox, which has no network and ends with the run,
-also after a failure or a timeout: Nix ends every process of the build and deletes its directory.
+The machines, their disks and the server's generated secrets exist only inside the build sandbox, which has no network and
+ends with the run, also after a failure or a timeout: Nix ends every process of the build and deletes its directory. The
+run's own test keys (certificate authority, operator, escrow and deploy keys) are made for that run alone, open nothing else,
+and stay readable in the builder's Nix store until its next garbage collection.
 
 ## What a run proves
 
@@ -31,8 +33,10 @@ also after a failure or a timeout: Nix ends every process of the build and delet
    scripts run, including Python 3.12; a password item and its attachment are stored and read back.
 5. Memory and disk stay within the profile's limits while 20 visitors read every service, people work and a backup runs.
 6. A signed update to another build of each application, and the rollback, keep all data.
-7. No generated secret is in a file, on the raw disk, in a log or in a process argument.
-8. The server and its disk are destroyed. An empty replacement with a new key restores the backup, and step 4 passes again.
+7. No secret delivered to the server is in a file, in a log or in the arguments of a running process, nor on the raw disk.
+   Left out: the database's files, the Nix store, and on the raw disk the sign-in secrets Keycloak keeps in its database.
+8. The server and its disk are destroyed. An empty replacement with a new key restores the backup: every record is unchanged, everybody signs
+   in again, the signed document and the password item open, and Windmill runs a new Python script.
 
 ## Size
 
