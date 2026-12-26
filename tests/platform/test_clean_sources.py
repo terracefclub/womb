@@ -63,7 +63,8 @@ class CleanSources(unittest.TestCase):
             plain = 'toString (builtins.path { path = ./tree; name = "tree"; })'
             clean = store_path(filtered, work)
             self.assertEqual(clean, store_path(plain, work))
-            for planted in ("__pycache__/kept.pyc", "node_modules/planted.js", "result-planted"):
+            for planted in ("__pycache__/kept.pyc", "node_modules/planted.js", "result-planted", ".env", ".env.local",
+                            ".pulumi/state.json", "Pulumi.production.yaml"):
                 (work / "tree" / planted).parent.mkdir(exist_ok=True)
                 (work / "tree" / planted).write_text("planted")
             self.assertEqual(store_path(filtered, work), clean)
