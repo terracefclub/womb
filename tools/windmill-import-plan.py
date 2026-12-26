@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Turn a hosted Windmill workspace export into a reviewed import plan for Terrace's Windmill. docs/hosted-import.md
 
-    tools/windmill-import-plan.py EXPORT.tar PLAN_DIRECTORY
+    tools/windmill-import-plan.py EXPORT.tar PLAN_DIRECTORY [--accept ITEM_PATH ...]
 
 Reads the archive without unpacking it, contacts nothing and writes two new files: `import.json`, the API calls in
 order, and `report.json`, names only. A secret variable, and whatever is named or shaped like a credential, is emptied and
-listed for a person to enter again; script code is copied as it is. Schedules arrive switched off, and anything that receives events from outside is left out.
+listed for a person to enter again. Code and sentences are searched too: a script or flow whose code seems to hold a
+credential is withheld and listed by line, never quoted; `--accept` plans it once a person has read it. Schedules arrive
+switched off, and anything that receives events from outside is left out.
 """
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -26,6 +29,21 @@ SECRET_VALUE = re.compile(r"PRIVATE KEY-----|://[^\s@]+@|\b(Bearer|Basic) \S{6}|
 DESCRIPTIVE = {"type", "expr", "description", "title", "format", "originalType", "order", "required", "concurrency_key", "custom_concurrency_key", "debounce_key"}  # what a form or a flow says about a field
 REFERENCE = re.compile(r"\$(var|res):[A-Za-z0-9_./-]+")
 PATH = re.compile(r"[fu]/[A-Za-z0-9_-]+/[A-Za-z0-9_./ -]+")
+WORDS = r"(?:pass(?:word|wd|code|phrase)?|pwd|secret|token|api[ _-]?key|access[ _-]?key|private[ _-]?key|credentials?)"
+# Text that is code or a sentence: each rule names what it saw; its last group, if any, is the suspected value.
+RULES = [
+    ("private key", re.compile(r"PRIVATE KEY-----")),
+    ("known token format", re.compile(r"\b(?:xox[a-z]-|gh[pousr]_|github_pat_|glpat-|sk[-_]|AKIA|AIza|eyJ)[\w-]{8,}|hooks\.slack\.com/services/\w")),
+    ("authorization header", re.compile(r"\b(?:Bearer|Basic)\s+(?=[\w.~+/=-]*\d)[\w.~+/=-]{8,}")),
+    ("password on a command line", re.compile(r"(?:\s-u|--user)[ =][\"']?[^\s:\"'${]+:([^\s\"'${]{4,})")),
+    ("password on a command line", re.compile(r"--" + WORDS + r"[ =][\"']?([^\s\"'$({-][^\s\"']{5,})", re.IGNORECASE)),
+    ("value given to a credential's name", re.compile(WORDS + r"\w*[\"'\]]*\s*(?::\s*\w+\s*)?(?:=>|:=|=|:|,)\s*[a-z]?[\"'`]([^\"'`\n]{6,})[\"'`]", re.IGNORECASE)),
+    ("value given to a credential's name", re.compile(WORDS + r"\w*=((?=[^\s\"'`]*\d)[^\s\"'`$(){}\[\].,;]{6,})", re.IGNORECASE)),
+    ("credential in a sentence", re.compile(r"\b" + WORDS + r"\b[^\S\n]*(?:\bis\b|\bwas\b|:|->)[^\S\n]*[\"'`]?([^\s\"'`(){}\[\],;]{6,})", re.IGNORECASE)),
+]
+SHELL = ("value given to a credential's name", re.compile(r"\b\w*" + WORDS + r"\w*=([^\s\"'`$(]{6,})", re.IGNORECASE))
+ORDINARY = re.compile(r"(?:required|missing|invalid|needed|stored|expired|optional|passed|string|number|boolean|unknown|undefined|bearer|basic|always|never|checked|correct|wrong|loaded|created|changed|rotated|entered|given|taken|provided|configured|encrypted|hidden|redacted|example|https?://[^\s@?]*|[fu]/[\w-]+/[\w./ -]+|\$(?:var|res):.*)[.!?]?", re.IGNORECASE)
+RUN = re.compile(r"[A-Za-z0-9+/_=-]{20,}")
 LIMIT, TOTAL, FILES = 4 * 1024 * 1024, 64 * 1024 * 1024, 5000
 
 
@@ -58,15 +76,49 @@ def read(archive):
     return files
 
 
+def random_looking(run):
+    """Letters and digits mixed as no word or identifier mixes them. Lower case only is not recognised."""
+    kinds = ["d" if c.isdigit() else "u" if c.isupper() else "l" if c.islower() else "" for c in run]
+    letters = [kind for kind in kinds if kind]
+    if letters.count("d") < 2 or len(set(letters)) < 2:
+        return False
+    if re.fullmatch(r"[0-9a-f-]{32,}|[0-9A-F-]{32,}", run):
+        return True
+    entropy = -sum(n / len(run) * math.log2(n / len(run)) for n in (run.count(c) for c in set(run)))
+    return entropy >= 3.3 and sum(a != b for a, b in zip(letters, letters[1:])) >= 0.38 * len(letters)
+
+
+def suspicious(value):
+    """Not a word this tool knows, a reference, or the name of a credential (`new_password`, `HOSTED_API_TOKEN`)."""
+    return not ORDINARY.fullmatch(value) and (any(c.isdigit() for c in value) or not re.search(WORDS, value, re.IGNORECASE)) and not re.fullmatch(r"\$?\{.*\}|<.*>|\*+|\.+|x+", value, re.IGNORECASE)
+
+
+def scan(text, shell=False, entropy=True):
+    """Suspected credentials in code or a sentence, as (line number, first rule that fits). Never the text itself."""
+    found = {}
+    for number, line in enumerate(text.splitlines(), 1):
+        for name, rule in [*RULES, *([SHELL] if shell else [])]:
+            if any(not match.groups() or suspicious(match[match.lastindex]) for match in rule.finditer(line)):
+                found.setdefault(number, name)
+        for match in re.finditer(r"://([^\s@\"'`]+)@", line):
+            password = re.sub(r"\$?\{[^}]*\}|\$\w+|%s", "", match[1].partition(":")[2])
+            if password and not re.match(r"\d+/", password):
+                found.setdefault(number, "address with a password")
+        if entropy and any(random_looking(match[0]) for match in RUN.finditer(line)):
+            found.setdefault(number, "random-looking text")
+    return list(found.items())
+
+
 def leaves(value):
     if isinstance(value, (dict, list)):
         return [leaf for item in (value.values() if isinstance(value, dict) else value) for leaf in leaves(item)]
     return [value]
 
 
-def redact(value, path, found, form=False, secret=False, field=None):
-    """`value` without its credentials: whatever sits under a field named like one, or looks like one. References to
-    variables stay. In a `form` (an input form or a flow) so do the words that describe a field."""
+def redact(value, path, found, form=False, secret=False, field=None, accepted=False, code=None):
+    """`value` without its credentials: whatever sits under a field named like one, or looks like one, or holds one in a
+    sentence unless the item is `accepted`. References to variables stay. In a `form` (an input form or a flow) so do the
+    words that describe a field, and code, which goes to `code` as (path, text) to be searched."""
     if value in ("", None, {}, []) or isinstance(value, bool) or REFERENCE.fullmatch(str(value)):
         return value
     if secret and not form and isinstance(value, (dict, list)) and all(REFERENCE.fullmatch(str(leaf)) for leaf in leaves(value)):
@@ -74,29 +126,45 @@ def redact(value, path, found, form=False, secret=False, field=None):
     if (secret and not (form and (isinstance(value, (dict, list)) or field in DESCRIPTIVE))) or isinstance(value, str) and SECRET_VALUE.search(value):
         found.append(path)
         return ""
+    if isinstance(value, str) and not accepted and scan(value):
+        found.append(path)
+        return ""
     if isinstance(value, dict):
+        if any(scan(key) for key in value) and not accepted:
+            found.append(path + " (a field's name)")
+            return ""
         # {"name": "Authorization", "value": ...}: the name decides about the value beside it.
         named = any(isinstance(value.get(key), str) and SECRET_FIELD.search(value[key]) for key in ("name", "key", "header"))
         kind = value.get("type")
         literal = {"static": {"value"}, "branchone": set()}.get(kind if isinstance(kind, str) else "", {"default"})  # data inside the form
-        code = {"rawscript": "content", "javascript": "expr", None: "expr"}.get(kind if isinstance(kind, str) else None) if form else None
-        return {key: item if key == code and isinstance(item, str) else redact(item, f"{path}.{key}", found, form and key not in literal, secret or (key == "value" if named and key in ("name", "key", "header", "value") else bool(SECRET_FIELD.search(key))), key)
+        source = {"rawscript": "content", "javascript": "expr", None: "expr"}.get(kind if isinstance(kind, str) else None) if form else None
+        if code is not None and isinstance(value.get(source), str):
+            code.append((f"{path}.{source}", value[source], value.get("language") in ("bash", "powershell", "nu")))
+        return {key: item if key == source and isinstance(item, str) else redact(item, f"{path}.{key}", found, form and key not in literal, secret or (key == "value" if named and key in ("name", "key", "header", "value") else bool(SECRET_FIELD.search(key))), key, accepted, code)
                 for key, item in value.items()}
     if isinstance(value, list):
-        return [redact(item, path, found, form, secret, field) for item in value]
+        return [redact(item, path, found, form, secret, field, accepted, code) for item in value]
     return value
 
 
-def plan(files):
-    report = {"schema": 1, "imported": {}, "secretsToEnter": [], "schedulesSwitchedOff": [], "leftOut": [], "settingsToRepeat": [], "languagesToTest": [], "missingReferences": []}
+def plan(files, accept=()):
+    report = {"schema": 1, "imported": {}, "secretsToEnter": [], "codeToRead": [], "schedulesSwitchedOff": [], "leftOut": [], "settingsToRepeat": [], "languagesToTest": [], "missingReferences": []}
     calls = {kind: [] for kind in ["folders", "resourceTypes", "variables", "resources", "scripts", "flows", "schedules"]}
     folders, used = set(), set()
 
     def add(kind, route, body):
         calls[kind].append({"method": "POST", "route": "/w/terrace/" + route, "body": body})
 
-    def clean(value, path, form=False):
-        return redact(value, path, report["secretsToEnter"], form)
+    def clean(value, path, form=False, code=None):
+        return redact(value, path, report["secretsToEnter"], form, accepted=any(path == item or path.startswith(item + ".") for item in accept), code=code)
+
+    def withheld(path, code):
+        """Code is never altered: with a suspected credential in it the whole item waits for a person."""
+        if path in accept:
+            return False
+        lines = [f"{place}:{line} ({rule})" for place, text, *rest in code for line, rule in scan(text, *rest)]
+        report["codeToRead"] += lines
+        return bool(lines)
 
     def words(data, path):
         return {key: clean(data.get(key) or "", f"{path}.{key}") for key in ("summary", "description")}
@@ -122,21 +190,27 @@ def plan(files):
                 continue
             used.add(sources[0])
             language, data = LANGUAGES[sources[0][len(path):]], json.loads(text)
+            texts = {**words(data, path), "schema": clean(data.get("schema"), path, form=True)}
+            # A lock file is full of checksums, which look random.
+            if withheld(path, [(sources[0], files[sources[0]], language in ("bash", "powershell", "nu")), (path + ".lock", data.get("lock") or "", False, False)]):
+                continue
             if extra := sorted(key for key in data if data[key] and key not in SCRIPT):
                 report["settingsToRepeat"].append(f"{path}: {', '.join(extra)}")
             if language not in PROVEN:
                 report["languagesToTest"].append(f"{path} ({language})")
-            add("scripts", "scripts/create", {"path": path, "content": files[sources[0]], "language": language, **words(data, path), "schema": clean(data.get("schema"), path, form=True), "lock": data.get("lock"), "kind": data.get("kind") or "script"})
+            add("scripts", "scripts/create", {"path": path, "content": files[sources[0]], "language": language, **texts, "lock": data.get("lock"), "kind": data.get("kind") or "script"})
         elif name.endswith(".flow.json"):
             if path := path_of(name, ".flow.json"):
-                data = json.loads(text)
-                add("flows", "flows/create", {"path": path, **words(data, path), "value": clean(data["value"], path, form=True), "schema": clean(data.get("schema"), path, form=True)})
+                data, code = json.loads(text), []
+                body = {"path": path, **words(data, path), "value": clean(data["value"], path, form=True, code=code), "schema": clean(data.get("schema"), path, form=True, code=code)}
+                if not withheld(path, code):
+                    add("flows", "flows/create", body)
         elif name.endswith(".variable.json"):
             if path := path_of(name, ".variable.json"):
                 data = json.loads(text)
                 if data["is_secret"]:
                     report["secretsToEnter"].append(path)
-                value = "" if data["is_secret"] else redact(data["value"], path, report["secretsToEnter"], secret=bool(SECRET_FIELD.search(path.rsplit("/", 1)[1])))
+                value = "" if data["is_secret"] else redact(data["value"], path, report["secretsToEnter"], secret=bool(SECRET_FIELD.search(path.rsplit("/", 1)[1])), accepted=path in accept)
                 add("variables", "variables/create", {"path": path, "is_secret": data["is_secret"], "description": words(data, path)["description"], "value": value})
         elif name.endswith(".resource.json"):
             if path := path_of(name, ".resource.json"):
@@ -170,21 +244,25 @@ def plan(files):
     return [call for items in calls.values() for call in items], report
 
 
-def main(archive, output):
-    calls, report = plan(read(archive))
+def main(archive, output, accept):
+    files = read(archive)
+    if unknown := [path for path in accept if not any(name.startswith(path + ".") for name in files)]:
+        raise Refused(f"{len(unknown)} --accept path(s) are not in the archive")
+    calls, report = plan(files, accept)
     output = Path(output)
     output.mkdir(mode=0o700)
     for name, value in [("import.json", calls), ("report.json", report)]:
         with os.fdopen(os.open(output / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as file:
             json.dump(value, file, indent=2)
-    print(f"Planned {len(calls)} calls. Secrets to enter by hand: {len(report['secretsToEnter'])}. Review {output}/report.json.")
+    print(f"Planned {len(calls)} calls. Secrets to enter by hand: {len(report['secretsToEnter'])}. Lines of code to read, their items withheld: {len(report['codeToRead'])}. Review {output}/report.json.")
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
+    accepted = sys.argv[4:] if sys.argv[3:4] == ["--accept"] else []
+    if len(sys.argv) != 3 and not accepted:
         sys.exit(__doc__)
     try:
-        main(*sys.argv[1:])
+        main(*sys.argv[1:3], accepted)
     except Refused as error:
         sys.exit(f"windmill-import-plan: refused: {error}")
     except (OSError, tarfile.TarError, ValueError, KeyError, TypeError, AttributeError) as error:
