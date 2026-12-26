@@ -775,7 +775,8 @@ def run_steps(cfg):
              evidence="original-app-install.json", after="after_install_plan", refresh=True),
         Step("1.6b", "install V0 to the verified disk",
              tuple(cfg.py("infra", "nixos", "rescue_install.py") + [str(R), PHASE, ROLE, "--install-approved-sha",
-                                                                    "{install_sha}"]),
+                                                                    "{install_sha}"]
+                   + (["--large-system"] if cfg.applications else [])),
              guard="approved plan digest", expected="Install status 0", evidence="original-app-installed.json",
              refresh=True, bound=shape.install_bound),
         Step("1.7a", "boot the installed system", tuple(actions_tool + ["boot-installed", PHASE, ROLE, *creds]),

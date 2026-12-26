@@ -6,19 +6,21 @@
 #   platform/production-demo-server check RELEASE_DIRECTORY TFC_SOURCE DEBIAN_IMAGE EVIDENCE_DIRECTORY
 #   platform/production-demo-server plan RELEASE_DIRECTORY TFC_SOURCE TOKEN_FILE ADDRESS BASELINE [LOCATION]
 #   platform/production-demo-server run RUN_DIRECTORY PLAN_DIGEST
+#   platform/production-demo-server discard RUN_DIRECTORY
 #
 # check  rents nothing and contacts no provider: the whole plan with a placeholder token, then the lease's own install
 #        and steps against a virtual machine, with the command and environment that `run` would use
 # plan   builds everything the lease needs and prints the plan with the exact `run` command; rents nothing
 # run    rents the server, runs the demonstration, deletes everything, compares the provider's inventory with BASELINE,
 #        and writes RUN_DIRECTORY/receipt.json
+# discard  deletes a planned run that was not approved or not started, with its keys and its copy of the token
 #
 # RELEASE_DIRECTORY holds the website and CMS archives of platform/website-release.json. TOKEN_FILE holds the provider's
 # API token (copied by file, never read here). ADDRESS is this machine's public IPv4, the only one the server's firewall
 # admits. BASELINE is what the provider account holds now, for example servers=1,primary_ips=2,ssh_keys=1. LOCATION is
 # nbg1 (default), hel1 or fsn1. LEASE_ROOT (default ~/work/terrace-rehearsal/leases) keeps the run directories.
 set -euo pipefail
-usage() { sed -n 2,22p "$0" >&2; exit 2; }
+usage() { sed -n 2,24p "$0" >&2; exit 2; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'Run it on the x86_64 Linux builder.' >&2; exit 1; }
 umask 077
 [[ $# -ge 1 ]] || usage
@@ -26,13 +28,21 @@ action=$1
 shift
 root=$(realpath -m "${LEASE_ROOT:-$HOME/work/terrace-rehearsal/leases}")
 
-if [[ $action == run ]]; then
-  [[ $# == 2 && -f $1.arguments ]] || usage
+drop() { rm -rf -- "$directory" "$directory-source" "$directory-tools" "$directory.arguments" "$directory-plan.txt"; }
+
+if [[ $action == run || $action == discard ]]; then
+  [[ $# == $([[ $action == run ]] && echo 2 || echo 1) && -d $1 ]] || usage
   directory=$(realpath "$1")
+  [[ $directory =~ ^"$root"/[0-9a-f]{32}$ ]] || { echo "Not a run directory under $root." >&2; exit 1; }
+  # The driver writes lease.json before it can rent anything and never removes it.
+  [[ ! -e $directory/lease.json && ! -e $directory.open ]] || { echo "This run has started already; docs/cloud-rehearsal.md says how to end one that was cut off." >&2; exit 1; }
+  if [[ $action == discard ]]; then drop; echo "discarded $directory"; exit 0; fi
+  [[ -f $directory.arguments ]] || usage
   mapfile -t command <"$directory.arguments"
   code=0
   # The driver alone decides the children's environment; this shell's reaches only the driver itself.
   "${command[0]}" "${command[@]:1:4}" run "${command[@]:5}" --approved-plan-sha "$2" || code=$?
+  [[ -e $directory/lease.json ]] || { echo "Nothing was rented (exit $code)." >&2; exit "$((code ? code : 1))"; }
   jq -n --argjson exit "$code" --slurpfile closed <(cat "$directory/lease-closed.json" 2>/dev/null || echo null) \
     --slurpfile audit <(cat "$directory/driver/final-audit.json" 2>/dev/null || echo null) \
     --slurpfile steps <(cat "$directory"/host-evidence/receipts/*.json 2>/dev/null || true) \
@@ -61,8 +71,11 @@ fi
 revision=$(git -C "$repository" rev-parse HEAD)
 run=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 directory=$root/$run stage=$root/$run-source tools=$root/$run-tools
+# The host steps' and SSH's sockets lie in the run directory, and Linux ends a socket's path at 107 characters.
+(( ${#directory} <= 80 )) || { echo "LEASE_ROOT is too long: $root" >&2; exit 1; }
 install -d -m 0700 "$root" "$directory" "$stage" "$tools"
-if [[ $action == check ]]; then trap 'rm -rf -- "$directory" "$stage" "$tools" "$directory.arguments"' EXIT; fi
+# Keys and the token do not outlive a check, or a plan that was refused.
+trap drop EXIT
 git -C "$repository" archive "$revision" | tar -x -C "$stage"
 locked() { flock -w 28800 "$BUILD_LOCK" "$@"; }
 build() { locked nix build --impure --option builders "" "$@"; }
@@ -109,6 +122,11 @@ printf '%s\n' "$python" -E -s -B "$driver" --run-directory "$directory" --source
 mapfile -t command <"$directory.arguments"
 if [[ $action == plan ]]; then
   "${command[0]}" "${command[@]:1:4}" plan "${command[@]:5}" | tee "$directory-plan.txt"
+  size=$("$system/nix" path-info --closure-size "$(jq -r .system "$directory/lease")" | awk '{print $2}')
+  seconds=$("$python" -B -c 'import sys; sys.path[:0] = sys.argv[1:]; import rescue_install; print(rescue_install.LARGE_COPY_SECONDS)' "$stage/infra/nixos" "$stage/infra/cloud")
+  printf '\nThe system is %d MB. Its copy to the server must finish in %d minutes: this connection must upload at least %d Mbit/s.\n' \
+    $((size / 1000000)) $((seconds / 60)) $((size * 8 / seconds / 1000000 + 1))
+  trap - EXIT
   printf '\nAfter the owner approved this one lease, run:\n  %q run %q %s\n' "$(realpath "$0")" "$directory" "$(sha256sum "$directory/lease-plan.json" | cut -d' ' -f1)"
   exit 0
 fi

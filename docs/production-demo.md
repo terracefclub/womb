@@ -85,10 +85,13 @@ platform/production-demo-server check RELEASE_DIRECTORY TFC_SOURCE DEBIAN_IMAGE 
 platform/production-demo-server plan RELEASE_DIRECTORY TFC_SOURCE TOKEN_FILE ADDRESS servers=1,primary_ips=2,ssh_keys=1
 # 3. After the approval, between 03:45 and 16:55 UTC:
 platform/production-demo-server run RUN_DIRECTORY PLAN_DIGEST
+# Without an approval: delete the plan with its keys and its copy of the token.
+platform/production-demo-server discard RUN_DIRECTORY
 ```
 
 `ADDRESS` is the builder's public IPv4 and the last argument of `plan` is what the provider account holds before the run; a
-difference stops the run before it rents anything. If Nuremberg has no stock, add `hel1` or `fsn1` to `plan`.
+difference stops the run before it rents anything. If Nuremberg has no stock, add `hel1` or `fsn1` to `plan`. `plan` works
+only while a run may start, and also prints the system's size and the upload speed that copying it needs.
 
 After the installation (steps 2.1 to 3.5 of the [host steps](cloud-rehearsal.md#host-steps-driver)) the run enrols the made-up
 people and opens the applications, uses each in a browser, fills and loads the server for 30 minutes, restores the

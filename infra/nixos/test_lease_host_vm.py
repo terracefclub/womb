@@ -225,7 +225,7 @@ def exercise(args, run, evidence, facts):
                 start = time.monotonic()
                 with patch.object(install, "copy_store", side_effect=loopback_copy):
                     try:
-                        install.install(run, PHASE, ROLE, approved, None)
+                        install.install(run, PHASE, ROLE, approved, None, large=bool(args.device))
                     except install.InstallFailed as failure:
                         facts["installFailure"] = {"label": failure.label, "line": failure.line, "status": failure.status}
                         raise

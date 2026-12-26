@@ -538,6 +538,7 @@ class Demonstration(Harness):
         cohort = json.loads((self.R / "original-input.json").read_text())
         self.assertEqual((cohort["appType"], cohort["location"]), ("cx53", "hel1"))
         self.assertEqual(self.call("1.1a")[-1], str(int(FIXED) + 18000))
+        self.assertEqual(self.call("1.6b")[-1], "--large-system")
         self.assert_teardown_complete()
         self.assertFalse((self.R / "device").exists())
         self.assertFalse((self.R / "provider-token").exists())
@@ -552,6 +553,8 @@ class Demonstration(Harness):
         self.assertIn(self.DEVICE, self.call("plan-store-validity"))
         bounds = {step["id"]: step["boundSeconds"] for step in plan["steps"]}
         self.assertEqual((bounds["1.6b"], bounds["2.1-6"]), (4500, 9000))
+        # The step outlasts the longest copy it allows.
+        self.assertGreater(bounds["1.6b"], rescue_install.LARGE_COPY_SECONDS + 500)
         # The host steps still fit when the install took all of its time.
         self.assertGreater(18000 - bounds["1.6b"] - driver.TEARDOWN_RESERVE - driver.MARGIN, bounds["2.1-6"])
 
