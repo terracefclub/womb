@@ -36,7 +36,7 @@ machines() {
 watcher=$!
 trap 'kill "$watcher" 2>/dev/null || true' EXIT
 code=0
-CHECK_TIMEOUT=${CHECK_TIMEOUT:-25200} CHECK_BUILD_TIMEOUT=${CHECK_BUILD_TIMEOUT:-25200} \
+CHECK_TIMEOUT=${CHECK_TIMEOUT:-14400} CHECK_BUILD_TIMEOUT=${CHECK_BUILD_TIMEOUT:-14400} \
   ./run-check --impure --file production-demo.nix --argstr runId "$run" --argstr loadMinutes "${LOAD_MINUTES:-30}" --argstr webArchive "$web_archive" --argstr cmsArchive "$cms_archive" \
   --argstr tfcSource "$tfc_source" 2>&1 >"$receipts/out-path" | tee "$receipts/run.log" >&2 || code=$?
 kill "$watcher" 2>/dev/null || true

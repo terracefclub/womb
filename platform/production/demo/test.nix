@@ -104,7 +104,7 @@
   };
 in {
   name = "terrace-production-demo-${runId}";
-  globalTimeout = 21600;
+  globalTimeout = 14100;
   # The machines hand memory they no longer use back to the builder. Otherwise their file caches grow to their full
   # size, and a builder that limits what all builds may use together (falcon: 23 GiB) slows them to a standstill.
   defaults.virtualisation.qemu.options = ["-device virtio-balloon-pci,free-page-reporting=on"];
