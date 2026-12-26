@@ -31,6 +31,8 @@ def values_from_directory(root):
 
 
 def patterns(name, value):
+    if name == "applications/people":
+        return []  # names and addresses, which the applications keep in their databases by design
     if name == "rehearsal/users-json":
         return [user["password"] for user in json.loads(value)]
     lines = [line.strip() for line in value.strip().splitlines()]

@@ -12,7 +12,7 @@
 #
 # Settings: restored populated adopted adopting replacement state_dir hold service_hold hostname stability_seconds
 # role instance cms_marker store_dir profile current_system booted_system and the arrays targets writers helpers
-# conditional timers held service_held deploy_keys busy quiesce.
+# conditional timers held service_held deploy_keys busy quiesce; memory_mib disk_gib meminfo state_root for the size check.
 [[ $(id -u) == 0 ]] || { echo 'terrace-production: run as root' >&2; exit 1; }
 refuse() { echo "terrace-production: not adopted: $*" >&2; exit 1; }
 # Whether UNIT is held now: in a group whose marker exists.
@@ -42,6 +42,15 @@ repository_check() {
       refuse "backup repository $target unreachable (restic exit $rc); fix access (a replacement must be restored, not adopted as new)"
     fi
   done
+}
+# The server really has the size the profile was built for. The kernel keeps a few percent of the memory for itself, and
+# a disk loses some to its partitions and file system: 92 percent of either is the declared size.
+size_check() {
+  local total disk
+  total=$(grep -E '^MemTotal:' "$meminfo" | tr -dc 0-9)
+  (( total * 100 >= memory_mib * 1024 * 92 )) || refuse "this server has $((total / 1024)) MiB of memory; its profile declares $memory_mib MiB (terrace.production.memoryMiB)"
+  disk=$(df -BM --output=size "$state_root" | tail -n 1 | tr -dc 0-9)
+  (( disk * 100 >= disk_gib * 1024 * 92 )) || refuse "this server's disk holds $((disk / 1024)) GiB; its profile needs $disk_gib GiB (terrace.production.diskGiB)"
 }
 # Success means every writer is active (or skipped by its documented condition) and every helper succeeded.
 settled() {
@@ -668,6 +677,7 @@ case "${1:-}" in
       *) echo 'usage: terrace-production adopt --new [--first-deployment-without-repository HOSTNAME] | adopt --restored' >&2; exit 2 ;;
     esac
     [[ -e "$adopted" ]] && { echo 'Already adopted.'; exit 0; }
+    size_check
     case "$mode" in
       --new)
         [[ -e $replacement ]] && refuse "this host was delivered as a replacement; restore, then adopt --restored"

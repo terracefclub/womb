@@ -19,7 +19,7 @@ import unittest
 
 SCRIPT = Path(os.environ.get("TERRACE_PRODUCTION_SCRIPT", Path(__file__).resolve().parents[2] / "platform/production/terrace-production.sh"))
 BASH = shutil.which("bash") or "/bin/bash"
-TOOLS_PATH = ":".join(sorted({os.path.dirname(shutil.which(name) or "/bin/" + name) for name in ("bash", "timeout", "sed", "cat", "rm", "install", "chmod", "date", "grep", "tr", "readlink", "jq", "sort", "comm", "tail", "head", "ln", "tee", "wc", "python3", "mv", "awk")}))
+TOOLS_PATH = ":".join(sorted({os.path.dirname(shutil.which(name) or "/bin/" + name) for name in ("bash", "timeout", "sed", "cat", "rm", "install", "chmod", "date", "grep", "tr", "readlink", "jq", "sort", "comm", "tail", "head", "df", "ln", "tee", "wc", "python3", "mv", "awk")}))
 WRITERS = ["postgresql", "nginx", "terrace-cms"]
 APP_TIMERS = ["terrace-cms-sweep", "terrace-backup", "terrace-backup-check", "terrace-backup-freshness", "terrace-identity-health"]
 BACKUP = ["terrace-backup", "terrace-backup-check", "terrace-backup-freshness"]
@@ -130,6 +130,9 @@ class Harness(unittest.TestCase):
         self.hold = self.state / "timers-held"
         self.service_hold = self.state / "service-timers-held"
         self.adopted = self.state / "adopted"
+        # A 16 GiB server, as its kernel reports it.
+        self.memory_mib, self.disk_gib = 16384, 0
+        (self.dir / "meminfo").write_text("MemTotal:       16100000 kB\nMemFree:  1 kB\n")
         # The deploy path's paths (the host's /nix/store, system profile, /run/current-system and /run/booted-system).
         self.store = self.dir / "store"
         self.profiles = self.dir / "profiles"
@@ -149,6 +152,7 @@ class Harness(unittest.TestCase):
         settings = {"restored": self.restored, "populated": self.populated, "adopted": self.adopted, "adopting": self.state / "adopting",
                     "replacement": self.dir / "replacement", "state_dir": self.state, "hold": self.hold, "service_hold": self.service_hold,
                     "hostname": "app", "stability_seconds": "15", "role": role, "instance": "rehearsal", "cms_marker": self.marker,
+                    "memory_mib": self.memory_mib, "disk_gib": self.disk_gib, "meminfo": self.dir / "meminfo", "state_root": self.dir,
                     "store_dir": self.store, "profile": self.profile, "current_system": self.current, "booted_system": self.booted}
         prelude = "".join(f"{k}={shlex.quote(str(v))}\n" for k, v in settings.items()) + "".join(f"{k}=({' '.join(shlex.quote(x) for x in v)})\n" for k, v in arrays.items())
         path = self.dir / "terrace-production"
@@ -195,6 +199,15 @@ class TerraceProduction(Harness):
                             "FAKE_WRITERS": " ".join(WRITERS), "FAKE_TIMERS": " ".join(APP_TIMERS)})
         for timer in BACKUP + ["terrace-cms-sweep"]:
             self.assertFalse(self.active(timer + ".timer"), timer)
+
+    def test_a_server_smaller_than_the_profile_is_not_adopted(self):
+        for memory, disk, wanted in [(18432, 0, "this server has 15722 MiB of memory; its profile declares 18432 MiB"), (16384, 10**6, "GiB; its profile needs 1000000 GiB")]:
+            self.memory_mib, self.disk_gib = memory, disk
+            for mode in ["--new", "--restored"]:
+                result = self.run_tool("adopt", mode)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(wanted, result.stderr)
+        self.assertFalse(self.hold.exists() or self.adopted.exists() or (self.state / "adopting").exists())
 
     def test_adopt_new_holds_nothing(self):
         result = self.run_tool("adopt", "--new", timers=APP_TIMERS)

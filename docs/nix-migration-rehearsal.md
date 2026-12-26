@@ -15,6 +15,10 @@ on both sides, so their Vaultwarden switch compared a build with itself.
 | Windmill | Published 1.861.0 CE image | [1.917.0 source image with the Terrace Keycloak handler](windmill-host.md#first-install-bindings-and-sign-in-audit-for-the-source-build) |
 | Vaultwarden | Upstream web vault archive | [Source-built web vault](vaultwarden-source-webvault.md), same server and version |
 
+No Terrace server runs the official artifacts: they stand in for services hosted
+elsewhere today. The [production profile](production-profile.md#applications) installs the
+Nix builds from the start.
+
 The Vaultwarden server, Keycloak, PostgreSQL and nginx already come from the
 platform package set and stay the same. They run on the same guest, and their
 data moves with every backup.

@@ -11,7 +11,7 @@
   fromSource = cfg.runtime == "source";
   imageFile =
     if fromSource
-    then candidate.image
+    then cfg.sourceImage
     else
       import ./documenso/image.nix {
         inherit pkgs;
@@ -93,6 +93,20 @@ in {
         not been approved for production. Changing it requires the explicit
         migration and bootstrap units to run again.
       '';
+    };
+    sourceImage = lib.mkOption {
+      type = lib.types.package;
+      internal = true;
+      default = candidate.image;
+      defaultText = lib.literalExpression "(import ./documenso/source).image";
+      description = "The image of the source runtime. Only proofs replace it, to stand for another build.";
+    };
+    releaseIdentity = lib.mkOption {
+      type = lib.types.str;
+      readOnly = true;
+      internal = true;
+      default = imageIdentity;
+      description = "The release an explicit migration records; the service starts only for the recorded one.";
     };
     hostname = lib.mkOption {
       type = lib.types.str;
@@ -209,6 +223,8 @@ in {
       requires = ["terrace-documenso-inputs.service" "postgresql.target"];
       after = ["terrace-documenso-inputs.service" "postgresql.target"];
       path = [config.services.postgresql.package pkgs.util-linux];
+      # database.sql sets the role's password: PostgreSQL must not log the statement, not even when it fails.
+      environment.PGOPTIONS = "-c log_min_error_statement=panic -c log_statement=none -c log_min_duration_statement=-1";
       serviceConfig =
         privateUnit
         // {
@@ -248,6 +264,15 @@ in {
       script = ''
         set -euo pipefail
         ${offlineRun "terrace-documenso-migration" "${runtime}/migration.env" "/app/node_modules/prisma/build/index.js migrate deploy --schema /app/packages/prisma/schema.prisma"}
+        # Prisma ignores applied migrations it does not know, so an older release would open a newer release's database.
+        known=$(${pkgs.podman}/bin/podman run --rm --pull=never --network=none --user 1001:1001 --cap-drop=ALL --security-opt=no-new-privileges --read-only --log-driver=none \
+          --entrypoint node ${image} -e 'console.log(require("fs").readdirSync("/app/packages/prisma/migrations").join("\n"))' | LC_ALL=C sort)
+        applied=$(${pkgs.util-linux}/bin/runuser -u postgres -- ${config.services.postgresql.package}/bin/psql -XAt -v ON_ERROR_STOP=1 -d terrace_documenso -c 'SELECT migration_name FROM "_prisma_migrations"' | LC_ALL=C sort)
+        if test -n "$(LC_ALL=C comm -13 <(printf '%s\n' "$known") <(printf '%s\n' "$applied"))"; then
+          # The unit's own output is dropped because it could carry a value; this line cannot.
+          echo 'A newer Documenso release changed this database; restore the backup taken before that update.' | ${pkgs.systemd}/bin/systemd-cat --identifier=terrace-documenso-migrate
+          exit 1
+        fi
         printf '%s\n' '${imageIdentity}' >/var/lib/terrace-documenso/migrated-image
       '';
     };
@@ -361,8 +386,10 @@ in {
     networking.firewall.interfaces.podman0.allowedTCPPorts = [cfg.smtpPort];
     terrace.backup = lib.mkIf config.terrace.backup.enable {
       postgresql.databases = [role];
-      extraPaths.documenso-inputs = cfg.inputsDirectory;
-      extraPaths.documenso-state = "/var/lib/terrace-documenso";
+      extraPaths =
+        {documenso-state = "/var/lib/terrace-documenso";}
+        # Inputs in memory come from the host's encrypted secrets, not from a backup.
+        // lib.optionalAttrs (!(lib.hasPrefix "/run/" cfg.inputsDirectory)) {documenso-inputs = cfg.inputsDirectory;};
     };
   };
 }

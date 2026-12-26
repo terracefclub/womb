@@ -25,6 +25,18 @@
       cmsSecret = placeholder "identity/client/terrace-cms";
       editorialSecret = placeholder "identity/client/terrace-editorial";
     };
+    applications =
+      if app.applications.enable
+      then
+        lib.mapAttrs (name: hostname: {
+          origin = "https://${hostname}";
+          secret = placeholder "identity/client/terrace-${name}";
+        }) {
+          documenso = app.applications.documentsHostname;
+          windmill = app.applications.automationHostname;
+          vaultwarden = app.applications.vaultHostname;
+        }
+      else null;
   };
   migrated = "/var/lib/terrace-cms/migrated-revision";
   # Production's own pin first; rehearsals also run staging's.
@@ -39,6 +51,7 @@ in {
     ../identity.nix
     ../backup.nix
     ./identity-admin.nix
+    ./applications.nix
   ];
   options.terrace.production.app = {
     webHostname = lib.mkOption {
