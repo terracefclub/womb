@@ -184,7 +184,7 @@
       "reason": "Upstream v3 bounds fix is backported to the packaged source and builds, checked in the runtime contract. 4.x is incompatible.",
       "evidence": [
         "platform/documenso/source/npm-zod-v3-bounds.patch",
-        "tests/platform/test_documenso_zod_bounds.cjs",
+        "platform/documenso/source/checks/test_documenso_zod_bounds.cjs",
         "docs/documenso-source.md#release-gate-exceptions"
       ],
       "expires": "2027-02-05"

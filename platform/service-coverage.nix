@@ -64,16 +64,23 @@
         frigate-state = lib.elem "${extraPaths.frigate}:/var/lib/frigate" systemd.services.frigate.serviceConfig.BindPaths;
       }
       // lib.optionalAttrs (role == "gateway") {
+        k3s = enabled "k3s";
+        documenso-inputs = extraPaths.documenso-inputs == terrace.documenso.inputsDirectory;
+        vaultwarden-inputs = extraPaths.vaultwarden-inputs == terrace.vaultwarden.inputsDirectory;
+        windmill-inputs = extraPaths.windmill-inputs == terrace.windmill.inputsDirectory;
+      }
+      // lib.optionalAttrs (role == "app") {
+        # Which release was migrated, and which Keycloak accounts Windmill accepts: neither can be derived again.
+        applications-state = extraPaths.applications-state == "/var/lib/terrace-applications";
+        windmill-bindings = extraPaths.windmill-bindings == terrace.windmill.bindingsDirectory;
+      }
+      // lib.optionalAttrs (role == "app" || role == "gateway") {
         documenso = unit "terrace-documenso" && terrace.documenso.enableSigning;
         documenso-state = extraPaths.documenso-state == stateDir "terrace-documenso-migrate";
-        documenso-inputs = extraPaths.documenso-inputs == terrace.documenso.inputsDirectory;
-        k3s = enabled "k3s";
         vaultwarden = enabled "vaultwarden";
         vaultwarden-state = extraPaths.vaultwarden-state == (services.vaultwarden.config.DATA_FOLDER or (stateDir "vaultwarden"));
-        vaultwarden-inputs = extraPaths.vaultwarden-inputs == terrace.vaultwarden.inputsDirectory;
         windmill = unit "podman-terrace-windmill-server" && unit "podman-terrace-windmill-worker" && terrace.windmill.membershipRuntime;
         windmill-state = extraPaths.windmill-state == stateDir "terrace-windmill-migrate";
-        windmill-inputs = extraPaths.windmill-inputs == terrace.windmill.inputsDirectory;
       };
   in
     namesWhere (_: passed: !passed) checks;
