@@ -367,13 +367,17 @@ class BuildFarmTest(unittest.TestCase):
                 self.assertIn("does not offer kvm", result.stderr)
                 self.assertEqual(self.checkouts(), [])
 
-    def test_evaluation_only_runs_there_without_building(self):
+    def test_evaluation_only_runs_nix_eval_without_building(self):
         self.env["FAKE_FEATURES"] = "benchmark"
-        (self.source / "check").write_text('#!/bin/sh\necho "$NIX_CONFIG"\n')
-        subprocess.run(["git", "commit", "-qam", "y"], cwd=self.source, env=self.env, check=True)
-        result = self.farm("--eval-only", "builder", "--", "./check")
+        nix = self.source.parent / "bin" / "nix"
+        nix.write_text('#!/bin/sh\n[ "$1" = config ] && { echo "$FAKE_FEATURES"; exit; }\necho "$NIX_CONFIG"\n')
+        result = self.farm("--eval-only", "builder", "--", "nix", "eval", "--raw", "x")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "max-jobs = 0\nbuilders =\n")
+        for command in (["./check", "x"], ["nix", "build"], ["platform/run-check"]):
+            with self.subTest(command=command):
+                self.assertEqual(self.farm("--eval-only", "builder", "--", *command).returncode, 2)
+        self.assertEqual(self.checkouts(), [])
 
     def test_rejects_option_like_host(self):
         self.assertEqual(self.farm("-oProxyCommand=x", "--", "./check").returncode, 2)

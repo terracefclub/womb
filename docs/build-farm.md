@@ -33,8 +33,10 @@ sending anything, and `--status` shows `vm_jobs=no`. Do not change the host or
 work around the refusal; use another builder. A VM test on such a host is a
 suspected cause of a disk stall on a shared server (2026-12-24).
 
-A light evaluation may still run there with `--eval-only`: Nix is told to build
-nothing, locally or on remote builders, and the run is stopped after 30 minutes.
+A light evaluation may still run there with `--eval-only`, which accepts only a
+`nix eval` command: Nix is told to build nothing, locally or on remote builders,
+and the run is stopped after 30 minutes. Running a check there by hand, without
+this tool, is not guarded: do not.
 
 ```sh
 tools/build-farm --eval-only user@restricted-host -- nix eval --raw --impure --file platform/service-coverage-check.nix

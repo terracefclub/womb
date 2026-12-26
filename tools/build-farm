@@ -74,6 +74,11 @@ fi
 host=$1
 shift 2
 [[ $host =~ $host_pattern ]] || usage
+# Only an evaluation: other commands (platform/run-check among them) pass their own build flags.
+if ((eval_only)) && ! [[ $1 == nix && ${2:-} == eval ]]; then
+  echo 'build-farm: --eval-only runs `nix eval` commands only.' >&2
+  exit 2
+fi
 root=$(git rev-parse --show-toplevel)
 if [[ -n $(git -C "$root" status --porcelain) ]]; then
   echo 'build-farm: commit or remove local changes first; only commits are sent.' >&2
@@ -134,7 +139,11 @@ REMOTE
   ((eval_only)) && printf 'export NIX_CONFIG=%q\n' $'max-jobs = 0\nbuilders ='
   printf 'echo "build-farm: $(hostname) running %s" >&2\n' "${sha:0:12}"
   # Server builders may have no python3 (run-check needs it): borrow the one from the pinned nixpkgs.
-  printf 'if ! command -v python3 >/dev/null && [[ -f platform/flake.nix ]]; then run=(nix shell --inputs-from ./platform nixpkgs#python3 --command); else run=(); fi\n'
+  if ((eval_only)); then
+    printf 'run=()\n'
+  else
+    printf 'if ! command -v python3 >/dev/null && [[ -f platform/flake.nix ]]; then run=(nix shell --inputs-from ./platform nixpkgs#python3 --command); else run=(); fi\n'
+  fi
   ((eval_only)) && printf 'timeout --kill-after=30 1800 '
   printf '"${run[@]+"${run[@]}"}" '
   printf '%q ' "$@"
