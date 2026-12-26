@@ -170,7 +170,7 @@ process.stdout.write(renderBootstrapCloudConfig({ nonce, run, phase, role }, ope
 
 
 @contextmanager
-def guest(args, overlay, seed, serial, facts, qmp, efi_vars, memory_mib=4096, cpus=2):
+def guest(args, overlay, seed, serial, facts, qmp, efi_vars, memory_mib=4096, cpus=2, extra=()):
     # Hetzner's server types boot UEFI, so the fixture does too: read-only OVMF code
     # and this run's private copy of the variable store, like a server's NVRAM.
     command = [
@@ -188,6 +188,7 @@ def guest(args, overlay, seed, serial, facts, qmp, efi_vars, memory_mib=4096, cp
         "-device", "scsi-cd,drive=seed,bus=scsi0.0",
         "-netdev", f"user,id=proofnet,restrict=on,hostfwd=tcp:127.0.0.1:{args.port}-{FIXTURE_IP}:22",
         "-device", f"virtio-net-pci,netdev=proofnet,mac={FIXTURE_MAC}",
+        *extra,
     ]
     with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, start_new_session=True) as process:

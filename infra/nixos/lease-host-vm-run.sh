@@ -15,16 +15,19 @@
 # DEBIAN_IMAGE  the pinned Debian 13 genericcloud amd64 QCOW2 (docs/cloud-rescue-install.md, "Offline trust proof")
 # PORT          a free loopback port for the guest's SSH forward
 #
+# APPLICATIONS=1 rehearses a demonstration of the full profile (docs/production-demo.md, "On a rented server") on an
+#               18 GiB guest instead: PREVIOUS_RELEASE_DIR is not used (pass -), LOAD_MINUTES (default 30) is its load
 # BUILD_LOCK    required: the build machine's shared lock file, held for the evaluation, the builds and the VM run
 # Run it from a clean checkout of the revision under test (the script's own repository).
 set -uo pipefail
-[[ $# == 7 ]] || { sed -n 2,19p "$0" >&2; exit 2; }
+[[ $# == 7 ]] || { sed -n 2,21p "$0" >&2; exit 2; }
 NAME=$1 E=$2 T=$3 RN=$4 RP=$5 BASE=$6 PORT=$7
 [[ -n ${HOME:-} && $HOME == /* ]] || { echo "refused: HOME must be an absolute path" >&2; exit 2; }
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
 SCRATCH=$HOME/work/terrace-rehearsal
 OUT=$SCRATCH/$NAME
 LOCK=${BUILD_LOCK:-}
+APPLICATIONS=${APPLICATIONS:-}
 [[ $LOCK == /* ]] || { echo "refused: set BUILD_LOCK to the shared build lock file (an absolute path)" >&2; exit 2; }
 [[ $NAME =~ ^[a-z0-9-]+$ && ! -e $E && ! -e $OUT ]] || { echo "refused: bad run name, or evidence/output exists" >&2; exit 2; }
 install -d -m 0700 "$E" "$SCRATCH"
@@ -96,11 +99,14 @@ tools() {
     echo "dosfstools=$(pin dosfstools.out)"
     echo "mtools=$(pin mtools.out)"
     echo "secrets=$(nix build --no-link --print-out-paths --option builders "" "path:$REPO/platform#terrace-secrets")"
+    if [[ -n $APPLICATIONS ]]; then
+      echo "device=$(nix build --no-link --print-out-paths --impure --option builders "" --file "$REPO/infra/nixos/lease-device.nix" --argstr tfcSource "$T")"
+    fi
     echo "archive=$(nix build --no-link --print-out-paths --impure --option builders "" --file "$REPO/infra/nixos/kexec-installer.nix" archive)"
   } >"$E/tools.env"
 }
 gate
-stage tools flock -w 28800 "$LOCK" env REPO="$REPO" E="$E" bash -c "$(declare -f pin tools); tools" || { log "stopped: tools"; finish 1; }
+stage tools flock -w 28800 "$LOCK" env REPO="$REPO" E="$E" T="$T" APPLICATIONS="$APPLICATIONS" bash -c "$(declare -f pin tools); tools" || { log "stopped: tools"; finish 1; }
 # shellcheck disable=SC1091
 source "$E/tools.env"
 # Seconds, not hours: every tool is one executable file, and `prepare` works in a scratch run directory.
@@ -120,13 +126,19 @@ stage executables executables || { log "stopped: tools not executable"; finish 1
 pick() { ls "$1"/terrace-"$2"-"$3"-*.tar.gz; }
 NEXT=$(jq -r .revision "$REPO/platform/website-release.json")
 PREV=$(jq -r .revision "$REPO/platform/production/deploy-previous-release.json")
+if [[ -n $APPLICATIONS ]]; then
+  # shellcheck disable=SC2154 # tools.env sets it
+  kind=(--device "$device") size=(--memory-mib 18432 --load-minutes "${LOAD_MINUTES:-30}")
+else
+  kind=(--previous-web-archive "$(pick "$RP" web "$PREV")" --previous-cms-archive "$(pick "$RP" cms "$PREV")") size=()
+fi
 preflight() {
   local dir=$SCRATCH/$NAME-preflight rc
   install -d -m 0700 "$dir"
   PATH="$openssh/bin:$PATH" python3 -B "$REPO/infra/nixos/lease_host_steps.py" prepare "$dir" \
     --terrace-secrets "$secrets/bin/terrace-secrets" --openssl "$openssl/bin/openssl" --ssh-keygen "$openssh/bin/ssh-keygen" \
     --web-archive "$(pick "$RN" web "$NEXT")" --cms-archive "$(pick "$RN" cms "$NEXT")" \
-    --previous-web-archive "$(pick "$RP" web "$PREV")" --previous-cms-archive "$(pick "$RP" cms "$PREV")" \
+    "${kind[@]}" \
     --tfc-source "$T" --womb-revision "$HEAD"
   rc=$?
   rm -rf -- "$dir" && test ! -e "$dir" || return 1
@@ -180,6 +192,6 @@ stage fixture fixture env PATH="$openssh/bin:$PATH" python3 -B "$REPO/infra/nixo
   --openssl "$openssl/bin/openssl" --ssh-keygen "$openssh/bin/ssh-keygen" --terrace-secrets "$secrets/bin/terrace-secrets" \
   --rclone "$rclone/bin/rclone" --restic "$restic/bin/restic" --sops "$sops/bin/sops" \
   --web-archive "$(pick "$RN" web "$NEXT")" --cms-archive "$(pick "$RN" cms "$NEXT")" \
-  --previous-web-archive "$(pick "$RP" web "$PREV")" --previous-cms-archive "$(pick "$RP" cms "$PREV")" --tfc-source "$T"
+  "${kind[@]}" "${size[@]}" --tfc-source "$T"
 result=$?
 finish "$result"

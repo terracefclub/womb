@@ -28,7 +28,7 @@ be written.
 """
 
 import argparse
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, time as clock_time, timedelta, timezone
 import hashlib
 import json
@@ -74,7 +74,6 @@ DISK_GB = 320
 LEASE_SECONDS = 14400       # expiry = now + 14400, the timer armed before any create
 PRE_ARM_SECONDS = 900       # run start to arming, worst case (checks, availability, read-only inventory)
 TIMER_CLEANUP_SECONDS = 900  # the timer's own cleanup after expiry, worst case
-WORST_CASE_SECONDS = PRE_ARM_SECONDS + LEASE_SECONDS + TIMER_CLEANUP_SECONDS
 SSH_INTERVAL = 7             # seconds between SSH attempts: OpenSSH's per-source penalties dropped a fifth quick probe
 TEARDOWN_RESERVE = 900      # a step may start only if its bound plus this reserve plus the margin remain
 MARGIN = 600
@@ -92,6 +91,38 @@ COST = {
     "worstCase": "if the driver and the expiry timer both fail, the server bills up to ~82.59 USD/month plus VAT "
                  "until a person deletes it",
 }
+HOST_BOUND = 7200
+HOST_VARIANTS = ("v0", "v1", "release", "v2", "v3", "v4", "v5")
+
+
+@dataclass(frozen=True)
+class Shape:
+    """What one lease rents, for how long, and what the installed host then does."""
+    server_type: str
+    location: str
+    lease_seconds: int
+    install_bound: int
+    host_bound: int
+    variants: tuple
+    cost: dict
+
+    @property
+    def worst_case_seconds(self):
+        return PRE_ARM_SECONDS + self.lease_seconds + TIMER_CLEANUP_SECONDS
+
+
+PROFILE_SHAPE = Shape(SERVER_TYPE, LOCATION, LEASE_SECONDS, 2700, HOST_BOUND, HOST_VARIANTS, COST)
+# A demonstration of the full profile (docs/production-demo.md): the smallest class above the 18 GiB it asserts, and
+# time for a larger system over a home connection and half an hour of load.
+APPLICATIONS_SHAPE = Shape("cx53", LOCATION, 18000, 4500, 9000, ("v0",), {
+    "serverType": "cx53", "listMonthlyUsd": 34.99, "ipv4MonthlyUsd": 0.60, "hourlyUsdInferred": 0.049,
+    "expectedUsd": 0.30, "capUsd": 5.0,
+    "basis": "list prices in infra/cloud/budget.ts and docs/access-relay.md (2026-10-31), billed hourly up to the "
+             "monthly price; 5 h x 0.049 + 19% VAT ~ 0.30 USD",
+    "worstCase": "if the driver and the expiry timer both fail, the server bills up to ~35.59 USD/month plus VAT "
+                 "until a person deletes it",
+})
+LOCATIONS = ("nbg1", "hel1", "fsn1")
 SYSTEMD = Path("/run/current-system/sw/bin")
 SYSTEMCTL = str(SYSTEMD / "systemctl")
 PYTHON_FLAGS = ("-E", "-s", "-B")  # not -I: it implies -P, which drops the tool's own directory from sys.path
@@ -115,7 +146,7 @@ SECRET_FILES = ("operator-ed25519", "operator-ed25519.pub", "host-operator-ed255
                 "deploy-key.sec", "deploy-key.pub", "spare-key.sec", "spare-key.pub", "escrow.age", "run-ca.pem",
                 "sftp-client.pub", "original-app-bootstrap-nonce", "original-app-installed-ed25519",
                 "foundation/passphrase.json", "original/passphrase.json", "foundation/plan.json", "original/plan.json")
-SECRET_DIRECTORIES = ("secrets", "host-stage", "foundation/backend", "original/backend", "foundation/pulumi-home",
+SECRET_DIRECTORIES = ("secrets", "host-stage", "device", "foundation/backend", "original/backend", "foundation/pulumi-home",
                       "original/pulumi-home")
 # The SFTP endpoint's directory and the host steps' scratch: kept while their local clean-up is not verified.
 LOCAL_DIRECTORIES = ("sftp", "host-steps")
@@ -334,6 +365,8 @@ class Config:
     store_dir: str = "/nix/store"
     user: str = None
     refresh_seconds: float = REFRESH_SECONDS
+    applications: bool = False  # a demonstration of the full profile (docs/production-demo.md)
+    location: str = LOCATION
     bound_scale: float = 1.0  # tests shrink every bound; the plan records the real ones
 
     def __post_init__(self):
@@ -352,6 +385,10 @@ class Config:
     @property
     def run(self):
         return self.run_directory.name
+
+    @property
+    def shape(self):
+        return replace(APPLICATIONS_SHAPE if self.applications else PROFILE_SHAPE, location=self.location)
 
     def tool(self, *parts):
         return str(self.source.joinpath(*parts))
@@ -636,7 +673,7 @@ def missing_on_path(path, names=CHILD_COMMANDS):
 
 def run_steps(cfg):
     R, T = cfg.run_directory, str(cfg.credential_file)
-    run = cfg.run
+    run, shape = cfg.run, cfg.shape
     lease_tool = cfg.py("infra", "cloud", "rehearsal_lease.py")
     timer_tool = cfg.py("infra", "cloud", "rehearsal_timer.py")
     apply_tool = cfg.py("infra", "cloud", "rehearsal_apply.py")
@@ -646,7 +683,7 @@ def run_steps(cfg):
     archive = os.path.realpath(cfg.kexec_archive) if cfg.kexec_archive else ""
     host_tool = cfg.py("infra", "nixos", "lease_host_steps.py")
     creds = ["--directory", str(R), "--credential-file", T]
-    availability = lease_tool + ["availability", *creds, "--server-type", SERVER_TYPE, "--location", LOCATION]
+    availability = lease_tool + ["availability", *creds, "--server-type", shape.server_type, "--location", shape.location]
     binding = apply_tool + ["binding", PHASE, *creds, "--role", ROLE]
     host_run = host_tool + ["run", str(R), "--address", "{address}", "--evidence", str(R / "host-evidence"),
                             "--variants", str(cfg.variants), "--rclone", cfg.rclone, "--restic", cfg.restic,
@@ -671,8 +708,8 @@ def run_steps(cfg):
              expected="original-app-bootstrap-nonce (rescue_install.write_proof_nonce), foundation-input.json "
                       "(run key, SSH source /32), rehearsal_lease.py copy for the timer",
              evidence="driver/receipts/0.6b.json (digests)"),
-        Step("0.8a", f"availability of {SERVER_TYPE} in {LOCATION} (read-only)", tuple(availability),
-             guard="G2 token by path", expected=f"{SERVER_TYPE} listed as available in {LOCATION}",
+        Step("0.8a", f"availability of {shape.server_type} in {shape.location} (read-only)", tuple(availability),
+             guard="G2 token by path", expected=f"{shape.server_type} listed as available in {shape.location}",
              evidence="transcript", stop="not available: stop before anything is armed (nothing to tear down)"),
         Step("0.8b", "independent read-only inventory equals the stated baseline",
              tuple(lease_tool + ["prepare", "--directory", str(R / "preflight"), "--credential-file", T,
@@ -681,9 +718,9 @@ def run_steps(cfg):
              evidence="preflight/lease.json", after="after_preflight", bound=120,
              stop="drift: stop before anything is armed"),
         Step("1.0", "time window at arming (G7) and expiry", internal="step_window",
-             guard="G7", expected=f"[now, now+{LEASE_SECONDS + TIMER_CLEANUP_SECONDS}s] clear of the sweep and block",
+             guard="G7", expected=f"[now, now+{shape.lease_seconds + TIMER_CLEANUP_SECONDS}s] clear of the sweep and block",
              evidence="driver/receipts/1.0.json", stop="overlap: stop before anything is armed"),
-        Step("1.1a", "prepare the lease (baseline, expiry now+14400)",
+        Step("1.1a", f"prepare the lease (baseline, expiry now+{shape.lease_seconds})",
              tuple(lease_tool + ["prepare", *creds, "--run", run, "--expires", "{expires}"]),
              guard="1.0 passed", expected="lease.json with the same baseline as 0.8b",
              evidence="lease.json", after="after_prepare", bound=120),
@@ -702,9 +739,9 @@ def run_steps(cfg):
              guard="reviewed digest, timer ready", expected="1 key, 1 firewall (TCP 22 from the build machine /32)",
              evidence="foundation-created.json", after="after_foundation_create", bound=240),
         Step("1.3a", "single-app cohort input", internal="step_cohort_input",
-             guard="foundation IDs", expected="original-input.json: roles [app], CPX42, nbg1, debian-13, proof digest",
+             guard="foundation IDs", expected=f"original-input.json: roles [app], {shape.server_type.upper()}, {shape.location}, debian-13, proof digest",
              evidence="driver/receipts/1.3a.json"),
-        Step("1.3b", f"availability of {SERVER_TYPE} in {LOCATION} again, right before the preview", tuple(availability),
+        Step("1.3b", f"availability of {shape.server_type} in {shape.location} again, right before the preview", tuple(availability),
              guard="G2", expected="available", evidence="transcript",
              stop="not available: stop, teardown (only the foundation exists)"),
         Step("1.3c", "single-app cohort preview", tuple(apply_tool + ["preview", PHASE, *creds, "--source-sha", "{source_sha}"]),
@@ -740,7 +777,7 @@ def run_steps(cfg):
              tuple(cfg.py("infra", "nixos", "rescue_install.py") + [str(R), PHASE, ROLE, "--install-approved-sha",
                                                                     "{install_sha}"]),
              guard="approved plan digest", expected="Install status 0", evidence="original-app-installed.json",
-             refresh=True, bound=2700),
+             refresh=True, bound=shape.install_bound),
         Step("1.7a", "boot the installed system", tuple(actions_tool + ["boot-installed", PHASE, ROLE, *creds]),
              unit=f"{unit}-original-app-apply.service", guard="installed receipt", expected="reboot dispatched",
              evidence="original-app-installed-boot.json", after="after_boot", bound=240),
@@ -758,7 +795,7 @@ def run_steps(cfg):
              stop="no answer by the bound: stop, teardown"),
         Step("2.1-6", "host steps 2.1 to 6 (lease_host_steps.py run)", tuple(host_run), host=True,
              guard="the host-steps driver's own guards", expected="exit 0",
-             evidence="host-evidence/ (steps.log, receipts, summary.json, SHA256SUMS)", bound=7200, min_bound=3600,
+             evidence="host-evidence/ (steps.log, receipts, summary.json, SHA256SUMS)", bound=shape.host_bound, min_bound=shape.host_bound // 2,
              grace=HOST_GRACE,
              stop="exit 1/2/4: teardown; exit 3, death by signal or no status: teardown, then escalate"),
     ]
@@ -845,6 +882,10 @@ def check_inputs(cfg, runner, *, at_run=False):
     inputs_json = json.loads((R / "lease-inputs.json").read_text())
     if inputs_json.get("wombRevision") != cfg.revision or inputs_json.get("disk") != DISK:
         raise Refused("lease-inputs.json was prepared for another revision or disk")
+    if ("device" in inputs_json) != cfg.applications:
+        raise Refused("lease-inputs.json was prepared for the other kind of lease: `prepare --device` goes with --applications")
+    if cfg.applications and (not (R / "device").is_dir() or (R / "device").is_symlink()):
+        raise Refused("device/ missing: run lease_host_steps.py prepare --device first")
     ok("host-steps prepare layout", "keys, escrow, store, run CA, SFTP, build inputs present")
     if not re.fullmatch(r"[a-f0-9]{40}", cfg.revision) or not re.fullmatch(r"[a-f0-9]{64}", cfg.manifest_sha256):
         raise Refused("--revision must be a full commit and --source-manifest-sha256 a sha256")
@@ -882,7 +923,8 @@ def check_inputs(cfg, runner, *, at_run=False):
                         for part in cfg.child_path.split(":") + cfg.unit_path.split(":")}
     ok("tools", f"{len(tools)} executables resolved; children get PATH={cfg.child_path} and nothing else inherited")
     env = cfg.child_env()
-    code, output = outcome_of(runner.run(cfg.py("infra", "nixos", "lease_host_steps.py") + ["list"], 60,
+    code, output = outcome_of(runner.run(cfg.py("infra", "nixos", "lease_host_steps.py")
+                                         + ["list", *(["--applications"] if cfg.applications else [])], 60,
                                          label="plan-host-steps-list", env=env, cwd=str(R)))[:2]
     if code:
         raise Refused("lease_host_steps.py list failed in the staged tree")
@@ -920,12 +962,13 @@ def check_inputs(cfg, runner, *, at_run=False):
         variants = json.loads(Path(cfg.variants).read_text())
     except (OSError, ValueError):
         raise Refused("G6: variants file unreadable") from None
-    names = ("v0", "v1", "release", "v2", "v3", "v4", "v5")
+    names = cfg.shape.variants
     if (not isinstance(variants, dict) or set(variants) != set(names) or variants["v0"] != outputs["system"]
             or not all(isinstance(v, str) and rescue_install.STORE.fullmatch(v) for v in variants.values())):
         raise Refused("G6: variants are not lease-host.nix's `variants` for this install")
     labelled = [("V0 system (install)", outputs["system"]), ("Disko script (install)", outputs["disko"]),
-                ("installer (install)", outputs["installer"]), *((f"variant {n}", variants[n]) for n in names[1:])]
+                ("installer (install)", outputs["installer"]), *((f"variant {n}", variants[n]) for n in names[1:]),
+                *([("people's device", inputs_json["device"])] if cfg.applications else [])]
     paths = [path for _, path in labelled]
     # Nix picks the command by the name it is called by: the resolved `nix` binary given as --nix-store is `nix`,
     # which has no --check-validity (seen in the integration check, 2026-11-28).
@@ -962,8 +1005,8 @@ def check_inputs(cfg, runner, *, at_run=False):
     inputs = {"run": cfg.run, "revision": cfg.revision, "manifestSha256": cfg.manifest_sha256,
               "sourceSha256": source_sha, "kexecArchive": str(archive), "kexecSha256": cfg.kexec_sha256,
               "install": {k: outputs[k] for k in ("system", "disko", "installer", "device")}, "variants": variants,
-              "sshCidr": cfg.ssh_cidr, "expectBaseline": cfg.expect_baseline, "serverType": SERVER_TYPE,
-              "location": LOCATION, "image": IMAGE, "leaseSeconds": LEASE_SECONDS, "tools": tools,
+              "sshCidr": cfg.ssh_cidr, "expectBaseline": cfg.expect_baseline, "serverType": cfg.shape.server_type,
+              "location": cfg.shape.location, "image": IMAGE, "leaseSeconds": cfg.shape.lease_seconds, "tools": tools,
               "childEnvironment": {k: v for k, v in env.items()}, "unitPath": cfg.unit_path, "pathDirectories": path_directories,
               "hostSteps": host_steps,
               "queueCommand": cfg.queue_command}
@@ -999,16 +1042,17 @@ def idle_checks(cfg, runner):
 
 def make_plan(cfg, runner, start, *, at_run=False):
     inputs, checks = check_inputs(cfg, runner, at_run=at_run)
-    end = start + WORST_CASE_SECONDS
+    shape = cfg.shape
+    end = start + shape.worst_case_seconds
     conflicts = window_conflicts(utc(start), utc(end))
     if conflicts:
         raise Refused("G7: the planned lease overlaps " + "; ".join(conflicts))
     steps = [{"id": s.id, "title": s.title, "command": display(cfg, s), "guard": s.guard, "expected": s.expected,
               "evidence": s.evidence, "stop": s.stop, "boundSeconds": s.bound} for s in run_steps(cfg)]
     teardown = [{"id": i, "title": t, "command": c} for i, t, c in TEARDOWN]
-    return {"schema": 1, "inputs": inputs, "steps": steps, "teardown": teardown, "cost": COST,
-            "window": {"plannedStart": stamp(start), "worstCaseSeconds": WORST_CASE_SECONDS,
-                       "plannedEnd": stamp(end), "expiresAt": stamp(start + PRE_ARM_SECONDS + LEASE_SECONDS),
+    return {"schema": 1, "inputs": inputs, "steps": steps, "teardown": teardown, "cost": shape.cost,
+            "window": {"plannedStart": stamp(start), "worstCaseSeconds": shape.worst_case_seconds,
+                       "plannedEnd": stamp(end), "expiresAt": stamp(start + PRE_ARM_SECONDS + shape.lease_seconds),
                        "forbidden": [SWEEP[2], BLOCK[2]]},
             "checks": checks}
 
@@ -1049,13 +1093,14 @@ ROOT_STATEMENT = ("Runs as root, through `sudo -n` (NOPASSWD needed for exactly 
 def render_plan(plan, digest):
     inputs = plan["inputs"]
     baseline = ", ".join(f"{k}={v}" for k, v in inputs["expectBaseline"].items() if v) or "empty"
-    lines = [f"LEASE 6 PLAN for run {inputs['run']} at revision {inputs['revision']}",
-             f"Server: {SERVER_TYPE} in {LOCATION}, {IMAGE} then kexec, one IPv4, firewall TCP 22 from "
+    cost = plan["cost"]
+    lines = [f"LEASE PLAN for run {inputs['run']} at revision {inputs['revision']}",
+             f"Server: {inputs['serverType']} in {inputs['location']}, {IMAGE} then kexec, one IPv4, firewall TCP 22 from "
              f"{inputs['sshCidr']} only",
              f"Expected provider baseline (must equal the current inventory): {baseline}; every other kind 0",
-             f"Window (G7): start {plan['window']['plannedStart']}, worst case {WORST_CASE_SECONDS} s, end "
-             f"{plan['window']['plannedEnd']}; expiry about {plan['window']['expiresAt']} (now+{LEASE_SECONDS} at arming)",
-             f"Cost: expected about {COST['expectedUsd']} USD, cap {COST['capUsd']} USD. {COST['worstCase']}.",
+             f"Window (G7): start {plan['window']['plannedStart']}, worst case {plan['window']['worstCaseSeconds']} s, end "
+             f"{plan['window']['plannedEnd']}; expiry about {plan['window']['expiresAt']} (now+{inputs['leaseSeconds']} at arming)",
+             f"Cost: expected about {cost['expectedUsd']} USD, cap {cost['capUsd']} USD. {cost['worstCase']}.",
              ROOT_STATEMENT,
              "Exit codes: " + "; ".join(f"{k} {v}" for k, v in EXIT_TEXT.items()),
              f"Install (V0): system {inputs['install']['system']}", f"  disko {inputs['install']['disko']}",
@@ -1293,10 +1338,10 @@ class Driver:
 
     def step_window(self):
         now = self.now()
-        conflicts = window_conflicts(utc(now), utc(now + LEASE_SECONDS + TIMER_CLEANUP_SECONDS))
+        conflicts = window_conflicts(utc(now), utc(now + self.cfg.shape.lease_seconds + TIMER_CLEANUP_SECONDS))
         if conflicts:
             raise Failed("G7: arming now would overlap " + "; ".join(conflicts))
-        self.ctx["expires"] = str(int(now) + LEASE_SECONDS)
+        self.ctx["expires"] = str(int(now) + self.cfg.shape.lease_seconds)
         return {"expires": int(self.ctx["expires"]), "expiresAt": stamp(int(self.ctx["expires"]))}
 
     def after_prepare(self, _output):
@@ -1330,8 +1375,8 @@ class Driver:
 
     def step_cohort_input(self):
         config = {"run": self.cfg.run, "phase": PHASE, "sshKeyId": self.ctx["key_id"],
-                  "firewallId": self.ctx["firewall_id"], "image": IMAGE, "location": LOCATION,
-                  "appType": SERVER_TYPE, "relayType": RELAY_TYPE, "roles": [ROLE],
+                  "firewallId": self.ctx["firewall_id"], "image": IMAGE, "location": self.cfg.shape.location,
+                  "appType": self.cfg.shape.server_type, "relayType": RELAY_TYPE, "roles": [ROLE],
                   "bootstrapProofs": {ROLE: {"nonceSha256": self.ctx["nonce_sha"]}},
                   "bootstrapOperatorPublicKey": self.ctx["bootstrap_public"]}
         lease.write_private(self.R / "original-input.json", config)
@@ -1921,6 +1966,9 @@ def add_inputs(parser):
         parser.add_argument("--" + name, required=True, help="absolute path")
     parser.add_argument("--curl")
     parser.add_argument("--ssh")
+    parser.add_argument("--applications", action="store_true",
+                        help="a demonstration of the full profile on a larger server (docs/production-demo.md)")
+    parser.add_argument("--location", choices=LOCATIONS, default=LOCATION, help="where to rent (stock differs by day)")
     parser.add_argument("--min-free-gib", type=int, default=10)
     parser.add_argument("--queue-idle-command", help="optional: an executable that exits 0 when the heavy queue is idle")
 
@@ -1935,7 +1983,7 @@ def config_from(args):
                   child_path=args.child_path, rclone=args.rclone, restic=args.restic, sops=args.sops,
                   terrace_secrets=args.terrace_secrets, curl=args.curl, ssh=args.ssh,
                   expect_baseline=parse_baseline(args.expect_baseline), min_free_bytes=args.min_free_gib * 1024 ** 3,
-                  queue_command=args.queue_idle_command)
+                  queue_command=args.queue_idle_command, applications=args.applications, location=args.location)
 
 
 def parser():

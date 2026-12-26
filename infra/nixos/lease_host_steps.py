@@ -14,11 +14,15 @@ Subcommands:
   pin RUN --address --port the pinned known-hosts line for the installed host, from the secrets store's host key
   run RUN ...              steps 2.1 to 6 (or a selection) against the host; --dry-run validates and lists only
 
+`prepare --device` prepares a demonstration of the full profile instead (docs/production-demo.md, "On a rented server"):
+`run` then follows APPLICATION_STEPS, in which synthetic people use every application, and leaves out the updates.
+
 Nothing here prints a private key, a secret value or the provider token. SSH is always pinned: StrictHostKeyChecking
 yes, no global known hosts, BatchMode, IdentitiesOnly, ed25519 host keys only, never trust on first use (G3).
 """
 
 import argparse
+import contextlib
 from dataclasses import dataclass, field
 import hashlib
 import ipaddress
@@ -54,6 +58,7 @@ SFTP_CLIENT = "sftp-client.pub"           # public half of backup/primary/sftp-k
 INPUTS_JSON = "lease-inputs.json"         # public build inputs and run facts, written by `prepare`
 INPUTS_NIX = "lease-inputs.nix"           # the same, as lease-host.nix arguments
 WORK = "host-steps"                       # the driver's own scratch (removed by its clean-up)
+DEVICE = "device"                         # the synthetic people's device: its home directory (prepared by `prepare --device`)
 HOST = "app"
 VARIANTS = ("v0", "v1", "release", "v2", "v3", "v4", "v5")
 TIMERS = ("terrace-backup.timer", "terrace-backup-check.timer", "terrace-cms-sweep.timer")
@@ -63,6 +68,14 @@ SFTP_TOOL = ROOT / "infra/cloud/rehearsal_sftp.py"
 DEPLOY_TOOL = ROOT / "platform/production/terrace-deploy.sh"
 ISSUER = "https://identity.terrace.invalid/realms/terrace"
 NAMES = ("web.terrace.invalid", "cms.terrace.invalid", "identity.terrace.invalid")
+APPLICATION_NAMES = ("documents.terrace.invalid", "windmill.terrace.invalid", "vault.terrace.invalid")
+HTTPS_SOCKET = "https/sock"               # under WORK: the near end of the device's HTTPS forward
+SERVICES = ROOT / "platform/production/demo/services.py"
+APPLICATION_UNITS = ("terrace-documenso.service", "vaultwarden.service", "podman-terrace-windmill-server.service",
+                     "podman-terrace-windmill-worker.service")
+SERVER_CA = "/etc/terrace-rehearsal-ca.pem"
+DECLARED_MIB, DISK_GIB = 18432, 40        # lease-host.nix with applications, and the smallest disk the profile accepts
+REPOSITORY_LIMIT_MIB = 16384              # the demonstration's data is larger than the endpoint's default limit
 STORE_PATH = re.compile(r"/nix/store/[0-9abcdfghijklmnpqrsvwxyz]{32}-[A-Za-z0-9+_.?=-]+")
 ED25519 = re.compile(r"ssh-ed25519 ([A-Za-z0-9+/]{68})")
 BOOT_ID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
@@ -202,22 +215,50 @@ STEPS = (
          "final receipt; the timing ledger"),
 )
 STEP_IDS = tuple(step.id for step in STEPS)
+# A demonstration of the full profile: the first installation above, then the applications in use, a reboot between.
+APPLICATION_STEPS = (
+    *STEPS[:STEP_IDS.index("4.1")],
+    Step("A1", "people enrolled, applications opened by their release step",
+         "every application is closed until terrace-applications apply",
+         "Windmill waits for the approved list of accounts; then every writer active; only SSH and HTTPS listen "
+         "publicly, and HTTPS does not answer from outside the forward; health passes",
+         "transcript; public listeners"),
+    Step("A2", "every application used in a real browser through Terrace sign-in",
+         "the HTTPS forward answers",
+         "a document sent, signed and sealed; private variable and scripts run; vault items and files stored",
+         "seconds of each check"),
+    Step("A3", "years of data, then visitors, large scripts, people and backups together",
+         "every service passes its check on the filled server",
+         "at most 1 percent of the visitors' requests fail, every script succeeds, no process is ended for memory, at "
+         "most three quarters of the declared memory and disk used",
+         "memory, disk, response times, jobs, backups"),
+    Step("A4", "the applications' data restored in place from the backup before the load",
+         "the backup finished before the load",
+         "the checked records are those of the backup, and people sign in and work again",
+         "restore seconds and seconds of each check"),
+    STEPS[STEP_IDS.index("4.1")],
+    Step("A5", "every application used again after the reboot",
+         "the HTTPS forward answers again",
+         "the checked records are unchanged; every check passes; health passes",
+         "seconds of each check"),
+    STEPS[STEP_IDS.index("6")],
+)
 
 
-def select_steps(only=None, start=None, end=None):
-    ids = list(STEP_IDS)
+def select_steps(only=None, start=None, end=None, steps=STEPS):
+    ids = [step.id for step in steps]
     if only:
         chosen = [item.strip() for item in only.split(",") if item.strip()]
         if not chosen or any(item not in ids for item in chosen) or len(set(chosen)) != len(chosen):
             raise Refused("unknown or repeated step in --steps")
-        return [step for step in STEPS if step.id in chosen]
+        return [step for step in steps if step.id in chosen]
     if start and start not in ids or end and end not in ids:
         raise Refused("--from/--to name unknown steps")
     first = ids.index(start) if start else 0
     last = ids.index(end) if end else len(ids) - 1
     if first > last:
         raise Refused("--from/--to give an empty range")
-    return list(STEPS[first:last + 1])
+    return list(steps[first:last + 1])
 
 
 def listing(steps=STEPS):
@@ -297,12 +338,12 @@ def checked_address(address, port):
     return str(parsed)
 
 
-def read_variants(path):
+def read_variants(path, names=VARIANTS):
     data = json.loads(Path(path).read_text())
-    if not isinstance(data, dict) or set(data) != set(VARIANTS) \
+    if not isinstance(data, dict) or set(data) != set(names) \
             or not all(isinstance(value, str) and STORE_PATH.fullmatch(value) for value in data.values()) \
-            or len(set(data.values())) != len(VARIANTS):
-        raise Refused("the variants file is not lease-host.nix's `variants` output (v0, v1, release, v2 to v5)")
+            or len(set(data.values())) != len(names):
+        raise Refused("the variants file is not lease-host.nix's `variants` output (" + ", ".join(names) + ")")
     return data
 
 
@@ -473,8 +514,18 @@ class Driver:
     cleanup_failures: list = field(default_factory=list)
     interrupted_step: str = None
     timings: dict = field(default_factory=dict)
+    load_minutes: int = 30
+    snapshot: str = None
+    kept_records: dict = None
+    applications_open: bool = False
+    services: dict = None
 
     # -- low level --
+    @property
+    def device(self):
+        """The people's device (lease-device.nix) when this is a demonstration of the full profile, else None."""
+        return self.inputs.get("device")
+
     @property
     def work(self):
         return self.run / WORK
@@ -599,11 +650,11 @@ class Driver:
                          "TERRACE_ESCROW_RECIPIENT": self.inputs["escrowRecipient"]})
 
     # -- background SSH processes (the forwards and the second session) --
-    def start_background(self, name, argv, output=None):
+    def start_background(self, name, argv, output=None, errors=subprocess.DEVNULL):
         if name in self.processes and self.processes[name][0].poll() is None:
             raise Failed(f"{name} is already running")
         sink = open(output, "wb") if output else subprocess.DEVNULL
-        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.DEVNULL,
+        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=sink, stderr=errors,
                                    env=self.env(), start_new_session=True)
         if output:
             sink.close()
@@ -686,6 +737,8 @@ class Driver:
         states = self.unit_states(self.wanted_units())
         for unit, state in states.items():
             skipped = unit in ("terrace-cms.service", "terrace-web.service") and not cms_running \
+                and state["ActiveState"] == "inactive" and state["ConditionResult"] == "no"
+            skipped = skipped or unit in APPLICATION_UNITS and self.device and not self.applications_open \
                 and state["ActiveState"] == "inactive" and state["ConditionResult"] == "no"
             self.expect(state["ActiveState"] == "active" or skipped, f"{unit} active ({state['ActiveState']})")
         self.expect(self.failed_units() == [""], "no failed unit")
@@ -929,11 +982,13 @@ class Driver:
             attempt(f"{name} not verified gone", lambda name=name: self.stop_background(name))
         if self.sftp_attempted:
             attempt("the SFTP endpoint not verified stopped", self.stop_sftp)
-        for name in ("repository-password", "heartbeat.out", "wrong-known-hosts"):
+        for name in ("repository-password", "heartbeat.out", "wrong-known-hosts", HTTPS_SOCKET):
             attempt(f"{name} not removed", lambda name=name: (remove_file(self.work / name),
                                                               not os.path.lexists(self.work / name))[1])
 
         def scratch():
+            if (self.work / HTTPS_SOCKET).parent.exists():
+                (self.work / HTTPS_SOCKET).parent.rmdir()
             if self.work.exists():
                 self.work.rmdir()
             return not os.path.lexists(self.work)
@@ -1056,7 +1111,8 @@ def step_3_1(d):
     # stop and a check that no helper unit is left (clean-up).
     d.sftp_attempted = True
     result = d.command([d.tools.python, "-B", str(SFTP_TOOL), "start", "--directory", str(sftp), "--rclone",
-                        d.tools.rclone, "--seconds", str(d.sftp_seconds)], 120)
+                        d.tools.rclone, "--seconds", str(d.sftp_seconds),
+                        *(["--limit-mib", str(REPOSITORY_LIMIT_MIB)] if d.device else [])], 120)
     receipt = d.sftp_receipt()
     d.expect(receipt["hostKey"] == d.inputs["sftpHostKey"], "the endpoint serves the host key the build pinned")
     d.open_forward()
@@ -1066,7 +1122,8 @@ def step_3_1(d):
 def step_3_2(d):
     d.expect((d.run / STAGE / "ssh_host_ed25519_key").is_file(), "the staged host key exists")
     result = d.command([d.tools.terrace_secrets, "push", HOST, "--address", d.address, "--port", str(d.port),
-                        "--identity", str(d.run / OPERATOR_KEY)], 300, env=d.secrets_env())
+                        "--identity", str(d.run / OPERATOR_KEY), *(["--rehearsal"] if d.device else [])], 300,
+                       env=d.secrets_env())
     installed = re.search(r"^Installed ([0-9]+) encrypted secrets\.$", result.out, re.M)
     d.expect(installed and "Host state: not adopted" in result.out.splitlines(), "secrets installed; host not adopted")
     d.command([d.tools.terrace_secrets, "host", "unstage", HOST, "--stage", str(d.run / STAGE)], 60, env=d.secrets_env())
@@ -1080,6 +1137,10 @@ def step_3_2(d):
 
 def step_3_3(d):
     d.require_forward()
+    if d.device:
+        # Keycloak's first start makes the temporary administrator with which step A1 enrols the synthetic people.
+        d.root("install -d -m 0700 /run/terrace-rehearsal && install -m 0400 "
+               "/run/secrets/rendered/rehearsal/keycloak-bootstrap.env /run/terrace-rehearsal/keycloak-bootstrap.env", 30)
     result = d.root("terrace-production adopt --new", 600)
     d.expect("Adopted: the writers start now and at every boot." in result.out, "adopted")
     states = d.settled(cms_running=False)
@@ -1089,7 +1150,7 @@ def step_3_3(d):
 
 
 def step_3_4(d):
-    previous = json.loads(PREVIOUS_RELEASE.read_text())
+    previous = json.loads((NEXT_RELEASE if d.device else PREVIOUS_RELEASE).read_text())
     d.require_forward()
     migrate = d.root("systemctl start terrace-cms-migrate.service", 400)
     d.timings["migration-install"] = round(migrate.seconds, 1)
@@ -1392,13 +1453,191 @@ def step_6(d):
     o["status"] = d.status()
     o["closureBytes"] = int(d.ssh("nix --extra-experimental-features nix-command path-info -S /run/current-system",
                                   120).out.split()[-1])
-    o["snapshotsOffHost"] = restic_offhost(d, 2)
+    expected = 2
+    if d.device:
+        d.require_forward()
+        expected = len(json.loads(d.root("terrace-backup restic primary snapshots --json 2>/dev/null", 300).out))
+        d.expect(expected >= 2, "the repository holds the first backup and those of the demonstration")
+    o["snapshotsOffHost"] = restic_offhost(d, expected)
     return o
+
+
+# ---- The applications in use (platform/production/demo/services.py, shared with the virtual machines) ---------------
+
+class Machine:
+    """One machine as services.py expects it. RUN is run(command, timeout), which returns a Result."""
+
+    def __init__(self, run):
+        self.run = run
+
+    def execute(self, command, timeout=900):
+        result = self.run(command, timeout)
+        return result.code, result.out
+
+    def succeed(self, command, timeout=900):
+        result = self.run(command, timeout)
+        if result.code != 0:
+            raise Failed(f"exit {result.code}: {command[:160]}: {(result.out + result.err).strip()[-600:]}")
+        return result.out
+
+    def fail(self, command, timeout=900):
+        result = self.run(command, timeout)
+        if result.code == 0:
+            raise Failed(f"succeeded, a failure was expected: {command[:160]}")
+        return result.out
+
+    def wait_until_succeeds(self, command, timeout=900):
+        deadline = time.monotonic() + timeout
+        while self.run(command, timeout).code != 0:
+            if time.monotonic() > deadline:
+                raise Failed(f"did not succeed within {timeout} s: {command[:160]}")
+            time.sleep(2)
+
+
+def device_argv(d, command):
+    return [str(Path(d.device) / "bin/terrace-demo-device"), str(d.run / DEVICE), str(d.run / RUN_CA),
+            str(d.work / HTTPS_SOCKET), command]
+
+
+def open_device_forward(d):
+    """The device's only way out: a socket in the driver's scratch directory that ends at the host's own HTTPS port."""
+    path = d.work / HTTPS_SOCKET
+    d.stop_background("device-forward")
+    remove_file(path)
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    d.start_background("device-forward", d.ssh_argv(None, extra=["-N", "-o", "ExitOnForwardFailure=yes",
+                                                                 "-L", f"{path}:127.0.0.1:443"]))
+    deadline = time.monotonic() + 30
+    while not path.exists():
+        d.expect(d.alive("device-forward") and time.monotonic() < deadline, "the device's HTTPS forward came up")
+        time.sleep(1)
+
+
+def load_services(d):
+    """services.py with this lease as its harness; the seconds of its steps go to d.obs."""
+    @contextlib.contextmanager
+    def step(name):
+        d.note(name)
+        started = time.monotonic()
+        yield
+        d.obs[name] = round(time.monotonic() - started, 1)
+
+    def hand_over(source, target):
+        # It can sign the document, so it stays out of the transcript and of temporary files.
+        text = d.read_secret(d.ssh_argv(shlex.join(["sudo", "-n", "cat", source])), 60, shown=f"hand over {source}")
+        path = d.run / DEVICE / Path(target).relative_to("/root")
+        remove_file(path)
+        write_new(path, text, 0o400)
+
+    def start_work(name, command):
+        d.start_background("work-" + name, device_argv(d, command), d.run / DEVICE / f"{name}.log", subprocess.STDOUT)
+
+    names = {
+        "app": Machine(lambda command, timeout: d.ssh(shlex.join(["sudo", "-n", "bash", "-c", "set -euo pipefail; " + command]),
+                                                      timeout, ok=None, shown=f"sudo: {command[:400]}")),
+        "operator": Machine(lambda command, timeout: d.command(device_argv(d, command), timeout, ok=None,
+                                                               shown=f"device: {command[:400]}")),
+        "step": step, "hand_over": hand_over, "start_work": start_work,
+        "work_ended": lambda name: d.processes["work-" + name][0].poll(),
+        "CA": SERVER_CA, "LOAD_MINUTES": d.load_minutes, "DECLARED_MIB": DECLARED_MIB, "DISK_GIB": DISK_GIB,
+        "CLOSURE_MIB": 0,  # on this host the system is on the measured disk
+    }
+    exec(compile(SERVICES.read_text(), str(SERVICES), "exec"), names)  # noqa: S102 - this tree's own file
+    return names
+
+
+def with_services(function):
+    """A step of the demonstration: a false assertion of services.py fails it like any other guard, without a value."""
+    def run(d):
+        d.services = d.services or load_services(d)
+        d.obs.clear()
+        try:
+            facts = function(d, d.services) or {}
+        except AssertionError as problem:
+            message = str(problem)[:1500]
+            d.redactor.check(message.encode(), "a failed check")
+            raise Failed(message) from None
+        return facts | {"seconds": dict(d.obs)}
+    return run
+
+
+@with_services
+def step_a1(d, s):
+    app, operator = s["app"], s["operator"]
+    app.succeed(f"SSL_CERT_FILE={SERVER_CA} python3 /etc/gateway-protocol.py seed && rm -rf /run/terrace-rehearsal", timeout=240)
+    s["add_content"]()
+    d.expect(app.succeed("terrace-applications status").count("closed until terrace-applications apply") == 3,
+             "every application is closed until its release step")
+    s["applications"]("documenso vaultwarden")
+    s["open_windmill"]()
+    d.applications_open = True
+    units = d.settled()
+    s["backup"]()
+    app.succeed("systemctl start terrace-backup-freshness.service", timeout=120)
+    s["health"]("first installation")
+    s["public_listeners"]()
+    if not ipaddress.IPv4Address(d.address).is_loopback:
+        try:
+            socket.create_connection((d.address, 443), timeout=10).close()
+            answered = True
+        except OSError:
+            answered = False
+        d.expect(not answered, "TCP 443 at the host's address does not answer from the build machine")
+    open_device_forward(d)
+    operator.succeed("mkdir -p -m 0700 /root/.pki/nssdb && certutil -N -d sql:/root/.pki/nssdb --empty-password && "
+                     f"certutil -A -d sql:/root/.pki/nssdb -n TerraceDemonstration -t C,, -i {SERVER_CA}")
+    for name in (*NAMES, *APPLICATION_NAMES):
+        operator.succeed(f"curl --cacert {SERVER_CA} -s -o /dev/null --max-time 20 https://{name}/", timeout=30)
+    return {"units": units}
+
+
+@with_services
+def step_a2(d, s):
+    s["measure"]()
+    s["create_everything"]()
+
+
+@with_services
+def step_a3(d, s):
+    with s["step"]("a few years of data"):
+        filled = s["app"].succeed("python3 /etc/terrace-demo-fill.py 2>&1", timeout=1800)
+    d.kept_records, d.snapshot = s["witness"](), s["backup"]()
+    s["use_everything"]("filled")
+    with s["step"](f"{d.load_minutes} minutes of load"):
+        load = s["busy"]()
+    return {"filled": filled.strip()[-2000:], "measured": s["measured"]() | {"load": load}}
+
+
+@with_services
+def step_a4(d, s):
+    d.expect(bool(d.snapshot), "a backup was taken before the load")
+    with s["step"]("restore in place"):
+        s["restore_in_place"](d.snapshot)
+    d.settled()
+    s["kept"](d.kept_records, "restore in place")
+    s["use_everything"]("restored", restored=True)
+    measured = s["measured"]()
+    s["app"].succeed("touch /run/demo-measure-stop")
+    s["discard_replaced"]()
+    s["health"]("restored")
+    d.kept_records = s["witness"]()
+    d.stop_background("device-forward")
+    return {"measured": measured}
+
+
+@with_services
+def step_a5(d, s):
+    open_device_forward(d)
+    s["kept"](d.kept_records, "reboot")
+    s["use_everything"]("rebooted")
+    s["backup"]()
+    s["health"]("rebooted")
 
 
 STEP_FUNCTIONS = {"2.1": step_2_1, "3.1": step_3_1, "3.2": step_3_2, "3.3": step_3_3, "3.4": step_3_4,
                   "3.5": step_3_5, "4.1": step_4_1, "5.1": step_5_1, "5.2": step_5_2, "5.3": step_5_3,
-                  "5.4": step_5_4, "5.5": step_5_5, "6": step_6}
+                  "5.4": step_5_4, "5.5": step_5_5, "6": step_6, "A1": step_a1, "A2": step_a2, "A3": step_a3,
+                  "A4": step_a4, "A5": step_a5}
 
 
 # ---- run ----------------------------------------------------------------------------------------------------------
@@ -1408,6 +1647,8 @@ def load_inputs(run):
     if not isinstance(inputs.get("backupPort"), int) or not ED25519.fullmatch(inputs.get("sftpHostKey", "")) \
             or not re.fullmatch(r"age1[02-9ac-hj-np-z]{58}", inputs.get("escrowRecipient", "")):
         raise Refused("lease-inputs.json lacks backupPort, sftpHostKey or escrowRecipient")
+    if inputs.get("device") is not None and not STORE_PATH.fullmatch(str(inputs["device"])):
+        raise Refused("lease-inputs.json names a device that is not a store path")
     return inputs
 
 
@@ -1480,10 +1721,14 @@ def check_run(run, address, port, variants_path, tools=None, sftp_seconds=14400)
         raise Refused("the two deploy keys must differ")
     if os.path.lexists(run / WORK):
         raise Refused(f"{WORK} exists in the run directory: an earlier run did not clean up")
-    variants = read_variants(variants_path)
+    inputs = load_inputs(run)
+    variants = read_variants(variants_path, ("v0",) if inputs.get("device") else VARIANTS)
+    if inputs.get("device"):
+        private_directory(run / DEVICE)
     if tools is not None:
         check_tools(tools, sftp_seconds)
-        missing = [name for name, path in variants.items() if not store_path_exists(path)]
+        built = variants | ({"device": inputs["device"]} if inputs.get("device") else {})
+        missing = [name for name, path in built.items() if not store_path_exists(path)]
         if missing:
             raise Refused(f"variant store paths missing on this machine: {', '.join(missing)}")
         keygen = os.path.join(os.path.dirname(executable(tools.ssh, "ssh")), "ssh-keygen")
@@ -1496,7 +1741,7 @@ def check_run(run, address, port, variants_path, tools=None, sftp_seconds=14400)
             raise Refused("host-operator-ed25519.pub is not the operator key's public half")
         if bootstrap == operator:
             raise Refused("the bootstrap key must differ from the installed operator key (step 2.1 shows it refused)")
-    return run, variants, load_inputs(run)
+    return run, variants, inputs
 
 
 def step_receipt(driver, step, status, started, seconds, error, observations):
@@ -1568,7 +1813,9 @@ def cmd_run(args):
         tools = Tools(rclone=args.rclone, restic=args.restic, sops=args.sops, terrace_secrets=args.terrace_secrets,
                       curl=args.curl, ssh=args.ssh_binary, nix=args.nix)
         run, variants, inputs = check_run(args.run, address, args.port, args.variants, tools, args.sftp_seconds)
-        steps = select_steps(args.steps, args.start, args.end)
+        steps = select_steps(args.steps, args.start, args.end, APPLICATION_STEPS if inputs.get("device") else STEPS)
+        if not 1 <= args.load_minutes <= 60:
+            raise Refused("--load-minutes must be 1 to 60")
         if args.dry_run:
             print(f"Inputs accepted; would run against {known_hosts_name(address, args.port)}:")
             print(listing(steps), end="")
@@ -1579,7 +1826,7 @@ def cmd_run(args):
         print(f"lease_host_steps: refused: {message}", file=sys.stderr)
         return EXIT_INPUTS
     driver = Driver(run=run, address=address, port=args.port, evidence=evidence, tools=tools, variants=variants,
-                    inputs=inputs, sftp_seconds=args.sftp_seconds)
+                    inputs=inputs, sftp_seconds=args.sftp_seconds, load_minutes=args.load_minutes)
     signals = SIGNALS
     previous = {sig: signal.signal(sig, interrupt_once) for sig in signals}
     failed = redactor = None
@@ -1589,6 +1836,10 @@ def cmd_run(args):
         (run / WORK).mkdir(mode=0o700)
         for name in (BOOTSTRAP_KEY, OPERATOR_KEY, DEPLOY_KEY, SPARE_KEY, ESCROW, SFTP + "/sftp-host-key"):
             driver.redactor.add_file(run / name)
+        for path in sorted((run / DEVICE).glob("*/credentials.json")) if driver.device else ():
+            for person in json.loads(path.read_text())["users"]:
+                for key in ("password", "masterPassword"):
+                    driver.redactor.add_bytes(person.get(key, "").encode(), "a synthetic person's password")
         evidence.log(f"run start: {len(steps)} step(s) {' '.join(step.id for step in steps)}; "
                      f"womb {inputs.get('wombRevision', 'unrecorded')}")
         try:
@@ -1642,11 +1893,16 @@ def cmd_prepare(args):
     try:
         run = private_directory(args.run)
         names = (OPERATOR_KEY, OPERATOR_KEY + ".pub", DEPLOY_KEY, DEPLOY_KEY[:-4] + ".pub", SPARE_KEY,
-                 SPARE_KEY[:-4] + ".pub", ESCROW, RUN_CA, STORE, STAGE, SFTP, SFTP_CLIENT, INPUTS_JSON, INPUTS_NIX)
+                 SPARE_KEY[:-4] + ".pub", ESCROW, RUN_CA, STORE, STAGE, SFTP, SFTP_CLIENT, INPUTS_JSON, INPUTS_NIX,
+                 *([DEVICE] if args.device else []))
         if any(os.path.lexists(run / name) for name in names):
             raise Refused("run material already exists in this directory")
+        if args.device and (not STORE_PATH.fullmatch(args.device) or not store_path_exists(args.device)):
+            raise Refused("--device must be the store path of infra/nixos/lease-device.nix")
+        if args.device:  # one system at the pinned release: there is no previous one
+            args.previous_web_archive, args.previous_cms_archive = args.web_archive, args.cms_archive
         for path in (args.web_archive, args.cms_archive, args.previous_web_archive, args.previous_cms_archive):
-            if not Path(path).is_file():
+            if not path or not Path(path).is_file():
                 raise Refused("a release archive is missing")
         if not Path(args.tfc_source).is_dir() or not re.fullmatch(r"[0-9a-f]{40}", args.womb_revision):
             raise Refused("--tfc-source must be a directory and --womb-revision a full commit")
@@ -1689,10 +1945,16 @@ def cmd_prepare(args):
         call([args.terrace_secrets, "escrow", "create", str(run / ESCROW)], environment=secrets_env)
         # The recipient the host is built with (escrowRecipient) is the one every later `check` and `push` compares.
         secrets_env["TERRACE_ESCROW_RECIPIENT"] = (run / STORE / "escrow.recipient").read_text().strip()
-        call([args.terrace_secrets, "host", "create", HOST, "--role", "app", "--stage", str(run / STAGE)],
-             environment=secrets_env)
+        call([args.terrace_secrets, "host", "create", HOST, "--role", "app", "--stage", str(run / STAGE),
+              *(["--feature", "applications"] if args.device else [])], environment=secrets_env)
         call([args.terrace_secrets, "generate", HOST], environment=secrets_env)
-        # The run CA and the leaf for the three names; the CA key and the leaf files never outlive this command.
+        if args.device:
+            home = run / DEVICE
+            for path in (home, *(home / f"{name}-functional" for name in ("documenso", "windmill", "vaultwarden"))):
+                path.mkdir(mode=0o700)
+            call([str(Path(args.device) / "bin/demo-secrets")], environment=dict(secrets_env, DEVICE_HOME=str(home)))
+        names_served = NAMES + (APPLICATION_NAMES if args.device else ())
+        # The run CA and the leaf for the names the host serves; the CA key and the leaf files never outlive this command.
         scratch = Path(tempfile.mkdtemp(prefix="tls-", dir=run))
         ca_key, leaf_key, leaf, request, ext = (scratch / n for n in ("ca-key.pem", "leaf-key.pem", "leaf.pem",
                                                                        "leaf.csr", "leaf.ext"))
@@ -1704,7 +1966,7 @@ def cmd_prepare(args):
         call([args.openssl, "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", str(leaf_key)])
         call([args.openssl, "req", "-new", "-key", str(leaf_key), "-subj", f"/CN={NAMES[0]}", "-out", str(request)])
         write_new(ext, "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
-                       "extendedKeyUsage=serverAuth\nsubjectAltName=" + ",".join(f"DNS:{n}" for n in NAMES) + "\n")
+                       "extendedKeyUsage=serverAuth\nsubjectAltName=" + ",".join(f"DNS:{n}" for n in names_served) + "\n")
         call([args.openssl, "x509", "-req", "-in", str(request), "-CA", str(run / RUN_CA), "-CAkey", str(ca_key),
               "-set_serial", str(int.from_bytes(os.urandom(8), "big")), "-days", str(LEAF_DAYS), "-extfile", str(ext), "-out", str(leaf)])
         # The host's `terrace-tls check` (and its daily expiry timer) fails a certificate with fewer than
@@ -1712,7 +1974,7 @@ def cmd_prepare(args):
         call([args.openssl, "x509", "-noout", "-checkend", str((TLS_CHECK_DAYS + 7) * 86400), "-in", str(leaf)])
         call([args.terrace_secrets, "set", HOST, "tls/certificate"], stdin=leaf.read_bytes(), environment=secrets_env)
         call([args.terrace_secrets, "set", HOST, "tls/key"], stdin=leaf_key.read_bytes(), environment=secrets_env)
-        call([args.terrace_secrets, "check", HOST], environment=secrets_env, report=True)
+        call([args.terrace_secrets, "check", HOST, *(["--rehearsal"] if args.device else [])], environment=secrets_env, report=True)
         client = call([args.terrace_secrets, "public", HOST, "backup/primary/sftp-key"], environment=secrets_env,
                       capture=True)
         write_new(run / SFTP_CLIENT, client, 0o644)
@@ -1729,7 +1991,8 @@ def cmd_prepare(args):
                   "webArchive": str(Path(args.web_archive).resolve()), "cmsArchive": str(Path(args.cms_archive).resolve()),
                   "previousWebArchive": str(Path(args.previous_web_archive).resolve()),
                   "previousCmsArchive": str(Path(args.previous_cms_archive).resolve()),
-                  "tfcSource": str(Path(args.tfc_source).resolve()), "wombRevision": args.womb_revision, "keyTag": tag}
+                  "tfcSource": str(Path(args.tfc_source).resolve()), "wombRevision": args.womb_revision, "keyTag": tag,
+                  **({"device": args.device} if args.device else {})}
         write_new(run / INPUTS_JSON, json.dumps(inputs, indent=1, sort_keys=True) + "\n", 0o644)
         nix = ["{"]
         for key in ("disk", "escrowRecipient", "backupHostKey", "webArchive", "cmsArchive", "previousWebArchive",
@@ -1739,6 +2002,8 @@ def cmd_prepare(args):
         nix.append(f"  deployKeys = [{' '.join(json.dumps(k) for k in deploy_public)}];")
         nix.append(f"  runCa = {run / RUN_CA};")
         nix.append(f"  backupPort = {args.backup_port};")
+        if args.device:
+            nix.append("  applications = true;")
         nix.append("}")
         write_new(run / INPUTS_NIX, "\n".join(nix) + "\n", 0o644)
     except (Failed, OSError, subprocess.SubprocessError) as error:
@@ -1810,12 +2075,15 @@ def cmd_pin(args):
 def parser():
     top = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = top.add_subparsers(dest="command", required=True)
-    sub.add_parser("list", help="list the steps with their guards, expected observations and evidence")
+    listed = sub.add_parser("list", help="list the steps with their guards, expected observations and evidence")
+    listed.add_argument("--applications", action="store_true", help="the steps of a demonstration of the full profile")
     prepare = sub.add_parser("prepare", help="run sheet step 0.6: the run material")
     prepare.add_argument("run", type=Path)
-    for name in ("terrace-secrets", "openssl", "ssh-keygen", "web-archive", "cms-archive", "previous-web-archive",
-                 "previous-cms-archive", "tfc-source", "womb-revision"):
+    for name in ("terrace-secrets", "openssl", "ssh-keygen", "web-archive", "cms-archive", "tfc-source", "womb-revision"):
         prepare.add_argument("--" + name, required=True)
+    prepare.add_argument("--previous-web-archive", help="required without --device")
+    prepare.add_argument("--previous-cms-archive", help="required without --device")
+    prepare.add_argument("--device", help="prepare a demonstration of the full profile: the built infra/nixos/lease-device.nix")
     prepare.add_argument("--nix", default="nix")
     prepare.add_argument("--disk", default="/dev/sda")
     prepare.add_argument("--backup-port", type=int, default=22433)
@@ -1838,8 +2106,9 @@ def parser():
     run.add_argument("--sftp-seconds", type=int, default=14400)
     selection = run.add_mutually_exclusive_group()
     selection.add_argument("--steps", help="comma-separated step ids (development)")
-    selection.add_argument("--from", dest="start", choices=STEP_IDS)
-    run.add_argument("--to", dest="end", choices=STEP_IDS)
+    selection.add_argument("--from", dest="start")
+    run.add_argument("--to", dest="end")
+    run.add_argument("--load-minutes", type=int, default=30, help="a demonstration only: how long the server is kept busy")
     run.add_argument("--dry-run", action="store_true", help="validate the inputs and list the selected steps only")
     return top
 
@@ -1848,7 +2117,7 @@ def main(argv=None):
     args = parser().parse_args(argv)
     os.umask(0o077)
     if args.command == "list":
-        print(listing(), end="")
+        print(listing(APPLICATION_STEPS if args.applications else STEPS), end="")
         return EXIT_PASS
     if args.command == "prepare":
         return cmd_prepare(args)

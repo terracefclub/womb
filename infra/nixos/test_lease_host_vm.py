@@ -17,6 +17,10 @@ provider's server does. The fixture then takes the lease's own path, with the sa
 
 Only the provider binding, the bootstrap review and the store copy's address are substituted (as in
 test_stock_kexec_native.py). The guest is stopped when the fixture ends, also after a failure, and verified gone.
+With --device (infra/nixos/lease-device.nix) it rehearses a demonstration of the full profile instead
+(docs/production-demo.md, "On a rented server"): the applications' steps, no update variants.
+
+The host steps run with the command and the whole environment the lease driver gives them.
 docs/cloud-rehearsal.md, "VM rehearsal of the host steps", says how to rerun it and what it cannot show.
 """
 
@@ -34,6 +38,9 @@ import time
 from unittest.mock import patch
 
 import lease_host_steps as steps
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cloud"))
+import rehearsal_lease_driver as lease_driver
 import lease_install_plan as plan
 import rescue_install as install
 import stock_kexec
@@ -74,7 +81,8 @@ def prepare_and_build(args, run, evidence, facts):
     logged([sys.executable, "-B", str(HERE / "lease_host_steps.py"), "prepare", str(run),
             "--terrace-secrets", args.terrace_secrets, "--openssl", args.openssl, "--ssh-keygen", args.ssh_keygen,
             "--web-archive", args.web_archive, "--cms-archive", args.cms_archive,
-            "--previous-web-archive", args.previous_web_archive, "--previous-cms-archive", args.previous_cms_archive,
+            *(["--device", args.device] if args.device else
+              ["--previous-web-archive", args.previous_web_archive, "--previous-cms-archive", args.previous_cms_archive]),
             "--tfc-source", args.tfc_source, "--womb-revision", revision], evidence / "prepare.log", 600)
     outputs = {}
     for name in ("install", "variants"):
@@ -118,15 +126,23 @@ def boot_installed(args, run, process, qmp, facts):
 
 
 def run_driver(args, run, variants, evidence, facts):
-    argv = [sys.executable, "-B", str(HERE / "lease_host_steps.py"), "run", str(run), "--address", "127.0.0.1",
-            "--port", str(args.port), "--evidence", str(evidence / "driver"), "--variants", str(variants),
-            "--rclone", args.rclone, "--restic", args.restic, "--sops", args.sops,
-            "--terrace-secrets", args.terrace_secrets]
+    cfg = lease_driver.Config(run_directory=run, source=args.checkout, variants=variants, rclone=args.rclone,
+                              restic=args.restic, sops=args.sops, terrace_secrets=args.terrace_secrets,
+                              nix=args.nix, child_path=args.child_path, applications=bool(args.device))
+    step = lease_driver.run_steps(cfg)[-1]
+    install.require(step.host, "the lease driver's last step is the host steps")
+    argv = [part.format(address="127.0.0.1") for part in step.command]
+    argv[argv.index("--evidence") + 1] = str(evidence / "driver")
+    argv += ["--port", str(args.port)]
+    if args.device:
+        argv += ["--load-minutes", str(args.load_minutes)]
     if args.steps:
         argv += ["--steps", args.steps]
+    facts["driverEnvironment"] = sorted(cfg.child_env())
     start = time.monotonic()
     with open(evidence / "driver.out", "wb") as out:
-        driver = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+        driver = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                  env=cfg.child_env(), cwd=run)
         try:
             code = driver.wait()
         except BaseException:
@@ -168,7 +184,8 @@ def exercise(args, run, evidence, facts):
     qmp = Path(monitor) / "qmp.sock"
     try:
         with native.guest(args, overlay, seed, serial, facts, qmp, run / "efi-vars.fd",
-                          memory_mib=args.memory_mib, cpus=args.cpus) as process, \
+                          memory_mib=args.memory_mib, cpus=args.cpus,
+                          extra=["-device", "virtio-balloon-pci,free-page-reporting=on"]) as process, \
                 patch.object(install, "bootstrap_authority", side_effect=lambda *_a: (stock_binding, public, options, ssh)), \
                 patch.object(install, "remaining", side_effect=lambda _d, _b, limit: limit):
             stage("proof")
@@ -252,9 +269,15 @@ def main():
     parser.add_argument("--cpus", type=int, default=8, help="the CPX42's 8 vCPUs")
     parser.add_argument("--steps", help="development: pass a step selection to the driver")
     for tool in ("qemu", "qemu-img", "mkfs-vfat", "mcopy", "ovmf-code", "ovmf-vars", "openssl", "ssh-keygen",
-                 "terrace-secrets", "rclone", "restic", "sops", "web-archive", "cms-archive", "previous-web-archive",
-                 "previous-cms-archive", "tfc-source"):
+                 "terrace-secrets", "rclone", "restic", "sops", "web-archive", "cms-archive", "tfc-source"):
         parser.add_argument("--" + tool, required=True)
+    parser.add_argument("--previous-web-archive", help="required without --device")
+    parser.add_argument("--previous-cms-archive", help="required without --device")
+    parser.add_argument("--device", help="rehearse a demonstration of the full profile with this device")
+    parser.add_argument("--load-minutes", type=int, default=30)
+    parser.add_argument("--nix", default="/run/current-system/sw/bin/nix")
+    parser.add_argument("--child-path", default="/run/wrappers/bin:/run/current-system/sw/bin",
+                        help="the whole PATH of the host steps, as the lease driver's option of this name")
     args = parser.parse_args()
     facts = {"stage": "inputs", "memoryMiB": args.memory_mib, "cpus": args.cpus}
     code = 1

@@ -511,6 +511,66 @@ class Secrets(Harness):
         self.assert_no_planted()
 
 
+class Demonstration(Harness):
+    """`--applications`: the full profile on the larger server (docs/production-demo.md)."""
+
+    DEVICE = f"/nix/store/{'v' * 32}-terrace-lease-device"
+
+    def setUp(self):
+        super().setUp()
+        self.prepared(device=self.DEVICE)
+        (self.R / "device/documenso-functional").mkdir(parents=True, mode=0o700)
+        self.private(self.R / "device/documenso-functional/credentials.json", PLANTED["hostkey"] + "-people")
+        Path(os.path.realpath(self.R / "variants")).write_text(json.dumps({"v0": SYSTEM}))
+
+    def prepared(self, **more):
+        self.private(self.R / "lease-inputs.json", json.dumps({"wombRevision": REV, "disk": "/dev/sda", **more}), 0o644)
+
+    def config(self, **changes):
+        return super().config(**({"applications": True, "location": "hel1"} | changes))
+
+    def call(self, label):
+        return next(argv for name, argv in self.tools.calls if name == label)
+
+    def test_a_whole_run_rents_the_larger_server_and_leaves_nothing(self):
+        self.assertEqual(self.drive(), driver.EXIT_PASS, self.err.getvalue())
+        self.assertEqual(self.call("0.8a")[-4:], ["--server-type", "cx53", "--location", "hel1"])
+        cohort = json.loads((self.R / "original-input.json").read_text())
+        self.assertEqual((cohort["appType"], cohort["location"]), ("cx53", "hel1"))
+        self.assertEqual(self.call("1.1a")[-1], str(int(FIXED) + 18000))
+        self.assert_teardown_complete()
+        self.assertFalse((self.R / "device").exists())
+        self.assertFalse((self.R / "provider-token").exists())
+
+    def test_the_plan_names_the_server_its_cost_and_its_window(self):
+        plan = driver.make_plan(self.config(), self.tools, FIXED)
+        text = driver.render_plan(plan, "0" * 64)
+        self.assertIn("Server: cx53 in hel1", text)
+        self.assertIn("(now+18000 at arming)", text)
+        self.assertEqual((plan["cost"]["serverType"], plan["window"]["worstCaseSeconds"]), ("cx53", 19800))
+        self.assertIn(["list", "--applications"], [argv[-2:] for _, argv in self.tools.calls])
+        self.assertIn(self.DEVICE, self.call("plan-store-validity"))
+        bounds = {step["id"]: step["boundSeconds"] for step in plan["steps"]}
+        self.assertEqual((bounds["1.6b"], bounds["2.1-6"]), (4500, 9000))
+        # The host steps still fit when the install took all of its time.
+        self.assertGreater(18000 - bounds["1.6b"] - driver.TEARDOWN_RESERVE - driver.MARGIN, bounds["2.1-6"])
+
+    def test_the_prepared_material_must_be_for_this_kind_of_lease(self):
+        for changes, inputs in (({"applications": False}, {"device": self.DEVICE}), ({}, {})):
+            self.prepared(**inputs)
+            with self.assertRaisesRegex(driver.Refused, "the other kind of lease"):
+                driver.make_plan(self.config(**changes), self.tools, FIXED)
+        self.prepared(device=self.DEVICE)
+        shutil.rmtree(self.R / "device")
+        with self.assertRaisesRegex(driver.Refused, "device/ missing"):
+            driver.make_plan(self.config(), self.tools, FIXED)
+
+    def test_the_update_variants_are_refused(self):
+        Path(os.path.realpath(self.R / "variants")).write_text(json.dumps(VARIANTS))
+        with self.assertRaisesRegex(driver.Refused, "G6: variants"):
+            driver.make_plan(self.config(), self.tools, FIXED)
+
+
 class FailureAtEveryStep(Harness):
     def run_failing(self, step):
         if not step.internal:
