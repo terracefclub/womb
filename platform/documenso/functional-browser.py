@@ -50,6 +50,26 @@ def login_counter(facts, name):
     facts[name] = min(255, facts[name] + 1)
 
 
+def choose_until_sent(page, upload, file, attempts=6):
+    """Choose a file until the upload request leaves the browser; return the attempt that did.
+
+    The server-rendered input exists before the page can use it, and a file chosen
+    too early is silently lost (inferred from failures on I/O-loaded hosts). A file
+    is chosen again only while no upload request has been seen.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            with page.expect_request(lambda request: request.method == "POST"
+                                     and "envelope" in urlsplit(request.url).path, timeout=10000):
+                upload.set_input_files([])
+                upload.set_input_files(file)
+            return attempt
+        except Exception as error:
+            if login_exception_class(error) != "PlaywrightTimeout" or attempt == attempts:
+                raise
+            print("Documenso ignored upload choice " + str(attempt) + "; choosing again.", file=sys.stderr)
+
+
 login_diagnostics = None
 # Bounded facts about the last API requests (fixed labels, HTTP status, elapsed milliseconds, the server's Date
 # header minus the local clock in whole seconds, exception class): never URLs, bodies, headers or values.
@@ -465,20 +485,9 @@ def main():
                     ui_diagnostics["documentRoute"] = int(urlsplit(page.url).path == "/t/rehearsal-team/documents" and urlsplit(page.url).netloc == "documents.terrace.invalid")
                     assert response.status == 200 and ui_diagnostics["documentRoute"] == 1
                     stage = "native unsigned PDF upload"
-                    # The server-rendered input exists before the page can use it, and a
-                    # file chosen too early is silently lost (seen on I/O-loaded hosts).
-                    # Choose again only while no upload request has left the browser.
-                    upload = page.get_by_test_id("document-upload-input").first
-                    for attempt in range(1, 7):
-                        try:
-                            with page.expect_request(lambda request: request.method == "POST" and "envelope" in urlsplit(request.url).path, timeout=10000):
-                                upload.set_input_files([])
-                                upload.set_input_files({"name": "synthetic-unsigned.pdf", "mimeType": "application/pdf", "buffer": pdf_fixture()})
-                            break
-                        except Exception as error:
-                            if login_exception_class(error) != "PlaywrightTimeout" or attempt == 6:
-                                raise
-                            print("Documenso ignored upload choice " + str(attempt) + "; choosing again.", file=sys.stderr)
+                    choose_until_sent(page, page.get_by_test_id("document-upload-input").first,
+                                      {"name": "synthetic-unsigned.pdf", "mimeType": "application/pdf",
+                                       "buffer": pdf_fixture()})
                     page.wait_for_url(re.compile(r"/t/rehearsal-team/documents/.+/edit"))
                     stage = "native original PDF download"
                     # v2 starts at Document & Recipients; its PDF canvas belongs
