@@ -29,7 +29,7 @@ OUT=$SCRATCH/$NAME
 LOCK=${BUILD_LOCK:-}
 APPLICATIONS=${APPLICATIONS:-}
 [[ $LOCK == /* ]] || { echo "refused: set BUILD_LOCK to the shared build lock file (an absolute path)" >&2; exit 2; }
-[[ $NAME =~ ^[a-z0-9-]+$ && ! -e $E && ! -e $OUT ]] || { echo "refused: bad run name, or evidence/output exists" >&2; exit 2; }
+[[ $NAME =~ ^[a-z0-9-]+$ && ! -e $E && ! -e $OUT && ! -e $OUT-tools ]] || { echo "refused: bad run name, or evidence/output exists" >&2; exit 2; }
 install -d -m 0700 "$E" "$SCRATCH"
 log() { echo "$(date -u +%FT%TZ) $*" >>"$E/steps.log"; }
 stage() { local name=$1; shift; local rc; "$@" >"$E/$name.out" 2>&1; rc=$?; log "$name exit $rc"; return $rc; }
@@ -58,7 +58,7 @@ finish() {
   local code=$1
   if stage verify-off verify_off; then
     # Purge the run's disks, keys and synthetic data by exact path (pass or fail), then confirm.
-    stage purge bash -c 'rm -rf -- "$1" && test ! -e "$1"' _ "$OUT" || code=3
+    stage purge bash -c 'rm -rf -- "$1" "$1-tools" && test ! -e "$1"' _ "$OUT" || code=3
   else
     log "NOT purged: the guest or a unit is not verified off; $OUT kept, escalate"
     code=3
@@ -84,7 +84,8 @@ space() {
 }
 stage space space || { log "stopped: less than 100 GB free"; finish 1; }
 # One named output each (a multi-output package prints every output otherwise, man pages first).
-pin() { nix build --no-link --print-out-paths --impure --option builders "" --expr \
+# The links keep them from the builder's timed garbage collection while the run waits for the lock.
+pin() { nix build --out-link "$OUT-tools/$1" --print-out-paths --impure --option builders "" --expr \
   "(import (builtins.getFlake \"path:$REPO/platform\").inputs.nixpkgs {system = \"x86_64-linux\";}).$1"; }
 tools() {
   set -e
@@ -98,15 +99,16 @@ tools() {
     echo "sops=$(pin sops.out)"
     echo "dosfstools=$(pin dosfstools.out)"
     echo "mtools=$(pin mtools.out)"
-    echo "secrets=$(nix build --no-link --print-out-paths --option builders "" "path:$REPO/platform#terrace-secrets")"
+    echo "secrets=$(nix build --out-link "$OUT-tools/secrets" --print-out-paths --option builders "" "path:$REPO/platform#terrace-secrets")"
     if [[ -n $APPLICATIONS ]]; then
-      echo "device=$(nix build --no-link --print-out-paths --impure --option builders "" --file "$REPO/infra/nixos/lease-device.nix" --argstr tfcSource "$T")"
+      echo "device=$(nix build --out-link "$OUT-tools/device" --print-out-paths --impure --option builders "" --file "$REPO/infra/nixos/lease-device.nix" --argstr tfcSource "$T")"
     fi
-    echo "archive=$(nix build --no-link --print-out-paths --impure --option builders "" --file "$REPO/infra/nixos/kexec-installer.nix" archive)"
+    echo "archive=$(nix build --out-link "$OUT-tools/archive" --print-out-paths --impure --option builders "" --file "$REPO/infra/nixos/kexec-installer.nix" archive)"
   } >"$E/tools.env"
 }
 gate
-stage tools flock -w 28800 "$LOCK" env REPO="$REPO" E="$E" T="$T" APPLICATIONS="$APPLICATIONS" bash -c "$(declare -f pin tools); tools" || { log "stopped: tools"; finish 1; }
+install -d -m 0700 "$OUT-tools"
+stage tools flock -w 28800 "$LOCK" env REPO="$REPO" E="$E" T="$T" OUT="$OUT" APPLICATIONS="$APPLICATIONS" bash -c "$(declare -f pin tools); tools" || { log "stopped: tools"; finish 1; }
 # shellcheck disable=SC1091
 source "$E/tools.env"
 # Seconds, not hours: every tool is one executable file, and `prepare` works in a scratch run directory.
