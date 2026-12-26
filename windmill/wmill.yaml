@@ -16,7 +16,7 @@ includeTriggers: true
 includeUsers: true
 includeGroups: true
 includeSettings: true
-includeKey: true
+includeKey: false
 gitBranches:
   trunk:
     overrides: {}

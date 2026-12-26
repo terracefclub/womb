@@ -17,3 +17,6 @@ result-*
 /.env
 /.env.*
 !/.env.example
+# Windmill's workspace encryption key must never be exported into this repository.
+encryption_key
+encryption_key.*
