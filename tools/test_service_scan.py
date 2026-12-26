@@ -91,7 +91,7 @@ class CompareTests(unittest.TestCase):
 
 
 class IssueTests(unittest.TestCase):
-    def track(self, status, issues, verdict=None):
+    def track(self, status, issues, verdict=None, **options):
         calls = []
 
         def run(*arguments):
@@ -105,7 +105,7 @@ class IssueTests(unittest.TestCase):
             report = Path(directory) / "services.json"
             if verdict:
                 report.write_text(json.dumps({"web": verdict}))
-            ISSUE["track"](status, report, "https://example.invalid/run", run)
+            ISSUE["track"](status, report, "https://example.invalid/run", run, **options)
         return calls
 
     def test_opens_once_then_updates_and_comments_only_on_change(self):
@@ -116,6 +116,14 @@ class IssueTests(unittest.TestCase):
         self.assertEqual([call[1] for call in self.track(1, [issue], judge([CURL]))], ["list", "edit"])
         self.assertEqual([call[1] for call in self.track(1, [issue], judge([CURL, ZLIB]))],
                          ["list", "edit", "comment"])
+
+    def test_a_drill_never_touches_the_real_issue(self):
+        real = {"number": 7, "title": ISSUE["TITLE"], "body": ""}
+        drill = f"Drill: {ISSUE['TITLE']}"
+        calls = self.track(1, [real], judge([CURL]), title=drill)
+        self.assertEqual([call[1] for call in calls], ["list", "create"])
+        self.assertEqual(calls[1][calls[1].index("--title") + 1], drill)
+        self.assertEqual([call[1] for call in self.track(0, [real], title=drill)], ["list"])
 
     def test_incomplete_scan_is_reported(self):
         self.assertIn("did not complete", self.track(2, [])[1][-1])

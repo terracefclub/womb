@@ -118,7 +118,10 @@ Findings are matched by advisory and package, so another version of an already
 blocked package is not new, while a version that outgrows its exception is. Every
 day `.github/workflows/trunk-scan.yml` scans `trunk` itself; when it fails, the
 run fails and opens or updates the one issue titled "Trunk vulnerability scan is
-failing", and a passing run closes it. A newly published advisory therefore turns
+failing", and a passing run closes it. To exercise that path without a finding,
+run `gh workflow run trunk-scan.yml --ref BRANCH -f drill=fail`, then
+`fail-changed`, then `pass`: it plants a result and keeps its own issue, titled
+"Drill: …", which `pass` closes. A newly published advisory therefore turns
 that red until it is fixed or triaged, without blocking unrelated work. Windmill and Documenso keep
 their own source audits.
 
