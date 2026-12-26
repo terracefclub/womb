@@ -764,7 +764,11 @@ It boots the pinned Debian 13 stock image. Then the fixture:
   takes its address by DHCP (`networking.useDHCP`, the Hetzner hardware module's
   path);
 - runs `pin` and `run` against `127.0.0.1:<port>`, a loopback forward to the guest's
-  port 22.
+  port 22. `run` gets the command and the whole environment that the lease driver
+  gives it (`rehearsal_lease_driver.py`, `run_steps` and `child_env`).
+
+`APPLICATIONS=1` rehearses the demonstration of the full profile instead, on an
+18 GiB guest: the host steps of `lease_host_steps.py list --applications`.
 
 The reboots in steps 4.1, 5.3 and 5.5 are real reboots of the guest through the
 firmware and the boot loader. Only the provider binding, the bootstrap review and the
@@ -983,6 +987,11 @@ pin. [Lease 8](#lease-8-result-2026-12-18) passed this check on Hetzner.
 `now + 14400` and its cleanup timer is armed before anything is created; no build inside the lease; a lease that
 stops early is finished (no second attempt in the same run). The host steps start their own SFTP endpoint and
 forwards; the driver does not.
+
+**A demonstration of the full profile.** `--applications` (with material from `lease_host_steps.py prepare --device`) rents a
+CX53 for `now + 18000`, allows 4500 s for the install and 9000 s for the host steps, and expects one system instead of the
+seven variants. `--location` chooses nbg1, hel1 or fsn1. `platform/production-demo-server` prepares and runs it
+([how](production-demo.md#on-a-rented-server)).
 
 **One change to an existing tool.** `infra/cloud/rehearsal_lease.py availability --directory D --credential-file F
 --server-type cpx42 --location nbg1` is new. It makes one GET listing (server types by name), writes

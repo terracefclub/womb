@@ -72,12 +72,33 @@ So 18 GiB and 40 GiB hold with room to spare. The memory ceilings could be lower
 
 ## On a rented server
 
-Not run. It needs one new disposable lease, approved separately by the owner. `infra/nixos/lease-host.nix` takes
-`applications = true`, which adds the three applications and the 18 GiB size to the lease host, and
-`infra/nixos/production-eval-check.nix` checks that variant.
+The same setup on one real server that exists only for the run: rented, installed over the network, used, checked and
+deleted, usually within three hours. **Each run needs its own approval by the owner**, for one disposable CX53 (16 threads, 32 GB of memory,
+320 GB disk) in Nuremberg for at most five hours. The list price is about $0.05 an hour, so well under $1. It is the smallest class
+above the 18 GiB this setup asserts.
 
-Two things are missing before a lease can run it: the lease driver (`infra/cloud/rehearsal_lease_driver.py`) creates a
-CPX42 with 16 GB, which the size check refuses, and it has no steps for the applications or their browser checks. The
-smallest class that fits has 32 GB, for example CX53 at $34.99 a month in the
-[list prices recorded here](access-relay.md), about $0.05 an hour, so under $1 for a six-hour lease with its address.
-Check price and stock again on the day.
+```sh
+export BUILD_LOCK=$HOME/.falcon-heavy.lock
+# 1. Rents nothing: the plan with a placeholder token, then the same install and steps on a virtual machine.
+platform/production-demo-server check RELEASE_DIRECTORY TFC_SOURCE DEBIAN_IMAGE EVIDENCE_DIRECTORY
+# 2. Rents nothing: builds everything and prints the plan, its cost and the exact command of step 3.
+platform/production-demo-server plan RELEASE_DIRECTORY TFC_SOURCE TOKEN_FILE ADDRESS servers=1,primary_ips=2,ssh_keys=1
+# 3. After the approval, between 03:45 and 16:55 UTC:
+platform/production-demo-server run RUN_DIRECTORY PLAN_DIGEST
+```
+
+`ADDRESS` is the builder's public IPv4 and the last argument of `plan` is what the provider account holds before the run; a
+difference stops the run before it rents anything. If Nuremberg has no stock, add `hel1` or `fsn1` to `plan`.
+
+After the installation (steps 2.1 to 3.5 of the [host steps](cloud-rehearsal.md#host-steps-driver)) the run enrols the made-up
+people and opens the applications, uses each in a browser, fills and loads the server for 30 minutes, restores the
+applications' data in place, restarts the server and uses everything again. The browsers run on the builder, in a box without network
+whose only way out is the SSH connection to the server; the provider's firewall admits SSH from the builder alone.
+
+The [lease driver](cloud-rehearsal.md#production-lease-driver-lease-6) sets the independent deletion timer before it creates anything. It
+always deletes the server, address, firewall and key, reads their absence three times and compares the account with the
+baseline. `RUN_DIRECTORY/receipt.json` records the steps, the measurement and that comparison. Keys and generated secrets are deleted with it.
+
+Not covered there: the update between releases, the destroyed server and the disk search for secrets, which the run on virtual
+machines covers. **Not run on a real provider yet.** The CX class has never been used here, so whether it starts the way the installer needs
+(UEFI, one disk at `/dev/sda`) is unknown; the run checks that before it installs and otherwise deletes the server and stops.

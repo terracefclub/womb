@@ -21,7 +21,7 @@ TESTS = (TEST, "infra/cloud/test_rehearsal_sftp.py")
 COPIED = ("infra/nixos/lease_host_steps.py", "infra/nixos/test_lease_host_steps.py", "infra/cloud/rehearsal_sftp.py",
           "infra/cloud/test_rehearsal_sftp.py", "infra/cloud/rehearsal_lease.py",
           "platform/production/terrace-deploy.sh", "platform/website-release.json",
-          "platform/production/deploy-previous-release.json")
+          "platform/production/deploy-previous-release.json", "platform/production/demo/services.py")
 
 MUTANTS = (
     # Review round 1 (part B), the fourteen survivors.
@@ -57,6 +57,18 @@ MUTANTS = (
      "            if result.code == 0 and BOOT_ID.fullmatch(result.out.strip()):"),
     ("the refusal probes not paced", DRIVER, "        time.sleep(PROBE_PAUSE)\n", "        pass\n"),
     ("the wrong-pin file left behind", DRIVER, "    finally:\n        remove_file(wrong)", "    finally:\n        pass"),
+    # A demonstration of the full profile (`prepare --device`).
+    ("a failed check's message not searched for secrets", DRIVER,
+     '            d.redactor.check(message.encode(), "a failed check")\n', ""),
+    ("closed applications accepted after their release step", DRIVER,
+     "unit in APPLICATION_UNITS and self.device and not self.applications_open", "unit in APPLICATION_UNITS and self.device"),
+    ("closed applications accepted on another lease", DRIVER,
+     "unit in APPLICATION_UNITS and self.device and not", "unit in APPLICATION_UNITS and not"),
+    ("a failed command on the server passes", DRIVER,
+     "        if result.code != 0:\n            raise Failed(f\"exit {result.code}: {command", "        if False:\n            raise Failed(f\"exit {result.code}: {command"),
+    ("a server script that goes on after a failure", DRIVER, '"set -euo pipefail; " + command', '"set -o pipefail; " + command'),
+    ("the update variants accepted for a demonstration", DRIVER,
+     '("v0",) if inputs.get("device") else VARIANTS', 'VARIANTS'),
     # Review round 2 (part B).
     ("a reboot accepted without reaching running", DRIVER, '        self.expect(state == "running",', "        self.expect(True,"),
     ("5.3: the booted initrd not compared", DRIVER, '    d.expect(len(initrd) == 2 and initrd[0] == initrd[1],', "    d.expect(True,"),
