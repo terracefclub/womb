@@ -142,7 +142,7 @@ in {
     app = {...}: {
       imports = [sopsModule ./app.nix ./tls-rehearsal.nix];
       virtualisation = {
-        memorySize = 6144;
+        memorySize = 9216;
         cores = 2;
         diskSize = 4096;
       };
@@ -171,7 +171,7 @@ in {
     relay = {...}: {
       imports = [sopsModule ./relay.nix ./tls-rehearsal.nix];
       virtualisation = {
-        memorySize = 1536;
+        memorySize = 2048;
         cores = 1;
       };
       # The same relay with the operator-delivered certificate, for the live

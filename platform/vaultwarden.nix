@@ -81,6 +81,13 @@ in {
   imports = [./backup.nix ./monitor.nix ./security-fixes/module.nix];
   options.terrace.vaultwarden = {
     enable = lib.mkEnableOption "optional native Vaultwarden with explicit migrations and approved-account bootstrap";
+    releaseIdentity = lib.mkOption {
+      type = lib.types.str;
+      readOnly = true;
+      internal = true;
+      default = "${release.server}";
+      description = "The release an explicit migration records; the service starts only for the recorded one.";
+    };
     hostname = lib.mkOption {type = lib.types.str;};
     identityHostname = lib.mkOption {type = lib.types.str;};
     release = lib.mkOption {
@@ -410,9 +417,13 @@ in {
     '';
     terrace.backup = {
       postgresql.databases = [role];
-      extraPaths.vaultwarden-inputs = cfg.inputsDirectory;
-      extraPaths.vaultwarden-state = "/var/lib/vaultwarden";
-      extraPaths.vaultwarden-release = "/var/lib/terrace-vaultwarden";
+      extraPaths =
+        {
+          vaultwarden-state = "/var/lib/vaultwarden";
+          vaultwarden-release = "/var/lib/terrace-vaultwarden";
+        }
+        # Inputs in memory come from the host's encrypted secrets, not from a backup.
+        // lib.optionalAttrs (!(lib.hasPrefix "/run/" cfg.inputsDirectory)) {vaultwarden-inputs = cfg.inputsDirectory;};
     };
     environment.systemPackages = [bootstrap inspect];
   };

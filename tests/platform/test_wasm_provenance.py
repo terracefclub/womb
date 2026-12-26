@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 
-spec = importlib.util.spec_from_file_location("wasm_provenance", Path(__file__).resolve().parents[2] / "tools/wasm-provenance.py")
+spec = importlib.util.spec_from_file_location("wasm_provenance", Path(__file__).resolve().parents[2] / "platform/windmill/source/wasm-provenance.py")
 wasm = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(wasm)
 MODULE = b"\0asm\x01\0\0\0"

@@ -249,7 +249,7 @@ terrace.production.tls = {
 ```
 
 ```sh
-terrace-secrets host create app --role app --feature acme-tls   # instead of the plain create
+terrace-secrets host create app --role app --feature applications --feature acme-tls   # instead of the plain create
 terrace-secrets generate app        # "Supply with `set`: none."
 terrace-secrets check app
 ```
