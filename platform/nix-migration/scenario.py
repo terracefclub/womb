@@ -37,7 +37,9 @@ WRITERS = ['postgresql', 'keycloak', 'nginx', 'terrace-documenso', 'terrace-docu
 generation = 'official'
 PLANTED = 'terrace-planted-' + RUN_ID
 cutoff = ''  # Set once, when the official writers have stopped.
-results: dict[str, Any] = {'schema': 1, 'scope': 'terrace-disposable-synthetic', 'kind': 'nix-migration', 'target': 'external' if OFFSITE else 'guest', 'steps': [], 'checks': {}, 'guests': []}
+results: dict[str, Any] = {'schema': 1, 'scope': 'terrace-disposable-synthetic', 'kind': 'nix-migration', 'target': 'external' if OFFSITE else 'guest', 'steps': [], 'checks': {}, 'guests': [],
+                            # What terrace-promote may install: exactly these paths and contents.
+                            'candidates': CANDIDATES}
 
 
 @contextlib.contextmanager
@@ -53,8 +55,8 @@ def sql(query, database):
 
 
 def digest(rows, database):
-    # One-way, ordered witness. Values never leave PostgreSQL.
-    value = sql("SELECT count(*)||':'||coalesce(md5(string_agg(r::text,chr(10) ORDER BY r::text)),'') FROM (" + rows + ') r', database)
+    # Values never leave PostgreSQL.
+    value = sql(digest_query(rows), database)
     assert re.fullmatch(r'[0-9]+:(?:[0-9a-f]{32})?', value)
     return value
 
@@ -141,33 +143,11 @@ def quiesce():
 
 def retained(cutoff):
     """Identity and data that every stage must preserve, in columns both releases share."""
-    return {
-        'keycloak': {
-            'realm': sql("SELECT id FROM realm WHERE name='terrace'", 'keycloak'),
-            'people': digest('SELECT id, username, email, enabled FROM user_entity', 'keycloak'),
-            'credentials': digest('SELECT id, user_id, secret_data, credential_data FROM credential', 'keycloak'),
-        },
-        'documenso': {
-            'people': digest('SELECT id, email, source, disabled, roles, "twoFactorSecret", "twoFactorBackupCodes" FROM "User"', 'terrace_documenso'),
-            'envelopes': digest('SELECT id, status, title, "completedAt" FROM "Envelope"', 'terrace_documenso'),
-            'documents': digest('SELECT id, type, data, "initialData" FROM "DocumentData"', 'terrace_documenso'),
-            'migrations': digest('SELECT migration_name, checksum FROM _prisma_migrations WHERE finished_at IS NOT NULL', 'terrace_documenso'),
-        },
-        'windmill': {
-            'people': digest('SELECT email, password_hash, login_type, super_admin, disabled, username FROM password', 'terrace_windmill'),
-            'members': digest("SELECT email, username, is_admin, operator, disabled FROM usr WHERE workspace_id='terrace'", 'terrace_windmill'),
-            'scripts': digest("SELECT path, hash, content, lock, language FROM script WHERE workspace_id='terrace'", 'terrace_windmill'),
-            'secrets': digest("SELECT path, value, is_secret FROM variable WHERE workspace_id='terrace'", 'terrace_windmill'),
-            'jobs': digest("SELECT id, result FROM v2_job_completed WHERE completed_at <= '" + cutoff + "'", 'terrace_windmill'),
-        },
-        'vaultwarden': {
-            'people': digest('SELECT uuid, email, enabled, akey, private_key, public_key FROM users', 'terrace_vaultwarden'),
-            'items': digest('SELECT uuid, user_uuid, name, data FROM ciphers', 'terrace_vaultwarden'),
-            'attachments': digest('SELECT id, cipher_uuid, file_name, file_size, akey FROM attachments', 'terrace_vaultwarden'),
-            'migrations': digest('SELECT version FROM __diesel_schema_migrations', 'terrace_vaultwarden'),
-            'signingKey': apps.succeed('sha256sum /var/lib/vaultwarden/rsa_key.pem').split()[0],
-        },
-    }
+    values = {service: {name: digest(rows.replace('@CUTOFF@', cutoff), RETAINED_DATABASES[service]) for name, rows in queries.items()}
+              for service, queries in RETAINED.items()}
+    values['keycloak']['realm'] = sql("SELECT id FROM realm WHERE name='terrace'", 'keycloak')
+    values['vaultwarden']['signingKey'] = apps.succeed('sha256sum /var/lib/vaultwarden/rsa_key.pem').split()[0]
+    return values
 
 
 def require_retained(expected):
