@@ -8,6 +8,8 @@
   contract,
   sopsModule,
   runId,
+  # How long people, visitors and scripts keep the server busy.
+  loadMinutes ? 30,
 }: let
   lib = pkgs.lib;
   memoryMiB = 18432;
@@ -66,36 +68,58 @@
     runtimeInputs = [pkgs.nix pkgs.openssh pkgs.coreutils pkgs.gnugrep];
     text = builtins.readFile ../terrace-deploy.sh;
   };
-  # The next release of each application: the same program as another build, so the profile treats it as an update.
-  # Changes between real versions are proven elsewhere (docs/production-demo.md, "What it does not show").
-  rebuilt = let
-    another = image: pkgs.runCommand "terrace-demo-next-${image.name}" {} "cp ${image} $out";
-    vaultwarden = import ../../vaultwarden/release.nix {inherit pkgs;};
-    server =
-      pkgs.runCommand "terrace-demo-next-${vaultwarden.server.name}" {
-        passthru = {
-          inherit (vaultwarden.server) src webvault;
-          # NixOS's module asks for its PostgreSQL build, which this already is.
-          override = _: server;
-        };
-        meta.mainProgram = "vaultwarden";
-      }
-      "cp -r ${vaultwarden.server} $out";
-  in {
-    terrace = {
-      documenso.sourceImage = another (import ../../documenso/source).image;
-      windmill.sourceBuild.image = another (import ../../windmill/source).image;
-      vaultwarden.release =
-        vaultwarden
-        // {
-          migrations = 48;
-          inherit server;
-        };
+  vaultwarden = import ../../vaultwarden/release.nix {inherit pkgs;};
+  documenso = import ../../documenso/source;
+  windmill = import ../../windmill/source;
+  documensoBefore = ../../documenso/image-previous.json;
+  windmillBefore = import ../../windmill/source/previous.nix;
+  vaultwardenBefore = import ../../previous-nixpkgs.nix;
+  # The older image under the name the host looks for, which carries the current version.
+  named = name: image:
+    pkgs.runCommand "terrace-demo-previous-image.tar" {nativeBuildInputs = [pkgs.jq];} ''
+      mkdir image && tar -xf ${image} -C image && cd image
+      jq '.[0].RepoTags = ["${name}"]' manifest.json >../manifest.json
+      mv ../manifest.json manifest.json && rm -f repositories && tar -cf $out -- *
+    '';
+  # The release of each application before the one Terrace runs: the update is from these to the profile's own.
+  previous = {
+    documenso.sourceImage = named "terrace/documenso-source:${documenso.version}" (import ../../documenso/image.nix {
+      inherit pkgs;
+      pinFile = documensoBefore;
+    });
+    windmill.sourceBuild = {
+      image = named "terrace/windmill:${windmill.version}" windmillBefore.image;
+      inherit (windmillBefore) migrations;
+    };
+    vaultwarden.release = {
+      pin.version = vaultwardenBefore.vaultwarden.version;
+      server = vaultwardenBefore.vaultwarden-postgresql;
+      inherit (vaultwarden) webvault;
+      migrations = 47;
+    };
+  };
+  current = {
+    documenso.sourceImage = documenso.image;
+    windmill.sourceBuild = {inherit (windmill) image migrations;};
+    vaultwarden.release = vaultwarden // {migrations = 48;};
+  };
+  versions = {
+    documenso = {
+      from = lib.removePrefix "v" (builtins.fromJSON (builtins.readFile documensoBefore)).version;
+      to = documenso.version;
+    };
+    windmill = {
+      from = windmillBefore.version;
+      to = windmill.version;
+    };
+    vaultwarden = {
+      from = vaultwardenBefore.vaultwarden.version;
+      to = vaultwarden.pin.version;
     };
   };
 in {
   name = "terrace-production-demo-${runId}";
-  globalTimeout = 12600;
+  globalTimeout = 21600;
   # The machines hand memory they no longer use back to the builder. Otherwise their file caches grow to their full
   # size, and a builder that limits what all builds may use together (falcon: 23 GiB) slows them to a standstill.
   defaults.virtualisation.qemu.options = ["-device virtio-balloon-pci,free-page-reporting=on"];
@@ -104,7 +128,7 @@ in {
       virtualisation = {
         memorySize = 6144;
         cores = 4;
-        diskSize = 12288;
+        diskSize = 20480;
         # Registered in this guest's store, so that it signs and copies them like a build machine.
         additionalPaths = [nodes.app.system.build.toplevel nodes.app.system.build.demoNext];
       };
@@ -170,9 +194,10 @@ in {
       boot.loader.grub.device = lib.mkOverride 5 "nodev";
       # Names this run in the machine's process, for the wrapper's search for leftovers.
       boot.kernelParams = ["terrace.demo=${runId}"];
-      system.build.demoNext = (extendModules {modules = [rebuilt];}).config.system.build.toplevel;
+      system.build.demoNext = (extendModules {modules = [{terrace = current;}];}).config.system.build.toplevel;
       environment.etc = {
         "terrace-demo-measure.py".source = ./measure.py;
+        "terrace-demo-fill.py".source = ./fill.py;
         "documenso-signing-proof.py".source = ../../documenso/signing-proof.py;
       };
       terrace.production = {
@@ -199,9 +224,18 @@ in {
           };
         };
       };
-      terrace.documenso.identityCaFile = trust;
-      terrace.windmill.identityCaFile = trust;
-      terrace.vaultwarden.identityCaFile = trust;
+      terrace.documenso = {
+        identityCaFile = trust;
+        sourceImage = lib.mkDefault previous.documenso.sourceImage;
+      };
+      terrace.windmill = {
+        identityCaFile = trust;
+        sourceBuild = lib.mapAttrs (_: lib.mkDefault) previous.windmill.sourceBuild;
+      };
+      terrace.vaultwarden = {
+        identityCaFile = trust;
+        release = lib.mkDefault previous.vaultwarden.release;
+      };
       terrace.website = {
         webPackage = release.web;
         cmsPackage = release.cms;
@@ -220,6 +254,8 @@ in {
       SECRETS = 26;
       DECLARED_MIB = memoryMiB;
       DISK_GIB = 40;
+      LOAD_MINUTES = loadMinutes;
+      VERSIONS = versions;
       BASE = "${system.build.toplevel}";
       NEXT = "${system.build.demoNext}";
       FILE_SETS = lib.attrValues (terrace.backup.media // terrace.backup.extraPaths);

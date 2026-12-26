@@ -3,7 +3,8 @@
     measure.py OUTPUT_JSON STOP
 
 `usedMiB` is MemTotal minus MemAvailable: what a server needs beyond its reclaimable cache. A service's figure is its
-control group without inactive file cache; a container's memory is in its own group, not in its service's.
+control group without inactive file cache; a container's memory is in its own group, not in its service's. `ceilings` is
+that figure as a share of the group's limit, and `killed` counts processes the kernel ended because a group was full.
 """
 import json
 import os
@@ -25,6 +26,21 @@ def working_set(group):
         return None  # the group ended between the listing and the read
 
 
+def limit(group):
+    try:
+        value = (group / "memory.max").read_text().strip()
+        return None if value == "max" else int(value)
+    except OSError:
+        return None
+
+
+def killed(group):
+    try:
+        return int(dict(line.split() for line in (group / "memory.events").read_text().splitlines())["oom_kill"])
+    except (OSError, KeyError):
+        return 0
+
+
 def containers():
     listing = subprocess.run(["podman", "ps", "--no-trunc", "--format", "{{.ID}} {{.Names}}"], capture_output=True, text=True, timeout=30)
     return dict(line.split(" ", 1) for line in listing.stdout.splitlines())
@@ -40,7 +56,7 @@ def groups(names):
 
 
 def main(output, stop):
-    peak = {"usedMiB": 0, "services": {}}
+    peak = {"usedMiB": 0, "services": {}, "ceilings": {}, "killed": {}}
     names, tick = {}, 0
     while True:
         if tick % 10 == 0:
@@ -52,6 +68,10 @@ def main(output, stop):
             value = working_set(group)
             if value is not None:
                 peak["services"][name] = max(peak["services"].get(name, 0), value // 1024 // 1024)
+                if ceiling := limit(group):
+                    peak["ceilings"][name] = max(peak["ceilings"].get(name, 0), round(value / ceiling, 2))
+                if ended := killed(group):
+                    peak["killed"][name] = max(peak["killed"].get(name, 0), ended)
         disk = os.statvfs("/")
         peak["diskUsedMiB"] = max(peak.get("diskUsedMiB", 0), (disk.f_blocks - disk.f_bfree) * disk.f_frsize // 1024 // 1024)
         temporary = Path(output + ".new")

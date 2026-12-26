@@ -5,11 +5,12 @@
 #   BUILD_LOCK=/path/to/shared.lock platform/production-demo WEB_ARCHIVE CMS_ARCHIVE TFC_SOURCE RECEIPT_DIRECTORY
 #
 # The machines, their disks and every secret live in the build sandbox and end with it, on success, failure or timeout.
+# LOAD_MINUTES (default 30) is how long the server is kept busy; less is only for trying a change to the run itself.
 # RECEIPT_DIRECTORY must not exist. It keeps receipt.json (names, durations and sizes only) and run.log, the build log.
 set -euo pipefail
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'Run the demonstration on the x86_64 Linux builder.' >&2; exit 1; }
 : "${BUILD_LOCK:?set the shared build lock path}"
-[[ $# == 4 && -f $1 && -f $2 && -d $3 && ! -e $4 ]] || { sed -n 2,9p "$0" >&2; exit 2; }
+[[ $# == 4 && -f $1 && -f $2 && -d $3 && ! -e $4 ]] || { sed -n 2,10p "$0" >&2; exit 2; }
 web_archive=$(realpath "$1") cms_archive=$(realpath "$2") tfc_source=$(realpath "$3")
 # On a builder short of memory the machines freeze and one can die in the middle of a run.
 available=$(($(sed -n 's/^MemAvailable: *\([0-9]*\) kB$/\1/p' /proc/meminfo) / 1048576))
@@ -35,8 +36,8 @@ machines() {
 watcher=$!
 trap 'kill "$watcher" 2>/dev/null || true' EXIT
 code=0
-CHECK_TIMEOUT=${CHECK_TIMEOUT:-14400} CHECK_BUILD_TIMEOUT=${CHECK_BUILD_TIMEOUT:-14400} \
-  ./run-check --impure --file production-demo.nix --argstr runId "$run" --argstr webArchive "$web_archive" --argstr cmsArchive "$cms_archive" \
+CHECK_TIMEOUT=${CHECK_TIMEOUT:-25200} CHECK_BUILD_TIMEOUT=${CHECK_BUILD_TIMEOUT:-25200} \
+  ./run-check --impure --file production-demo.nix --argstr runId "$run" --argstr loadMinutes "${LOAD_MINUTES:-30}" --argstr webArchive "$web_archive" --argstr cmsArchive "$cms_archive" \
   --argstr tfcSource "$tfc_source" 2>&1 >"$receipts/out-path" | tee "$receipts/run.log" >&2 || code=$?
 kill "$watcher" 2>/dev/null || true
 remaining=$(machines)
@@ -49,5 +50,5 @@ jq --arg revision "$revision" --argjson seconds "$(($(date +%s) - started))" --a
   '. + {revision: $revision, totalSeconds: $seconds, exit: $exit, machinesSeen: $seen, remaining: $remaining, passed: (.passed and $exit == 0 and $seen and $remaining == 0)}' \
   "$receipts/scenario.json" >"$receipts/receipt.json"
 rm -f "$receipts/scenario.json" "$receipts/out-path" "$receipts/seen"
-jq '{revision, passed, totalSeconds, remaining, steps: (.steps | length), measured}' "$receipts/receipt.json"
+jq '{revision, passed, totalSeconds, remaining, steps: (.steps | length), updates, measured}' "$receipts/receipt.json"
 jq -e .passed "$receipts/receipt.json" >/dev/null

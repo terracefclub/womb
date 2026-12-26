@@ -64,13 +64,21 @@ def witness():
         "website migrations": rows("select name from payload_migrations", "terrace_cms"),
         "documenso people": rows('select id, email, disabled, roles, "twoFactorSecret" from "User"', "terrace_documenso"),
         "documenso envelopes": rows('select id, status, title, "completedAt" from "Envelope"', "terrace_documenso"),
-        "documenso documents": rows('select id, type, data, "initialData" from "DocumentData"', "terrace_documenso"),
+        "documenso documents": rows('select id, type, md5(data), md5("initialData") from "DocumentData"', "terrace_documenso"),
         "windmill scripts": rows("select path, hash, content, lock, language from script where workspace_id = 'terrace'", "terrace_windmill"),
         "windmill variables": rows("select path, value, is_secret from variable where workspace_id = 'terrace'", "terrace_windmill"),
         "vaultwarden people": rows("select uuid, email, akey, private_key from users", "terrace_vaultwarden"),
         "vaultwarden items": rows("select uuid, user_uuid, name, data from ciphers", "terrace_vaultwarden"),
         "vaultwarden files": app.succeed("cd /var/lib/vaultwarden && find attachments rsa_key.pem -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum").split()[0],
     }
+
+
+LEDGERS = {"documenso": "_prisma_migrations", "windmill": "_sqlx_migrations", "vaultwarden": "__diesel_schema_migrations"}
+
+
+def ledgers():
+    """How many schema changes each application has recorded."""
+    return {name: int(sql(f"select count(*) from {table}", "terrace_" + name)) for name, table in LEDGERS.items()}
 
 
 def kept(before, label):
@@ -97,7 +105,7 @@ def use_everything(label):
         browser("documenso", "verify", "--signing")
     with step(f"{label}: Windmill, sign-in, earlier jobs readable, new Python job run by an operator"):
         # The restored database predates the newest session, which must therefore be refused.
-        browser("windmill", "verify", "--roster", "--ce", "--source-keycloak", *(["--sessions-ended"] if label == "restored" else []))
+        browser("windmill", "verify", "--roster", "--ce", "--source-keycloak", *(["--sessions-ended"] if label != "updated" else []))
     with step(f"{label}: Vaultwarden, sign-in, items and attachments decrypted"):
         browser("vaultwarden", "restore")
 
@@ -184,31 +192,50 @@ def no_secret_on_disk(label):
     app.succeed("systemctl stop demo-scan-control.service; rm -rf /run/demo-scan /var/tmp/demo-control")
 
 
-def measure(action):
-    app.succeed("rm -f /run/demo-measure-stop && systemctl reset-failed demo-measure.service 2>/dev/null || true; "
-                "systemd-run --unit=demo-measure --setenv=PATH=/run/current-system/sw/bin python3 /etc/terrace-demo-measure.py /run/demo-measure.json /run/demo-measure-stop")
-    result = action()
-    app.succeed("touch /run/demo-measure-stop")
-    app.wait_until_succeeds("! systemctl is-active --quiet demo-measure.service", timeout=60)
+def measure():
+    app.succeed("systemd-run --unit=demo-measure --setenv=PATH=/run/current-system/sw/bin python3 /etc/terrace-demo-measure.py /run/demo-measure.json /run/demo-measure-stop")
+
+
+def measured():
     app.fail("systemctl is-failed --quiet demo-measure.service")
     peak = json.loads(app.succeed("cat /run/demo-measure.json"))
-    peak["load"] = result
+    peak |= {"declaredMiB": DECLARED_MIB, "systemClosureMiB": CLOSURE_MIB, "containerImagesMiB": int(app.succeed("du -xsm /var/lib/containers").split()[0])}
+    disk = peak["diskUsedMiB"] + CLOSURE_MIB
+    assert peak["usedMiB"] * 4 <= DECLARED_MIB * 3, f"memory: {peak}"
+    assert disk * 4 <= DISK_GIB * 1024 * 3, f"disk: {peak}"
+    assert not peak["killed"] and app.succeed("journalctl -k --no-pager | grep -c 'Out of memory\\|oom-kill' || true").strip() == "0", f"the kernel ended a process for memory: {peak}"
     return peak
 
 
+WORK = {
+    "documenso": "demo-documenso-browser verify --signing",
+    "windmill": "demo-windmill-browser verify --roster --ce --source-keycloak && cd /root/windmill-functional && rm callback-digests.json && mv source-alumni-session.json alumni-session.json",
+    "vaultwarden": "demo-vaultwarden-browser restore",
+}
+
+
 def busy():
-    """Visitors on every service while people work and a backup runs."""
-    operator.succeed(f"rm -f /root/load.json; systemd-run --unit=demo-load -p StandardOutput=file:/root/load.json --setenv=PATH=/run/current-system/sw/bin python3 /etc/terrace-demo-load.py {CA} 240 20")
-    earlier = newest_snapshot()
-    app.succeed("systemctl start --no-block terrace-backup.service")
-    browser("documenso", "verify", "--signing")
-    browser("windmill", "verify", "--roster", "--ce", "--source-keycloak")
-    browser("vaultwarden", "restore")
-    operator.wait_until_succeeds("! systemctl is-active --quiet demo-load.service", timeout=400)
-    app.wait_until_succeeds("test \"$(systemctl show terrace-backup.service -p ActiveState --value)\" = inactive", timeout=600)
-    assert state("terrace-backup", "Result") == "success" and newest_snapshot() != earlier, "no backup finished under load"
+    """Visitors on every service, a large script always running, somebody at work in each application, and backups."""
+    unit = "systemd-run --unit=demo-{} -p StandardOutput=file:/root/{} -p StandardError=inherit --setenv=HOME=/root --setenv=PATH=/run/current-system/sw/bin "
+    operator.succeed("rm -f /root/load.json /root/load-done; " + unit.format("load", "load.json") + f"python3 /etc/terrace-demo-load.py {CA} {LOAD_MINUTES * 60} 40 {DEVICE['windmill']}/alumni-session.json")
+    for name, command in WORK.items():
+        operator.succeed(unit.format("work-" + name, f"work-{name}.log") + "sh -c " + shlex.quote(f"until test -e /root/load-done; do ({command}) || exit 1; sleep 20; done"))
+    backups = 0
+    while operator.execute("systemctl is-active --quiet demo-load.service")[0] == 0:
+        earlier = newest_snapshot()
+        assert backup() != earlier, "no backup finished under load"
+        backups += 1
+        operator.execute("timeout 420 sh -c 'while systemctl is-active --quiet demo-load.service; do sleep 5; done'", timeout=460)
+    operator.succeed("touch /root/load-done")
     load = json.loads(operator.succeed("cat /root/load.json"))
-    assert load["requests"] > 1000 and sum(load["failures"].values()) <= load["requests"] // 100, f"synthetic visitors: {load}"
+    load |= {"minutes": LOAD_MINUTES, "backups": backups, "browserRounds": {}}
+    for name in WORK:
+        operator.wait_until_succeeds(f"! systemctl is-active --quiet demo-work-{name}.service", timeout=600)
+        log = operator.succeed(f"cat /root/work-{name}.log")
+        assert operator.execute(f"systemctl is-failed --quiet demo-work-{name}.service")[0] != 0, f"{name} under load: {log[-600:]}"
+        load["browserRounds"][name] = log.count(" passed.")
+    assert load["requests"] > 200 * LOAD_MINUTES and sum(load["failures"].values()) <= load["requests"] // 100, f"synthetic visitors: {load}"
+    assert load["jobs"]["succeeded"] >= LOAD_MINUTES and not load["jobs"]["failed"], f"large scripts: {load}"
     return load
 
 
@@ -261,6 +288,7 @@ def demonstrate():
         app.succeed("terrace-backup init primary >/dev/null 2>&1")
         backup()
         health("first installation")
+        measure()
     with step("only SSH and HTTPS answer from outside, on every service name"):
         listeners = {line for line in app.succeed("ss -H -ltn | awk '{print $4}'").split() if not re.match(r"(127\.0\.0\.1|\[::1\]|\[::ffff:127\.0\.0\.1\])(%\w+)?:", line)}
         assert listeners == {"0.0.0.0:22", "0.0.0.0:443", "[::]:22", "[::]:443"}, f"public listeners {listeners}"
@@ -287,35 +315,54 @@ def demonstrate():
     with step("Vaultwarden: sign-in, items and attachments encrypted in the browser"):
         browser("vaultwarden", "create")
 
-    with step("memory and disk while 20 visitors read every service, people work and a backup runs"):
-        receipt["measured"] = measure(busy)
-        receipt["measured"]["declaredMiB"] = DECLARED_MIB
-        receipt["measured"]["systemClosureMiB"] = CLOSURE_MIB
-        receipt["measured"]["containerImagesMiB"] = int(app.succeed("du -xsm /var/lib/containers").split()[0])
-        disk = sum(receipt["measured"][part] for part in ["diskUsedMiB", "systemClosureMiB"])
-        assert receipt["measured"]["usedMiB"] * 4 <= DECLARED_MIB * 3, f"memory: {receipt['measured']}"
-        assert disk * 4 <= DISK_GIB * 1024 * 3, f"disk: {receipt['measured']}"
-        expect(WRITERS, "active", "after the load")
-        assert app.succeed("journalctl -k --no-pager | grep -c 'Out of memory\\|oom-kill' || true").strip() == "0", "the kernel ended a process for memory"
-
+    with step("a few years of data: people, posts, pictures, signed documents, jobs and vault items"):
+        print(app.succeed("python3 /etc/terrace-demo-fill.py 2>&1", timeout=1800))
     with step("backup before the update"):
-        before = witness()
+        before, old = witness(), ledgers()
         snapshot = backup()
-    with step("update: a signed system with another build of each application, closed until applied"):
+    with step("update: a signed system with the next release of each application, closed until its database is migrated"):
         deploy(NEXT)
         expect(APPLICATIONS, "inactive", "after the update")
         assert app.succeed("terrace-applications status").count("closed until terrace-applications apply") == 3
         applications("")
         expect(WRITERS, "active", "after the update was applied")
         kept(before, "update")
+        new = ledgers()
+        assert all(new[name] > old[name] for name in old), f"an application did not change its database: {old} to {new}"
+        receipt["updates"] = {name: VERSIONS[name] | {"schemaChanges": new[name] - old[name]} for name in old}
     use_everything("updated")
-    with step("rollback: the previous system, closed until applied, with the same data"):
+
+    with step(f"{LOAD_MINUTES} minutes of 40 visitors, large scripts, people at work and backups"):
+        load = busy()
+        receipt["measured"] = measured() | {"load": load}
+        expect(WRITERS, "active", "after the load")
+
+    with step("rollback: the previous releases refuse the newer databases and change nothing"):
+        after = witness()
         app.succeed("terrace-production rollback 2>&1", timeout=900)
         assert app.succeed("readlink -f /run/current-system").strip() == BASE
         expect(APPLICATIONS, "inactive", "after the rollback")
-        applications("")
-        kept(before, "rollback")
+        applications("", status=1)
+        for name in LEDGERS:
+            app.succeed(f"journalctl --namespace='*' -t terrace-{name}-migrate --no-pager | grep -q 'A newer release changed this database'")
+        expect(APPLICATIONS, "inactive", "after the refusal")
+        assert ledgers() == new
+        kept(after, "refusal")
+    with step("the way back on the same server: the applications' data restored from the backup taken before the update"):
+        app.succeed(f"umask 077; terrace-backup-restore --target primary --snapshot {snapshot} --dest {RESTORE} >/var/tmp/restore.log 2>&1", timeout=1800)
+        code, out = app.execute("terrace-applications restore documenso vaultwarden windmill 2>&1", timeout=1800)
+        assert code == 0, f"terrace-applications restore: exit {code}: {out.strip()[-600:]}"
+        expect(WRITERS, "active", "after the restore in place")
+        assert ledgers() == old
+        kept(before, "restore in place")
     use_everything("rolled back")
+    with step("memory and disk of the whole run"):
+        receipt["measured"] = measured() | {"load": load}
+        # What the restore set aside, once the older releases are seen to work.
+        app.succeed(f"touch /run/demo-measure-stop; rm -rf {RESTORE} /var/lib/*.replaced")
+        for name in LEDGERS:
+            app.succeed(f"runuser -u postgres -- dropdb terrace_{name}_replaced")
+        health("rolled back")
 
     with step("no secret in files, on the raw disk, in the journal or in process arguments"):
         no_secret_on_disk("first server")
@@ -328,7 +375,7 @@ def demonstrate():
         boot_empty_host(SECRETS)
         assert "delivered as a replacement" in app.fail("terrace-production adopt --new 2>&1")
     with step("restore of the backup taken before the update, reconciled, and adopted"):
-        app.succeed(f"umask 077; terrace-backup-restore --target primary --snapshot {snapshot} --dest {RESTORE} >/var/tmp/restore.log 2>&1", timeout=900)
+        app.succeed(f"umask 077; terrace-backup-restore --target primary --snapshot {snapshot} --dest {RESTORE} >/var/tmp/restore.log 2>&1", timeout=1800)
         app.succeed(f"grep -qx 'RECONCILIATION OK' {RESTORE}/reconciliation.txt")
         for path in FILE_SETS:
             app.succeed(f"test ! -L {path} && {{ test ! -e {path} || test -z \"$(ls -A {path})\"; }} && mkdir -p {path} && cp -a {RESTORE}/files{path}/. {path}/ && chown --reference={RESTORE}/files{path} {path} && chmod --reference={RESTORE}/files{path} {path}")
