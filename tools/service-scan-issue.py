@@ -3,7 +3,9 @@
 
 Takes the exit status of tools/service-scan.py and its services.json. A failing
 scan opens the issue or updates it, with a comment only when the findings
-changed; a passing scan closes it. Needs gh with GH_TOKEN and issues: write.
+changed; a passing scan closes it. --drill does the same to a separately titled
+issue, so the path can be exercised without touching the real one. Needs gh with
+GH_TOKEN and issues: write.
 """
 import argparse
 import json
@@ -43,11 +45,11 @@ def gh(*arguments):
     return subprocess.run(["gh", *arguments], check=True, capture_output=True, text=True).stdout
 
 
-def track(status, report, run_url, run=gh):
+def track(status, report, run_url, run=gh, title=TITLE):
     """Bring the issue into line with this result."""
     open_issues = json.loads(run("issue", "list", "--state", "open", "--author", BOT, "--limit", "200",
                                  "--json", "number,title,body"))
-    issue = next((item for item in open_issues if item["title"] == TITLE), None)
+    issue = next((item for item in open_issues if item["title"] == title), None)
     if status == 0:
         if issue:
             run("issue", "close", str(issue["number"]), "--comment", f"The scan passes again: {run_url}")
@@ -57,7 +59,7 @@ def track(status, report, run_url, run=gh):
             f"{listed}\n\nFix the package, or add a reviewed exception "
             f"(`docs/service-inventory.md`).\n\nLatest run: {run_url}\n")
     if not issue:
-        run("issue", "create", "--title", TITLE, "--body", body)
+        run("issue", "create", "--title", title, "--body", body)
         return
     changed = f"\n\n{listed}\n\n" not in issue["body"].replace("\r\n", "\n")
     run("issue", "edit", str(issue["number"]), "--body", body)
@@ -70,8 +72,9 @@ def main():
     parser.add_argument("--status", type=int, required=True, help="exit status of the scan")
     parser.add_argument("--report", type=Path, required=True, help="services.json of that scan")
     parser.add_argument("--run-url", required=True)
+    parser.add_argument("--drill", action="store_true", help="use the drill issue; the report is planted, not scanned")
     args = parser.parse_args()
-    track(args.status, args.report, args.run_url)
+    track(args.status, args.report, args.run_url, title=f"Drill: {TITLE}" if args.drill else TITLE)
 
 
 if __name__ == "__main__":
