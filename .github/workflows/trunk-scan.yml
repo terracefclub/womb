@@ -15,7 +15,7 @@ permissions:
   contents: read
   issues: write
 concurrency:
-  group: trunk-scan-${{ inputs.drill || 'off' }}
+  group: trunk-scan-${{ (inputs.drill && inputs.drill != 'off') && 'drill' || 'real' }}
 jobs:
   scan:
     name: trunk-vulnerability-scan
