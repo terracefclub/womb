@@ -648,6 +648,12 @@ def scan(args):
     return int(summary["blocked"])
 
 
+def failure_kind(error):
+    """Name a failure without its message, which can quote scanner input."""
+    code = f" {error.returncode}" if isinstance(error, subprocess.CalledProcessError) else ""
+    return type(error).__name__ + code
+
+
 def main():
     os.umask(0o077)
     for signum in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
@@ -677,11 +683,12 @@ def main():
             parser.error("the optional archive requires its SHA-256")
         return scan(args)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, EOFError, OverflowError,
-            RecursionError, zlib.error, subprocess.SubprocessError):
+            RecursionError, zlib.error, subprocess.SubprocessError) as error:
         if args.compare:
             print("SBOM audit comparison incomplete; check the input receipts.", file=sys.stderr)
         else:
-            print(f"SBOM audit incomplete during {STAGE}; scanner output suppressed.", file=sys.stderr)
+            print(f"SBOM audit incomplete during {STAGE} ({failure_kind(error)}); scanner output suppressed.",
+                  file=sys.stderr)
         return 2
 
 
