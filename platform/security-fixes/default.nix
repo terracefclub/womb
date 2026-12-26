@@ -10,17 +10,6 @@
     assert lib.assertMsg (package.version == version)
     "Recheck platform/security-fixes: ${package.pname} is ${package.version}, not ${version}."; package;
 
-  # 1.26.3: CVE-2026-129515, -131913, -133557 and -133569.
-  unbound = (at "1.26.2" pkgs.unbound).overrideAttrs {
-    version = "1.26.3";
-    src = pkgs.fetchFromGitHub {
-      owner = "NLnetLabs";
-      repo = "unbound";
-      tag = "release-1.26.3";
-      hash = "sha256-BX+5+lZGgFFhGVGW8hAvSjrpT2jc8yOwhlSSTfqjgB4=";
-    };
-  };
-
   # Debian's patches are kept here: sources.debian.org answered 503 on
   # 2026-12-23, so a build host without them in its store could not build.
   # CVE-2026-116741, plus Debian's clamp for a buffer that is already full.
@@ -75,10 +64,10 @@
     doCheck = false;
   });
 
-  # 8.24.0: CVE-2026-111483, -111484, -111878, -111950 to -111954, -115528,
-  # -115529, -124332, -124334, -124335, -125700 and -125701. nixpkgs has it on
-  # master and staging-next, not yet on the unstable channel; this is the same
-  # version and source hash.
+  # For consumers that pin an older nixpkgs and build their own curl (Windmill's
+  # image): 8.24.0 fixes CVE-2026-111483, -111484, -111878, -111950 to -111954,
+  # -115528, -115529, -124332, -124334, -124335, -125700 and -125701. The
+  # platform's nixpkgs already has it.
   updateCurl = package:
     (at "8.23.0" package).overrideAttrs {
       version = "8.24.0";
@@ -101,17 +90,14 @@ in rec {
   sqliteReplacements = replace pkgs.sqlite sqlite;
   replacements =
     sqliteReplacements
-    ++ replace pkgs.unbound unbound
     ++ replace pkgs.speex speex
     ++ replace pkgs.cjson cjson
-    ++ replace pkgs.libsndfile libsndfile
-    ++ replace pkgs.curl (updateCurl pkgs.curl)
-    ++ replace pkgs.curlMinimal (updateCurl pkgs.curlMinimal);
+    ++ replace pkgs.libsndfile libsndfile;
   patch = drv: pkgs.replaceDependencies {inherit drv replacements;};
   # K3s keeps its server compressed inside its binary, where a rewrite cannot
   # reach the sqlite it names, so it is built against the patched one.
   k3s = pkgs.k3s.override {inherit sqlite;};
-  libraries = {inherit unbound speex cjson libsndfile sqlite;};
+  libraries = {inherit speex cjson libsndfile sqlite;};
   # Store names the rewrite changes, for the closure audit.
   renamed = let
     name = drv: builtins.substring 33 (-1) (baseNameOf (builtins.unsafeDiscardStringContext (toString drv)));
