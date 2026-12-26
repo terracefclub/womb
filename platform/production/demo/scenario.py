@@ -153,10 +153,12 @@ def demonstrate():
     with step("applications closed until their release step, then migrated; Windmill waits for approved accounts"):
         expect(APPLICATIONS, "inactive", "before terrace-applications apply")
         assert app.succeed("terrace-applications status").count("closed until terrace-applications apply") == 3
+        # The website is backed up whether or not the applications were ever opened.
+        app.succeed("terrace-backup init primary >/dev/null 2>&1")
+        backup()
         applications("documenso vaultwarden")
         open_windmill()
         expect(WRITERS, "active", "after terrace-applications apply")
-        app.succeed("terrace-backup init primary >/dev/null 2>&1")
         backup()
         health("first installation")
         measure()

@@ -47,6 +47,7 @@
       + builtins.readFile ./applications/terrace-applications.sh;
   };
   webVault = import ../vaultwarden/web-source.nix;
+  vaultwardenService = config.systemd.services.vaultwarden.serviceConfig;
 in {
   imports = [../documenso.nix ../windmill.nix ../vaultwarden.nix];
 
@@ -160,7 +161,15 @@ in {
       virtualisation.podman.dns.openFirewall = false;
       systemd.sockets.podman.wantedBy = lib.mkForce [];
 
-      systemd.tmpfiles.rules = ["d ${state} 0700 root root - -" "d ${bindings} 0700 root root - -"];
+      systemd.tmpfiles.rules = [
+        "d ${state} 0700 root root - -"
+        "d ${bindings} 0700 root root - -"
+        # Their services would create these only at the first `apply`, and a backup fails on a directory that is missing:
+        # until then nothing on the host, the website included, would be backed up.
+        "d /var/lib/terrace-documenso 0700 root root - -"
+        "d /var/lib/terrace-windmill 0700 root root - -"
+        "d /var/lib/vaultwarden 0700 ${vaultwardenService.User} ${vaultwardenService.Group} - -"
+      ];
       terrace.backup.extraPaths.applications-state = state;
       terrace.backup.releaseLock = "/run/terrace-applications.lock";
 
