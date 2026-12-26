@@ -22,6 +22,7 @@
 set -euo pipefail
 usage() { sed -n 2,24p "$0" >&2; exit 2; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'Run it on the x86_64 Linux builder.' >&2; exit 1; }
+for tool in git jq flock; do command -v "$tool" >/dev/null || { echo "$tool is not installed." >&2; exit 1; }; done
 umask 077
 [[ $# -ge 1 ]] || usage
 action=$1

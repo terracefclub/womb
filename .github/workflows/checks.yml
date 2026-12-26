@@ -65,6 +65,7 @@ jobs:
             tests/platform/test_documenso_source_restore.py \
             tests/platform/test_full_concurrent.py \
             tests/platform/test_pg_sample.py \
+            tests/platform/test_production_demo_server.py \
             tests/platform/test_restore_disk.py \
             tests/platform/test_tls_check.py \
             tests/platform/test_vaultwarden_attachments.py \
