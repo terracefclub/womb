@@ -129,6 +129,11 @@ def fail_after_checks(service):
     production.succeed('touch /run/promotion-test-fail-' + service)
 
 
+def in_background(line, name):
+    # The driver's shell stops at the first failure, so the exit code is kept with `||`.
+    production.execute(f'(code=0; {line} >/root/{name}.log 2>&1 || code=$?; echo $code >/root/{name}.exit) >/dev/null 2>&1 &')
+
+
 def clean(service):
     """Nothing that the new build stored is left: the check adds a table and a file before it fails."""
     assert sql("SELECT coalesce(to_regclass('public.promotion_marker')::text, 'none')", RETAINED_DATABASES[service]) == 'none'
@@ -156,7 +161,7 @@ def killed(service, crash=False):
     before, expected = system(), witness(service)
     production.succeed('rm -f /run/promotion-test-switching /root/killed.exit; touch /run/promotion-test-slow')
     with timed(service + (': machine lost' if crash else ': command killed') + ' during the switch'):
-        production.execute('(' + command(service) + ' >/root/killed.log 2>&1; echo $? >/root/killed.exit) >/dev/null 2>&1 &')
+        in_background(command(service), 'killed')
         production.wait_until_succeeds('test -e /run/promotion-test-switching || test -s /root/killed.exit', timeout=900)
         production.succeed('test ! -s /root/killed.exit || { cat /root/killed.log; false; }')
         assert visit(service) == '503', 'the service is not closed'
@@ -299,7 +304,7 @@ killed('documenso')
 forced_failure('documenso')
 with timed('documenso: abort goes back'):
     production.succeed('rm -f /run/promotion-test-switching; touch /run/promotion-test-slow')
-    production.execute('(' + command('documenso') + ' >/root/abort.log 2>&1; echo $? >/root/abort.exit) >/dev/null 2>&1 &')
+    in_background(command('documenso'), 'abort')
     production.wait_until_succeeds('test -e /run/promotion-test-switching', timeout=900)
     production.succeed('rm /run/promotion-test-slow; terrace-promote abort')
     production.wait_until_succeeds('test -e /root/abort.exit', timeout=900)
@@ -308,15 +313,14 @@ with timed('documenso: abort goes back'):
 success('documenso')
 
 with timed('windmill: refused while Python 3.13 is stored'):
+    # The official build stores this by itself when it is installed.
+    assert 'Python 3.13 stored' in promote('windmill', 1, '--dry-run')
+    # What the owner does in the instance settings.
+    sql("UPDATE global_settings SET value='\"3.12\"' WHERE name='instance_python_version'", 'terrace_windmill')
     assert 'terrace-promote bindings' in promote('windmill', 1, '--dry-run')
     proposal = production.succeed('terrace-promote bindings --system ' + SYSTEMS['windmill'], timeout=60)
     bindings = proposal.split()[-1]
-    assert re.fullmatch('[0-9a-f]{64}', bindings) and '3 new' in proposal
-    stored = sql("SELECT count(*) FROM global_settings WHERE name='instance_python_version'", 'terrace_windmill')
-    assert stored == '0'
-    sql("INSERT INTO global_settings (name, value) VALUES ('instance_python_version', '\"3.13\"')", 'terrace_windmill')
-    assert 'Python 3.13 stored' in promote('windmill', 1, '--dry-run')
-    sql("DELETE FROM global_settings WHERE name='instance_python_version'", 'terrace_windmill')
+    assert re.fullmatch('[0-9a-f]{64}', bindings) and ' 0 with a changed subject' in proposal, proposal
     sql("INSERT INTO script (workspace_id, hash, path, summary, description, content, created_by, language, lock) "
         "VALUES ('terrace', 1, 'f/synthetic/locked', '', '', 'def main(): pass', 'synthetic', 'python3', '# py: 3.13')", 'terrace_windmill')
     assert '1 Windmill script(s) are locked' in promote('windmill', 1, '--dry-run')

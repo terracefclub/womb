@@ -1201,7 +1201,8 @@ You approved this on condition that the cloud rehearsal passes first, then one s
     1. **The host must already run these services from this repository, with the official builds.** Status: NOT YET BUILT. The production profile refuses to enable the three services today, and what the current server runs has not been verified. Until this preparatory deployment is done and reviewed, the command below refuses to start. Ask Claude to prepare it.
     2. Make one ordinary test account in Keycloak with a password and no second step. Approve it in all three services and add it to one Documenso team. Put its details in the file that `docs/nix-promotion.md` describes. Claude must not see the password.
     3. Ask Claude to build the three systems, copy them to the host and write the evidence file from the finished cloud rehearsal and fresh vulnerability scans.
-    4. Choose a quiet hour and tell people that the service will be closed for a while. Documents, passwords and jobs written before it closes are kept.
+    4. In Windmill, as the instance administrator, set the instance's Python version to 3.12. The official build stores 3.13 when it is installed, the Nix build only has 3.12, and the command refuses until this is changed. Scripts locked to 3.13 must be deployed again; the command counts them.
+    5. Choose a quiet hour and tell people that the service will be closed for a while. Documents, passwords and jobs written before it closes are kept.
 - [ ] **6.39 Move one service.** Do Vaultwarden first, then Documenso, then Windmill. Wait at least a day between them. SYSTEM is the path Claude gives you for that step.
     1. Connect to the host and look first. This changes nothing:
 

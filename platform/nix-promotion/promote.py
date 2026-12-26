@@ -116,6 +116,10 @@ def file_hash(path):
         return hashlib.file_digest(source, 'sha256').hexdigest()
 
 
+def program(path):
+    return re.sub(r'^[a-z0-9]{32}-', '', Path(path).name)
+
+
 def tree_hash(paths):
     """Content, names, owners and modes of files and directories."""
     total = hashlib.sha256()
@@ -173,11 +177,11 @@ class Host:
                         except subprocess.TimeoutExpired:
                             child.kill()
                             child.wait()
-                        raise Failed('stopped on request' if aborted else f'{Path(command[0]).name} took too long') from None
+                        raise Failed('stopped on request' if aborted else f'{program(command[0])} took too long') from None
             output.seek(0)
             text = output.read().decode('utf-8', 'replace')
         if check and code:
-            raise Failed(f'{Path(command[0]).name} failed ({" ".join(command[1:3])})'[:160])
+            raise Failed(f'{program(command[0])} failed ({" ".join(command[1:3])})'[:160])
         return text if check else (code, text)
 
     def sql(self, query, database='postgres', timeout=60):
@@ -323,9 +327,9 @@ class Promotion:
             self.running_artifact(manifest)
         with self.step('check: sign in through the identity provider, write one test record and read it back'):
             self.functional(manifest)
-        for program in self.config['extraChecks']:
-            with self.step(f'check: {Path(program).name}'):
-                self.host.run(program, self.name, timeout=120, env={'TERRACE_PROMOTION_PASS': checks.PASS})
+        for path in self.config['extraChecks']:
+            with self.step(f'check: {program(path)}'):
+                self.host.run(path, self.name, timeout=120, env={'TERRACE_PROMOTION_PASS': checks.PASS})
         with self.step('check: failed units and alerts'):
             if returning:
                 self.own_health()
@@ -492,7 +496,7 @@ class Promotion:
         for path in UNITS[self.name]['state']:
             path = self.root / path.lstrip('/')
             self.need(path.is_dir() and not path.is_symlink() and not path.is_mount(), f'{path} is not an ordinary directory')
-        return 'the official service is running'
+        return 'the service is running'
 
     def check_backup(self):
         code, text = self.host.run('terrace-backup', 'age', timeout=30, check=False)
