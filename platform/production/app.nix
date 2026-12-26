@@ -25,6 +25,18 @@
       cmsSecret = placeholder "identity/client/terrace-cms";
       editorialSecret = placeholder "identity/client/terrace-editorial";
     };
+    applications =
+      if app.applications.enable
+      then
+        lib.mapAttrs (name: hostname: {
+          origin = "https://${hostname}";
+          secret = placeholder "identity/client/terrace-${name}";
+        }) {
+          documenso = app.applications.documentsHostname;
+          windmill = app.applications.automationHostname;
+          vaultwarden = app.applications.vaultHostname;
+        }
+      else null;
   };
   migrated = "/var/lib/terrace-cms/migrated-revision";
   # Production's own pin first; rehearsals also run staging's.
@@ -39,6 +51,7 @@ in {
     ../identity.nix
     ../backup.nix
     ./identity-admin.nix
+    ./applications.nix
   ];
   options.terrace.production.app = {
     webHostname = lib.mkOption {
@@ -94,6 +107,10 @@ in {
   config = {
     assertions = [
       {
+        assertion = cfg.instance != "production" || cfg.diskGiB >= 40;
+        message = "Terrace production app host needs a disk of at least 40 GiB (terrace.production.diskGiB; docs/production-demo.md, Size).";
+      }
+      {
         assertion = lib.hasPrefix "sftp:" app.backup.primary.repository && builtins.match "[^\n]+( [^\n]+)+(\n[^\n]+)*\n?" app.backup.primary.knownHosts != null;
         message = "Terrace production app backup needs an sftp: repository and a pinned known_hosts entry.";
       }
@@ -143,6 +160,7 @@ in {
     terrace.production = {
       enable = true;
       role = "app";
+      diskGiB = lib.mkIf (cfg.instance == "production") (lib.mkDefault 40);
       secrets.features = lib.optional app.backup.secondary.enable "secondary-backup";
       publicHostnames = [app.webHostname app.cmsHostname app.identityHostname];
       publicTCPPorts = [22 443];

@@ -152,10 +152,17 @@ inventory and printed by `rotate`.
 | `backup/primary/sftp-key` | app, relay | restic SFTP identity | manual (below) |
 | `backup/secondary/repository-password` | app (optional) | second restic target | as primary |
 | `backup/secondary/environment` | app (optional) | B2 S3 key id and key | external: `set`, push |
+| `identity/client/terrace-documenso`, `-windmill`, `-vaultwarden` | app (feature `applications`) | realm client and the application's sign-in | manual: `rotate --manual`, push, `terrace-identity-admin client-secret sync`, `terrace-applications apply` |
+| `applications/people` | app (feature `applications`) | who may use Documenso, Windmill and Vaultwarden ([format](production-profile.md#applications)) | external: `set`, push, `terrace-applications apply` |
+| `applications/documenso/auth-secret`, `database-password`, `recovery-password` | app (feature `applications`) | Documenso sessions, database role, on-host recovery administrator | `rotate --manual`, push, `terrace-applications apply` |
+| `applications/documenso/encryption-key`, `encryption-secondary-key` | app (feature `applications`) | values Documenso encrypts in its database | never on a host with documents |
+| `applications/documenso/signing-certificate`, `signing-passphrase` | app (feature `applications`) | Documenso's document seal: base64 of a PKCS#12 file on one line, and its passphrase (64 hex characters) | external: `set` both, push, `terrace-applications apply` |
+| `applications/windmill/admin-password` | app (feature `applications`) | Windmill's on-host administrator | change it in Windmill first, then `rotate --manual`, push, `terrace-applications apply` |
+| `applications/vaultwarden/admin-token` | app (feature `applications`) | Vaultwarden's on-host administration | `rotate --manual`, push, `terrace-applications apply` |
 
-That is 14 entries for the app (12 core, 2 optional secondary-backup) and 4 for
-the relay, each host with its own values. A host that gets its certificate by
-ACME (`host create ... --feature acme-tls`) has no `tls/*`: 12 and 2. `host tls
+That is 27 entries for the app (12 core, 13 applications, 2 optional
+secondary-backup) and 4 for the relay, each host with its own values. A host that gets its certificate by
+ACME (`host create ... --feature acme-tls`) has no `tls/*`: 25 and 2. `host tls
 HOST manual` and `host tls HOST acme --yes` switch an existing host's store
 ([TLS](tls.md)); the second drops the manual pair and refuses without `--yes`.
 While it switches, a host still accepts `tls/*` it no longer needs, ignores
@@ -174,13 +181,9 @@ Key material deliberately **outside** the sops store:
 | Keycloak realm signing keys, client secret copies | Keycloak in its database | app backup (database) | Inherent: the database holds the client secrets |
 | PostgreSQL role password hashes | PostgreSQL | backup (globals) | SCRAM hashes, not values |
 
-Deferred services, to wire when each is enabled in production (owner sign-off,
-see [production profile](production-profile.md#decisions-waiting-on-the-owner)):
-Documenso `authSecret`, `encryptionKey`, `encryptionSecondaryKey`,
-`oidcClientSecret`, `databasePassword`, the recovery user's password,
-`signing.p12` and its passphrase; Windmill superadmin password and OIDC client
-secret; Vaultwarden `adminToken` and OIDC client secret. Their OIDC clients must
-also join the realm template.
+Before the first `terrace-applications apply`, `set` the three external entries:
+`applications/people`, and Documenso's signing certificate with its passphrase.
+A demonstration uses a self-signed certificate.
 
 Cross-check with the website's production configuration table
 (`docs/member-lifecycle.md`, website `dev`): every CMS secret (`PAYLOAD_SECRET`,
@@ -215,7 +218,7 @@ ram://262144` then `diskutil erasevolume APFS terrace-scratch <device>`), point
 export TERRACE_SECRETS_STORE=/private/deployment/secrets   # private, never this repo
 export TERRACE_ESCROW_RECIPIENT=age1...                     # as pinned in the host module
 terrace-secrets escrow create /offline/terrace-escrow.age     # once; prints only the public recipient
-terrace-secrets host create app --role app                    # host key staged on tmpfs; prints where
+terrace-secrets host create app --role app --feature applications   # host key staged on tmpfs; prints where
 terrace-secrets generate app                                  # random values, encrypted to host + escrow
 terrace-secrets set app tls/certificate < fullchain.pem       # each external value, from stdin
 terrace-secrets check app                                     # names, encryption, exact recipients
@@ -247,7 +250,8 @@ changed values) and `verify`, and restores the previous file if either fails.
 
 ## Bootstrap of a brand-new host
 
-1. `terrace-secrets host create <host> --role <role>` makes the ed25519 host key
+1. `terrace-secrets host create <host> --role <role>` (a production app host adds `--feature
+   applications`) makes the ed25519 host key
    on the operator machine, in a private directory on tmpfs by default (never
    stage inside the store; the tool refuses it). It records the public key and
    age recipient in the store. This is the "separate per-host Ed25519 host key"

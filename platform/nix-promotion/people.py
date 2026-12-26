@@ -4,6 +4,8 @@ seed      give the test account a Documenso team, leave records in every service
           and keep one signed-in Windmill session
 session   print the HTTP status that the kept Windmill session gets now
 session-again  sign in again and keep that session
+job NAME SECONDS [wait]  queue a Windmill job that is due in SECONDS and reports NAME when it
+          runs. With `wait` it first keeps the worker busy until the test lets it go.
 """
 import json
 import os
@@ -12,6 +14,7 @@ import sys
 import urllib.parse
 
 import checks
+import recovery
 
 INPUTS = Path('/var/lib/terrace-gateway-test')
 IDENTITY = 'identity.terrace.invalid'
@@ -60,6 +63,19 @@ def session():
     print(status)
 
 
+def job(name, seconds, wait=None):
+    jobs = 'http://127.0.0.1:18950/'
+    content = f'until curl -sf {jobs}release >/dev/null; do sleep 1; done\n' if wait else ''
+    request = {'content': content + f'curl -sf -X POST {jobs}{name} >/dev/null\n', 'language': 'bash', 'args': {},
+               'path': 'f/synthetic/' + name}
+
+    def probe(call):
+        # This instance stops a job after 30 s (windmill/bootstrap.ts), too soon for the one that waits.
+        status, _ = call('POST', f'/w/terrace/jobs/run/preview?scheduled_in_secs={int(seconds)}&timeout=600', request)
+        assert status in (200, 201), status
+    recovery.inspect('/var/lib/terrace-windmill-inputs', 18001, probe)
+
+
 if __name__ == '__main__':
     os.umask(0o077)
-    {'seed': seed, 'session': session, 'session-again': keep_session}[sys.argv[1]]()
+    {'seed': seed, 'session': session, 'session-again': keep_session, 'job': job}[sys.argv[1]](*sys.argv[2:])

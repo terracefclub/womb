@@ -339,7 +339,8 @@ The public CE native audit API is a no-op. The Terrace handler writes its own
 [sign-in audit](#sign-in-audit). Promotion requires passing upgrade and first
 install runs on the exact source-built image and the independent release
 security checks. The upstream CE comparison has its
-own separate result. Production continues to use the existing pin.
+own separate result. The [production profile](production-profile.md#applications)
+uses the source build; no production server exists.
 
 ### First install, bindings and sign-in audit for the source build
 

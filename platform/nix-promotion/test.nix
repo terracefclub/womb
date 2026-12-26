@@ -27,7 +27,7 @@
   };
 in {
   name = "terrace-nix-promotion";
-  globalTimeout = 3 * 3600;
+  globalTimeout = 4 * 3600;
   nodes = {
     production = {
       config,
@@ -55,6 +55,8 @@ in {
       # Holds the switch open, so the test can kill the command inside it.
       system.activationScripts.promotionProbe.text = ''
         if test -e /run/promotion-test-slow; then touch /run/promotion-test-switching; sleep 60; fi
+        # Once, and longer than any time limit of the test.
+        if test -e /run/promotion-test-hang; then rm /run/promotion-test-hang; sleep 900; fi
       '';
       # Priority 5 beats the test VM's own setting. It writes the menu and installs no boot loader.
       boot.loader.grub.device = lib.mkOverride 5 "nodev";
@@ -104,6 +106,15 @@ in {
           deadlineMinutes = 30;
           # Fails after the sign-in and the test record, and leaves data that only a restore removes.
           extraChecks = [
+            # Fails one attempt of the new build, so the test repeats a forced failure.
+            (pkgs.writeShellScript "once-check" ''
+              set -eu
+              test "$(${pkgs.jq}/bin/jq -r ".services.$1.runtime" /etc/terrace/promotion.json)" = nix || exit 0
+              if test -e "/run/promotion-test-fail-once-$1"; then
+                rm "/run/promotion-test-fail-once-$1"
+                exit 1
+              fi
+            '')
             (pkgs.writeShellScript "site-check" ''
               set -eu
               if test "$(${pkgs.jq}/bin/jq -r ".services.$1.runtime" /etc/terrace/promotion.json)" = official; then
@@ -111,6 +122,22 @@ in {
                 exit 0
               fi
               if test -e "/run/promotion-test-fail-$1"; then
+                if test "$1" = windmill; then
+                  # What has run by now, and how many due jobs wait, with the new worker up.
+                  {
+                    cat /root/job-runs 2>/dev/null || true
+                    # For the reader of a failed run: where the test's jobs are.
+                    ${pkgs.util-linux}/bin/runuser -u postgres -- ${pkgs.postgresql_18}/bin/psql -XAtq -d terrace_windmill \
+                      -c "SELECT 'queue', now(), j.runnable_path, q.tag, q.running, q.scheduled_for FROM v2_job_queue q JOIN v2_job j USING (id)" \
+                      -c "SELECT 'done', j.runnable_path, j.tag, c.started_at, c.completed_at, c.worker, c.status FROM v2_job_completed c JOIN v2_job j USING (id) WHERE j.runnable_path IN ('f/synthetic/blocker', 'f/synthetic/queued')"
+                    echo "held $(${pkgs.util-linux}/bin/runuser -u postgres -- ${pkgs.postgresql_18}/bin/psql -XAtq -d terrace_windmill \
+                      -c "SELECT count(*) FROM v2_job_queue WHERE tag LIKE 'terrace-held:%' AND scheduled_for <= now()")"
+                  } >/run/promotion-test-at-failure
+                fi
+                if test -e /run/promotion-test-damage; then
+                  rm /run/promotion-test-damage
+                  truncate -s 0 "/var/lib/terrace-promotion/staging/files/var/lib/terrace-backup/dumps/postgresql/terrace_$1.dump"
+                fi
                 ${pkgs.util-linux}/bin/runuser -u postgres -- ${pkgs.postgresql_18}/bin/psql -Xq -d "terrace_$1" -c 'CREATE TABLE promotion_marker (id int)'
                 case "$1" in
                   vaultwarden) touch /var/lib/vaultwarden/promotion-marker ;;
@@ -152,6 +179,15 @@ in {
             unitConfig.ConditionPathExists = ["/var/lib/promotion-adopted"];
           };
         in {
+          # Fails the new build's migration after it changed the database.
+          terrace-windmill-migrate.serviceConfig.ExecStartPost = pkgs.writeShellScript "migration-probe" ''
+            set -eu
+            test -e /run/promotion-test-fail-migration || exit 0
+            test "$(${pkgs.jq}/bin/jq -r .services.windmill.runtime /etc/terrace/promotion.json)" = nix || exit 0
+            ${pkgs.util-linux}/bin/runuser -u postgres -- ${pkgs.postgresql_18}/bin/psql -XAtq -d terrace_windmill \
+              -c 'SELECT max(version) FROM _sqlx_migrations' >/run/promotion-test-migrated
+            exit 1
+          '';
           terrace-documenso = adopted;
           vaultwarden = adopted;
           podman-terrace-windmill-server = adopted;
@@ -185,6 +221,7 @@ in {
       environment.etc = {
         "gateway-protocol.py".source = ../website-gateway/protocol.py;
         "promotion-people".source = people;
+        "promotion-jobs.py".source = ./jobs.py;
       };
     };
     # The off-site stand-in: SFTP only.

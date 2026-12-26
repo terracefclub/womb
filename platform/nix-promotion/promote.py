@@ -33,6 +33,8 @@ from retained import RETAINED, RETAINED_DATABASES, digest_query
 GIB = 2**30
 UNIT = 'terrace-promote-run.service'
 HOLD_TAG = 'rollback-hold'
+# No Windmill worker serves a tag with this prefix, so a job that carries it cannot start.
+HELD_JOB = 'terrace-held:'
 PROFILE = Path('/nix/var/nix/profiles/system')
 CURRENT = Path('/run/current-system')
 SWITCH_LOCKS = [Path('/run/nixos/switch-to-configuration.lock'), Path('/var/lib/terrace-backup/lock')]
@@ -172,7 +174,9 @@ class Host:
                     aborted = self.abort is not None and self.abort.exists()
                     if aborted or time.monotonic() > end:
                         self.stop_group(child)
-                        raise Failed('stopped on request' if aborted else f'{program(command[0])} took too long') from None
+                        limit = self.deadline is not None and time.monotonic() >= self.deadline
+                        raise Failed('stopped on request' if aborted else 'the time limit passed' if limit
+                                     else f'{program(command[0])} took too long') from None
             output.seek(0)
             text = output.read().decode('utf-8', 'replace')
         if check and code:
@@ -578,14 +582,35 @@ class Promotion:
         self.need(proposal.is_file() and file_hash(proposal) == self.bindings, 'the reviewed sign-in bindings are not the proposed ones')
         due = self.host.sql(f"SELECT count(*) FROM v2_job_queue WHERE NOT running AND scheduled_for < now() + interval '{self.config['deadlineMinutes']} minutes'", 'terrace_windmill')
         if due != '0':
-            say(f'  NOTE   {due} Windmill job(s) are due in the next {self.config["deadlineMinutes"]} minutes. The new build may run them while closed. '
-                'After a rollback they run again. Turn off schedules whose work must not happen twice.')
+            say(f'  NOTE   {due} Windmill job(s) are due in the next {self.config["deadlineMinutes"]} minutes. They are held while the service is closed '
+                'and run late, once, when it is open again.')
         return 'no Python 3.13, sign-in bindings reviewed'
 
-    def drain(self, patience):
-        """A job that is cut off here could run again. One that waits for an approval stays in the queue."""
+    def running_jobs(self):
+        """A job that waits for an approval stays in the queue and is not running."""
+        return self.host.sql('SELECT count(*) FROM v2_job_queue WHERE running AND coalesce(suspend, 0) = 0', 'terrace_windmill')
+
+    def hold_jobs(self):
+        """Take every queued job away from the workers. The snapshot then holds them like that too."""
+        return self.host.sql(f"WITH held AS (UPDATE v2_job_queue SET tag = '{HELD_JOB}' || tag WHERE tag NOT LIKE '{HELD_JOB}%' RETURNING 1) "
+                             'SELECT count(*) FROM held', 'terrace_windmill')
+
+    def release_jobs(self):
+        """Give held jobs back their own tag. Only when the data that stays is decided, or nothing was run."""
+        self.host.sql(f"UPDATE v2_job_queue SET tag = substr(tag, {len(HELD_JOB) + 1}) WHERE tag LIKE '{HELD_JOB}%'", 'terrace_windmill')
+
+    def drain(self, patience, hold=False):
+        """A job that is cut off here could run again. With `hold`, no other job can start afterwards."""
         end = time.monotonic() + patience
-        while self.host.sql('SELECT count(*) FROM v2_job_queue WHERE running AND coalesce(suspend, 0) = 0', 'terrace_windmill') != '0':
+        while True:
+            if self.running_jobs() == '0':
+                if not hold:
+                    return None
+                held = self.hold_jobs()
+                # A worker may have taken a job just before it was held.
+                if self.running_jobs() == '0':
+                    return int(held)
+                self.release_jobs()
             if time.monotonic() > end:
                 raise Failed('a Windmill job keeps running; try again when it is done')
             time.sleep(2)
@@ -625,7 +650,8 @@ class Promotion:
         say(f'\nPlan for {self.name}:')
         for text in ['Sign in and write one test record on the official service. If that fails, nothing starts.',
                      'Load the new image while the official service still answers.' if self.name != 'vaultwarden' else 'Nothing to load beforehand.',
-                     f'Close {self.name} to visitors (they see "503") and stop it. The outage starts here.',
+                     f'Close {self.name} to visitors (they see "503") and stop it. The outage starts here.'
+                     + (' Queued jobs are held until the service is open again.' if irreversible else ''),
                      f'Take an encrypted off-site snapshot, keep it, restore it here and compare it (the last backup took {last[1] if last else "?"} s).',
                      f'Switch to {self.target.name}. A reboot still starts the official system.',
                      'Run the migration' + (' (Windmill\'s database cannot go back by itself; only the snapshot can)' if irreversible else '') + ' and start the new build.',
@@ -662,8 +688,11 @@ class Promotion:
         with self.step(f'close {self.name} to visitors and stop it'):
             self.close()
             if self.name == 'windmill':
-                self.drain(60)
+                self.journal['heldJobs'] = self.drain(60, hold=True)
             self.stop()
+            if self.name == 'windmill':
+                # The server could still add jobs after the first hold. Now it and the worker are down.
+                self.journal['heldJobs'] += int(self.hold_jobs())
             self.mark('held', stopped=int(time.time()))
             self.journal['witness'] = self.witness()
         self.snapshot()
@@ -764,6 +793,9 @@ class Promotion:
         self.forget_pass()
         self.discard_staging()
         self.resume_backups()
+        if self.name == 'windmill':
+            # The outcome is final, so the queue that is here now is the only one that runs.
+            self.release_jobs()
         self.receipt(self.journal['outcome'], self.journal['closed'])
         self.journal_path.unlink()
 
@@ -781,7 +813,7 @@ class Promotion:
         path = self.state / 'receipts' / f'{moment:%Y%m%dT%H%M%SZ}-{self.name}.json'
         write(path, {'schema': 1, 'service': self.name, 'outcome': outcome, 'finished': moment.isoformat(timespec='seconds'),
                      'reason': reason or self.journal.get('reason'), 'closedSeconds': closed,
-                     **{key: self.journal.get(key) for key in ('original', 'target', 'snapshot', 'evidence', 'alerts')}, 'steps': self.steps})
+                     **{key: self.journal.get(key) for key in ('original', 'target', 'snapshot', 'evidence', 'alerts', 'heldJobs')}, 'steps': self.steps})
         say(f'  Receipt: {path}')
 
     # The way back

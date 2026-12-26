@@ -454,7 +454,7 @@ in {
           found = re.search(r"passed: ([0-9]+) bounded", output)
           assert found is not None, output
           assertions = int(found.group(1))
-          ok(assertions == 198, f"198 protocol assertions ({assertions})")
+          ok(assertions == 200, f"200 protocol assertions ({assertions})")
           protocol("content", "Imported-content checks passed")
           for unit, name, value in [("terrace-cms", "LIFECYCLE_OUTBOX_DIR", OUTBOX), ("terrace-cms", "LIFECYCLE_PUBLIC_ORIGIN", "https://web.terrace.invalid"),
                                     ("terrace-web", "CMS_PUBLIC_ORIGIN", "https://cms.terrace.invalid"), ("terrace-web", "ADDRESS_HEADER", "X-Forwarded-For")]:

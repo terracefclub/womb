@@ -182,6 +182,6 @@ Neither synthetic membership nor the additional relay policy is enabled
 by ordinary lease builds. Check both expressions on the Linux builder.
 
 ```sh
-direnv exec . nix eval --impure --raw --file infra/nixos/production-eval-check.nix
+direnv exec . infra/nixos/production-eval-check.py
 direnv exec . nix eval --impure --raw --file infra/nixos/lease-relay-eval-check.nix
 ```

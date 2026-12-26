@@ -57,32 +57,35 @@
     ${pkgs.systemd}/bin/systemctl reset-failed keycloak.service || true
     exec ${pkgs.systemd}/bin/systemctl start --no-block keycloak.service
   '';
-  clients = {
-    terrace-web = [
-      {
-        unit = "terrace-web.service";
-        variable = "MEMBER_AUTH_CLIENT_SECRET";
-      }
-    ];
-    terrace-community = [
-      {
-        unit = "terrace-cms.service";
-        variable = "MEMBER_AUTH_INTROSPECTION_SECRET";
-      }
-    ];
-    terrace-cms = [
-      {
-        unit = "terrace-cms.service";
-        variable = "CMS_AUTH_CLIENT_SECRET";
-      }
-    ];
-    terrace-editorial = [
-      {
-        unit = "terrace-cms.service";
-        variable = "CMS_AUTH_INTROSPECTION_SECRET";
-      }
-    ];
-  };
+  # The applications take a new value with `terrace-applications apply`, not a restart.
+  clients =
+    lib.optionalAttrs app.applications.enable (lib.genAttrs ["terrace-documenso" "terrace-windmill" "terrace-vaultwarden"] (_: []))
+    // {
+      terrace-web = [
+        {
+          unit = "terrace-web.service";
+          variable = "MEMBER_AUTH_CLIENT_SECRET";
+        }
+      ];
+      terrace-community = [
+        {
+          unit = "terrace-cms.service";
+          variable = "MEMBER_AUTH_INTROSPECTION_SECRET";
+        }
+      ];
+      terrace-cms = [
+        {
+          unit = "terrace-cms.service";
+          variable = "CMS_AUTH_CLIENT_SECRET";
+        }
+      ];
+      terrace-editorial = [
+        {
+          unit = "terrace-cms.service";
+          variable = "CMS_AUTH_INTROSPECTION_SECRET";
+        }
+      ];
+    };
 in {
   options.terrace.production.identityAdmin.temporaryMaxAgeMinutes = lib.mkOption {
     type = lib.types.ints.unsigned;
