@@ -182,6 +182,13 @@ in {
           requires = ["terrace-application-inputs.service"];
           after = ["terrace-application-inputs.service"];
         }))
+        # Its guard has already ended while it runs and passes on no restart, so it follows its inputs itself.
+        {
+          vaultwarden = {
+            requires = ["terrace-vaultwarden-inputs.service"];
+            after = ["terrace-vaultwarden-inputs.service"];
+          };
+        }
         (lib.genAttrs ["terrace-documenso-migrate" "terrace-documenso-bootstrap" "terrace-windmill-migrate" "terrace-vaultwarden-migrate" "terrace-vaultwarden-migration-server" "terrace-vaultwarden-guard" "terrace-vaultwarden-bootstrap"] (_: {serviceConfig.LimitCORE = 0;}))
         {terrace-documenso.unitConfig.ConditionPathExists = marker "documenso";}
         (lib.genAttrs ["podman-terrace-windmill-server" "podman-terrace-windmill-worker"] (_: {unitConfig.ConditionPathExists = marker "windmill";}))
