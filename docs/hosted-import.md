@@ -27,7 +27,8 @@ It contacts nothing. `import.json` holds the API calls for Terrace's Windmill in
 | Personal items (`u/...`) | Left out and listed: their owner copies them to a folder first |
 
 A script in a language other than Python or Bash is listed in `languagesToTest`: only those two have been run on
-Terrace's own Windmill build. The tool cannot recognise a credential typed into the code of a script; read the code.
+Terrace's own Windmill build. The tool does not look for
+credentials in the code of scripts and flow steps, and cannot recognise one written in a sentence: read both.
 Job history is not exported, and
 other settings of a script or schedule (tags, limits, retries, handlers) are listed in `settingsToRepeat` to set again.
 A `.ts` file without another marker is taken as Bun. An archive that contains the workspace encryption key is refused.

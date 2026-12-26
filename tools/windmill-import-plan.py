@@ -23,7 +23,7 @@ SCRIPT = {"summary", "description", "schema", "lock", "kind", "path", "is_templa
 PROVEN = {"python3", "bash"}  # what the demonstration and the source build's proofs run
 SECRET_FIELD = re.compile(r"pass|pwd|secret|token|key|credential|private|auth|dsn|connection|webhook|cookie|session|signature|salt|cert", re.IGNORECASE)
 SECRET_VALUE = re.compile(r"PRIVATE KEY-----|://[^\s@]+@|\b(Bearer|Basic) \S{6}|\b(xox[a-z]-|gh[pousr]_|github_pat_|glpat-|sk[-_]|AKIA|AIza|eyJ)\w|hooks\.slack\.com/services/.")
-DESCRIPTIVE = {"type", "expr", "description", "title", "format", "originalType", "order", "required"}  # what a form or a flow says about a field
+DESCRIPTIVE = {"type", "expr", "description", "title", "format", "originalType", "order", "required", "concurrency_key", "custom_concurrency_key", "debounce_key"}  # what a form or a flow says about a field
 REFERENCE = re.compile(r"\$(var|res):[A-Za-z0-9_./-]+")
 PATH = re.compile(r"[fu]/[A-Za-z0-9_-]+/[A-Za-z0-9_./ -]+")
 LIMIT, TOTAL, FILES = 4 * 1024 * 1024, 64 * 1024 * 1024, 5000
@@ -50,6 +50,9 @@ def read(archive):
             if not member.isfile() or member.name.startswith("/") or any(part in ("", ".", "..") for part in parts) or member.name in files:
                 raise Refused("the archive holds a link, a repeated name or a path that leaves it")
             files[member.name] = tar.extractfile(member).read().decode("utf-8")
+        tar.fileobj.seek(tar.offset)
+        if tar.fileobj.read().strip(b"\0"):
+            raise Refused("the archive is damaged: more follows its end marker")
     if "encryption_key.json" in files:
         raise Refused("the archive holds the workspace encryption key; delete it and export again without include_key")
     return files
@@ -66,6 +69,8 @@ def redact(value, path, found, form=False, secret=False, field=None):
     variables stay. In a `form` (an input form or a flow) so do the words that describe a field."""
     if value in ("", None, {}, []) or isinstance(value, bool) or REFERENCE.fullmatch(str(value)):
         return value
+    if form and field in ("content", "expr"):
+        return value  # the code of a flow step, copied like a script's
     if secret and not form and isinstance(value, (dict, list)) and all(REFERENCE.fullmatch(str(leaf)) for leaf in leaves(value)):
         return value
     if (secret and not (form and (isinstance(value, (dict, list)) or field in DESCRIPTIVE))) or isinstance(value, str) and SECRET_VALUE.search(value):
@@ -74,7 +79,8 @@ def redact(value, path, found, form=False, secret=False, field=None):
     if isinstance(value, dict):
         # {"name": "Authorization", "value": ...}: the name decides about the value beside it.
         named = any(isinstance(value.get(key), str) and SECRET_FIELD.search(value[key]) for key in ("name", "key", "header"))
-        return {key: redact(item, f"{path}.{key}", found, form, secret or (key == "value" if named and key in ("name", "key", "header", "value") else bool(SECRET_FIELD.search(key))), key)
+        literal = {"default"} | ({"value"} if value.get("type") == "static" else set())  # data inside the form
+        return {key: redact(item, f"{path}.{key}", found, form and key not in literal, secret or (key == "value" if named and key in ("name", "key", "header", "value") else bool(SECRET_FIELD.search(key))), key)
                 for key, item in value.items()}
     if isinstance(value, list):
         return [redact(item, path, found, form, secret, field) for item in value]

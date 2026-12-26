@@ -11,6 +11,7 @@ import unittest
 
 TOOL = Path(__file__).resolve().parents[2] / "tools/windmill-import-plan.py"
 SECRET = "synthetic-secret-value-never-to-be-copied"
+CODE = 'def main(token):\n    return {"Authorization": f"Bearer {token}"}\n'
 EXPORT = {
     "f/Members/folder.meta.json": {"owners": ["u/someone"]},
     "f/Members/record.script.json": {"summary": "Record", "schema": {"type": "object", "properties": {"password": {"type": "string", "default": SECRET}}}, "lock": "requests==2", "kind": "script"},
@@ -18,7 +19,7 @@ EXPORT = {
     "f/Members/notify.script.json": {"summary": "Notify", "kind": "script"},
     "f/Members/notify.bun.ts": "export async function main() {}\n",
     "f/Members/completed.flow.json": {"summary": "Completed", "value": {"modules": [{"value": {"input_transforms": {
-        "sheet": {"type": "static", "value": "$var:f/Members/sheet"}, "account": {"type": "static", "value": "$res:f/Members/absent"}, "api_key": {"type": "static", "value": SECRET}, "token": {"type": "javascript", "expr": "flow_input.token"}}}}]}},
+        "sheet": {"type": "static", "value": "$var:f/Members/sheet"}, "account": {"type": "static", "value": "$res:f/Members/absent"}, "api_key": {"type": "static", "value": SECRET}, "auth": {"type": "static", "value": {"title": SECRET}}, "token": {"type": "javascript", "expr": "flow_input.token"}}, "type": "rawscript", "concurrency_key": "members", "content": CODE}}]}},
     "f/Members/sheet.variable.json": {"value": "sheet-id", "is_secret": False},
     "f/Members/old_token.variable.json": {"value": SECRET, "is_secret": False},
     "f/Members/password.variable.json": {"value": SECRET, "is_secret": True},
@@ -64,6 +65,8 @@ class ImportPlan(unittest.TestCase):
         self.assertEqual(by_path["f/Members/record"]["content"], EXPORT["f/Members/record.py"])
         self.assertEqual((by_path["f/Members/record"]["language"], by_path["f/Members/record"]["lock"]), ("python3", "requests==2"))
         self.assertEqual(by_path["f/Members/mail"]["value"], {"host": "mail.invalid", "password": "", "token": "$var:f/Members/password", "url": ""})
+        step = by_path["f/Members/completed"]["value"]["modules"][0]["value"]
+        self.assertEqual((step["content"], step["concurrency_key"]), (CODE, "members"))
         self.assertEqual(by_path["f/Members/completed"]["value"]["modules"][0]["value"]["input_transforms"]["token"]["expr"], "flow_input.token")
         self.assertIs(by_path["f/Members/daily"]["enabled"], False)
         self.assertEqual(by_path["f/Members/daily"]["args"], {"count": 3, "auth": ""})
@@ -73,7 +76,7 @@ class ImportPlan(unittest.TestCase):
         self.run_tool(EXPORT)
         report = json.loads((self.directory / "plan/report.json").read_text())
         self.assertEqual(sorted(report["secretsToEnter"]), [
-            "f/Members/completed.modules.value.input_transforms.api_key.value", "f/Members/daily.auth", "f/Members/mail.password", "f/Members/mail.url",
+            "f/Members/completed.modules.value.input_transforms.api_key.value", "f/Members/completed.modules.value.input_transforms.auth.value", "f/Members/daily.auth", "f/Members/mail.password", "f/Members/mail.url",
             "f/Members/old_token", "f/Members/password", "f/Members/record.properties.password.default"])
         self.assertEqual(report["settingsToRepeat"], ["f/Members/daily: no_flow_overlap"])
         self.assertEqual(report["languagesToTest"], ["f/Members/notify (bun)"])
@@ -98,7 +101,8 @@ class ImportPlan(unittest.TestCase):
     def test_an_incomplete_compressed_or_repeated_archive_is_refused(self):
         self.run_tool(EXPORT)
         archive, whole = self.directory / "export.tar", (self.directory / "export.tar").read_bytes()
-        for data, message in [(whole[:1024], "no end marker"), (gzip.compress(whole), "no end marker"), (whole.rstrip(b"\0") + b"\0" * (-len(whole.rstrip(b"\0")) % 512) + whole, "repeated name")]:
+        for data, message in [(whole[:1024], "no end marker"), (gzip.compress(whole), "no end marker"), (whole.rstrip(b"\0") + b"\0" * (-len(whole.rstrip(b"\0")) % 512) + whole, "repeated name"),
+                              (whole[:1024] + bytes(1024) + whole[1024:], "damaged")]:
             archive.write_bytes(data)
             result = subprocess.run([sys.executable, "-I", "-B", str(TOOL), str(archive), str(self.directory / "other")], capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 1)
