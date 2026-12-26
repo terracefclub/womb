@@ -92,7 +92,7 @@ MUTANTS = (
     ("5.2: a second migration may change the ledger", DRIVER, '    d.expect(d.ledger() == ledger,', "    d.expect(True,"),
     ("5.4: no reconnect accepted", DRIVER, '    d.expect(reconnect, "the same key reconnects")', '    d.expect(True, "the same key reconnects")'),
     ("5.4: sshd's setting not checked", DRIVER, '    d.expect(loglevel.lower() == "loglevel verbose",', "    d.expect(True,"),
-    ("6: the off-host check skipped", DRIVER, '    o["snapshotsOffHost"] = restic_offhost(d, 2)', '    o["snapshotsOffHost"] = {}'),
+    ("6: the off-host check skipped", DRIVER, '    o["snapshotsOffHost"] = restic_offhost(d, expected)', '    o["snapshotsOffHost"] = {}'),
     ("a store that cannot be loaded ignored", DRIVER, '            failed = "redactor"\n', "            pass\n"),
     ("prepare returns 0 when a scratch file stays", DRIVER,
      "        return EXIT_CLEANUP\n    if code != EXIT_PASS:", "        return EXIT_PASS\n    if code != EXIT_PASS:"),

@@ -1660,6 +1660,20 @@ class Steps(StepHarness):
         self.final(offhost=steps.Failed("2 snapshot(s) of host app"))
         self.fails(steps.step_6, self.d)
 
+    def test_6_after_a_demonstration_wants_every_backup_off_the_host(self):
+        for kept in (5, 1):
+            self.setUp()
+            self.final()
+            self.d.inputs["device"] = DEVICE
+            self.patch(require_forward=None,
+                       root=table([(r"restic primary snapshots", (0, json.dumps([{}] * kept))),
+                                   (r"deployments.log", (0, json.dumps({"phase": "finished"}) + "\n")), (r".", (0, "x\n"))]))
+            if kept == 1:
+                self.fails(steps.step_6, self.d, text="first backup")
+            else:
+                steps.step_6(self.d)
+                self.assertEqual(steps.restic_offhost.call_args.args[1], 5)
+
 
 class ClaimedBehaviours(unittest.TestCase):
     def setUp(self):
