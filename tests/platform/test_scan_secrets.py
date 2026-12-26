@@ -74,11 +74,14 @@ class ScanSecrets(unittest.TestCase):
                 self.git("reset", "-q", "--hard", "HEAD~1")
 
     def test_key_removed_again_is_still_refused(self):
-        self.add("windmill/encryption_key.yaml", synthetic() + "\n")
-        self.commit()
-        self.git("rm", "-q", "windmill/encryption_key.yaml")
-        self.commit()
-        self.assertNotEqual(self.scan("all"), 0)
+        for path in ("windmill/encryption_key.yaml", "encryption_key.yaml", ".env", "kubeconfig"):
+            with self.subTest(path=path):
+                self.add(path, synthetic() + "\n")
+                self.commit()
+                self.git("rm", "-q", path)
+                self.commit()
+                self.assertNotEqual(self.scan("all"), 0)
+                self.git("reset", "-q", "--hard", "HEAD~2")
 
 
 if __name__ == "__main__":
