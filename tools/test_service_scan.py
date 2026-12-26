@@ -99,6 +99,49 @@ class CompareTests(unittest.TestCase):
         self.assertTrue(new(judge([odd], root="changed"), judge([odd])))
 
 
+class WebVaultTests(unittest.TestCase):
+    LOCK = {"lockfileVersion": 3, "packages": {
+        "": {"name": "vault"},
+        "libs/common": {"version": "0.0.0"},
+        "node_modules/common": {"resolved": "libs/common", "link": True},
+        "node_modules/@scope/shipped": {"version": "1.0.0"},
+        "node_modules/a/node_modules/@scope/shipped": {"version": "2.0.0"},
+        "node_modules/build-only": {"version": "1.0.0", "dev": True},
+        "node_modules/build-optional": {"version": "1.0.0", "devOptional": True},
+        **{f"node_modules/{name}": {"version": "3.0.0", "dev": True} for name in SCAN["WEBVAULT"]["SHIPPED_DEV"]},
+    }}
+
+    def test_inventory_is_what_is_not_dev_only_and_what_the_bundle_carries(self):
+        expected = [("@scope/shipped", "1.0.0"), ("@scope/shipped", "2.0.0"),
+                    *((name, "3.0.0") for name in SCAN["WEBVAULT"]["SHIPPED_DEV"])]
+        self.assertEqual(SCAN["WEBVAULT"]["inventory"](self.LOCK), sorted(expected))
+
+    def test_a_shipped_dev_package_that_left_the_lock_is_not_silently_dropped(self):
+        packages = {path: package for path, package in self.LOCK["packages"].items() if path != "node_modules/url"}
+        with self.assertRaises(KeyError):
+            SCAN["WEBVAULT"]["inventory"]({**self.LOCK, "packages": packages})
+
+    def test_scoped_names_make_valid_package_urls(self):
+        component, = SCAN["WEBVAULT"]["sbom"]([("@scope/shipped", "1.0.0")])["components"]
+        self.assertEqual(component["purl"], "pkg:npm/%40scope/shipped@1.0.0")
+
+    def test_the_gate_judges_each_finding_and_stale_entries(self):
+        key = ("GHSA-aaaa-bbbb-cccc", "npm", "@scope/shipped", "1.0.0")
+        report = {"descriptor": {"name": "grype", "version": "1", "db": {"built": "now"}},
+                  "source": {"type": "sbom-file"},
+                  "matches": [{"vulnerability": {"id": key[0], "severity": "High"},
+                               "artifact": {"type": key[1], "name": key[2], "version": key[3]}}]}
+        for excepted, passed, stale in (([], False, 0), ([key], True, 0), ([key, CURL], False, 1)):
+            with self.subTest(excepted=excepted), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory)
+                (path / "summary.json").write_text(json.dumps({"lockSha256": "lock", "databaseArchiveSha256": "db"}))
+                (path / "grype.json").write_text(json.dumps(report))
+                (path / "webvault.json").write_text(json.dumps(
+                    {"schemaVersion": 1, "exceptions": [exception(entry) for entry in excepted]}))
+                verdict = SCAN["evaluate"]("webvault", path, TODAY, exceptions=path)
+                self.assertEqual((verdict["passed"], len(verdict["stale"])), (passed, stale))
+
+
 class UnchangedTests(unittest.TestCase):
     INPUTS = {"web": "/nix/store/a-web", "db": "/nix/store/b-db"}
 

@@ -56,10 +56,9 @@ def load_exceptions(path, today):
     return accepted, digest
 
 
-def judge(directory, exceptions, today, closure_only=False):
+def judge_index(indexed, subject, exceptions, today):
+    """Judge findings by scope, as finding_index returns them, against one exception file."""
     accepted, digest = load_exceptions(exceptions, today)
-    _, indexed, _ = audit["audited_findings"](directory)
-    require(set(indexed) == ({"closure"} if closure_only else set(SCOPES)))
     public = audit["public_keys"]
     result, used = {}, set()
     for scope, findings in indexed.items():
@@ -87,13 +86,19 @@ def judge(directory, exceptions, today, closure_only=False):
     stale = [{"scope": scope, "advisory": key[0], "package": key[2], "version": key[3]}
              for scope, key in sorted(accepted.keys() - used)]
     passed = not stale and not any(row["unexceptedCount"] for row in result.values())
+    return {"passed": passed, "subject": subject, "evaluated": today.isoformat(), "exceptionsSha256": digest,
+            "stale": stale, "scopes": result}
+
+
+def judge(directory, exceptions, today, closure_only=False):
+    _, indexed, _ = audit["audited_findings"](directory)
+    require(set(indexed) == ({"closure"} if closure_only else set(SCOPES)))
     summary, _ = audit["read_json"](directory / "summary.json")
     subject = {"closureRootId": summary["closure"]["rootId"],
                "databaseArchiveSha256": summary["databaseArchiveSha256"]}
     if not closure_only:
         subject["archiveSha256"] = summary["archive"]["archiveSha256"]
-    return {"passed": passed, "subject": subject, "evaluated": today.isoformat(), "exceptionsSha256": digest,
-            "stale": stale, "scopes": result}
+    return judge_index(indexed, subject, exceptions, today)
 
 
 def main(argv=None):
