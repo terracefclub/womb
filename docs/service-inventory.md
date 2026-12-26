@@ -114,8 +114,9 @@ It scans every deployed service closure on every pull request, on pushes to
 A pull request fails only for what it introduces: services that fail are scanned
 again at its base with the same database, and a Critical or High finding (or an
 exception that no longer matches) that blocks the base too is left to trunk.
-Findings are matched by advisory and package, so another version of an already
-blocked package is not new, while a version that outgrows its exception is. Every
+Findings are matched by advisory, package and version: a change that brings in
+another version of a blocked package needs that version fixed or excepted, even
+when the advisory already blocked the old one. Every
 day `.github/workflows/trunk-scan.yml` scans `trunk` itself; when it fails, the
 run fails and opens or updates the one issue titled "Trunk vulnerability scan is
 failing", and a passing run closes it. A newly published advisory therefore turns

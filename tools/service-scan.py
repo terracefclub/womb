@@ -11,7 +11,6 @@ tools and database, and the run fails only for what the change introduced. What
 blocks the base as well is left to the scan of trunk (docs/service-inventory.md).
 """
 import argparse
-import collections
 import datetime
 import json
 from pathlib import Path
@@ -49,14 +48,13 @@ def describe(service, verdict):
 
 
 def blockers(verdict):
-    """What blocks one service, counted so two scans compare, and how many rows are unlisted."""
+    """What blocks one service, as keys two scans compare, and how many rows are unlisted."""
     scope = verdict["scopes"]["closure"]
     rows = scope["unexcepted"] + scope["expired"]
-    # A finding is counted without its version: another version of a package that
-    # the advisory already blocks is not new, one more blocked version of it is.
-    # An exception that stops matching its version is new.
-    keys = collections.Counter(("finding", row["advisory"], row["packageType"], row["package"], "") for row in rows)
-    keys.update(("stale exception", row["advisory"], "", row["package"], row["version"]) for row in verdict["stale"])
+    # The version is part of a finding: the base excuses only what it ships
+    # itself, so a change that swaps in another blocked version answers for it.
+    keys = {("finding", row["advisory"], row["packageType"], row["package"], row["version"]) for row in rows}
+    keys |= {("stale exception", row["advisory"], "", row["package"], row["version"]) for row in verdict["stale"]}
     return keys, scope["unexceptedCount"] - len(rows)
 
 
@@ -67,7 +65,7 @@ def introduced(head, base):
         if verdict["passed"]:
             continue
         keys, unlisted = blockers(verdict)
-        before, unlisted_before = blockers(base[service]) if service in base else (collections.Counter(), 0)
+        before, unlisted_before = blockers(base[service]) if service in base else (set(), 0)
         new = sorted(keys - before)
         # Unlisted rows cannot be matched, so they pass only for an unchanged closure.
         if unlisted and (unlisted > unlisted_before
