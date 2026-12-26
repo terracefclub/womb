@@ -216,7 +216,7 @@ in {
       # Every secret of the app role with the applications, and the rehearsal's own one.
       SECRETS = 26;
       DECLARED_MIB = memoryMiB;
-      DISK_GIB = 80;
+      DISK_GIB = 40;
       BASE = "${system.build.toplevel}";
       NEXT = "${system.build.demoNext}";
       FILE_SETS = lib.attrValues (terrace.backup.media // terrace.backup.extraPaths);

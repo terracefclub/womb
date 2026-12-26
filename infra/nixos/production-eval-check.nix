@@ -680,7 +680,7 @@
     (rejects "bootstrap unit is never started at boot" (app {systemd.services.terrace-identity-bootstrap-admin.serviceConfig.ExecStopPost = lib.mkForce "";}))
     # Capacity and scope.
     (rejects "with 25 percent headroom the host needs 18432 MiB" (app {terrace.production.memoryMiB = lib.mkForce 15360;}))
-    (rejects "disk of at least 80 GiB" (app {terrace.production.diskGiB = 40;}))
+    (rejects "disk of at least 40 GiB" (app {terrace.production.diskGiB = 20;}))
     (rejects "with 25 percent headroom the host needs 9216 MiB" (rehearsal {terrace.production.memoryMiB = lib.mkForce 8192;}))
     # Documenso, Windmill and Vaultwarden: the Nix builds only, inputs and container configuration in memory,
     # podman without a socket or any other container, loopback listeners.

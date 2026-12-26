@@ -286,7 +286,7 @@ def demonstrate():
         receipt["measured"] = measure(busy)
         receipt["measured"]["declaredMiB"] = DECLARED_MIB
         receipt["measured"]["systemClosureMiB"] = CLOSURE_MIB
-        receipt["measured"]["containerImagesMiB"] = int(app.succeed("du -sm /var/lib/containers").split()[0])
+        receipt["measured"]["containerImagesMiB"] = int(app.succeed("du -xsm /var/lib/containers").split()[0])
         disk = sum(receipt["measured"][part] for part in ["diskUsedMiB", "systemClosureMiB"])
         assert receipt["measured"]["usedMiB"] * 4 <= DECLARED_MIB * 3, f"memory: {receipt['measured']}"
         assert disk * 4 <= DISK_GIB * 1024 * 3, f"disk: {receipt['measured']}"
