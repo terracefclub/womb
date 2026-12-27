@@ -38,7 +38,7 @@ every packaged file hash before producing immutable Nix packages. The archive ha
 must match before that archive is copied into the Nix store. It uses local retained
 archives, not expiring CI links. The website archives are not byte-reproducible
 (two builds of one commit differ in build-ID files and chunk names), so the pin is
-one kept build: keep those exact files; a rebuild of the same commit will not match. Node24.22.3 (the platform nixpkgs `nodejs_24`) is required; Bun,
+one kept build: keep those exact files; a rebuild of the same commit will not match. Node24.22.3 (from [`website-node.nix`](../platform/website-node.nix)) is required; Bun,
 package installation, source and builds are absent from runtime services.
 
 Retain the web/CMS pair, manifests and checksum index independently of expiring
