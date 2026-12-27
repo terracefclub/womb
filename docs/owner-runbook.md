@@ -995,7 +995,7 @@ The member system is a dedicated Terrace Keycloak with approval required for eve
     - Worked if: `terrace-demo status` shows both services within their limits. Real hardware is Part 10.
 - [ ] **6.22 Measure the combined stack.** Required: at least 25 percent free memory and no out-of-memory events under representative load, before adding each of Documenso, Windmill and Vaultwarden, one at a time.
     - Who: Claude can do this for you
-    - Status: MEASURED IN A VM for four minutes with synthetic use (2026-12-26, [size](production-demo.md#size)): peak 2.6 GiB of memory and 6.5 GiB of disk for the full setup.
+    - Status: MEASURED IN A VM for 30 minutes with synthetic use and data (2026-12-26, [size](production-demo.md#size)): peak 4.2 GiB of memory and 22.6 GiB of disk for the full setup.
     - Smallest server for the full setup: 18 GiB of memory and a 40 GiB disk; the setup refuses to start on less. The relay needs 2 GiB of memory.
     - GAP: no week-long measurement and no real use. See G-24.
     - Worked if: a recorded week of the combined workload shows the headroom.
