@@ -198,7 +198,7 @@ Windmill and Documenso are tracked by their own audits.
 | K3s | nixpkgs | `single-node` (CI) | 27 / 10 |
 | sops-install-secrets | pinned sops-nix | production proof (builder only) | 8 / 1 |
 | Vaultwarden | nixpkgs server and web vault, built from source | functional check (builder); weekly alert proof | 26 / 10 |
-| Vaultwarden web vault (2026-12-26) | npm packages bundled into static files | functional check (builder) | 22 / 22 |
+| Vaultwarden web vault (2026-12-26) | npm packages bundled into static files | functional check (builder) | 0 / 0 after [the security patch](vaultwarden-source-webvault.md) |
 | Home Assistant | nixpkgs | `demos` (CI); no identity-provider login | 36 / 16 |
 | Frigate | nixpkgs with local patches | `demos` (CI); no identity-provider login | 46 / 16 |
 | nginx for Frigate | local Nix composition | `demos` (CI) | 34 / 15 |
