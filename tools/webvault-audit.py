@@ -45,8 +45,10 @@ def sbom(pairs):
     return {"bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1, "components": components}
 
 
-def audit(source, args, directory):
-    """Scan source's lockfile with the pinned Grype and database; write the receipts."""
+def audit(source, store_path, args, directory):
+    """Scan source's lockfile with the pinned Grype and database; write the receipts.
+
+    store_path is the web vault that this source builds, so that evidence can match them."""
     lock, lock_sha256 = AUDIT["read_json"](source / "package-lock.json")
     pairs = inventory(lock)
     directory.mkdir(mode=0o700)
@@ -61,7 +63,7 @@ def audit(source, args, directory):
                      env, work, report, timeout=300)
         report.rename(directory / "grype.json")
     (directory / "summary.json").write_text(json.dumps(
-        {"lockSha256": lock_sha256, "packages": len(pairs), "databaseArchiveSha256": args.db_sha256},
+        {"lockSha256": lock_sha256, "storePath": store_path, "packages": len(pairs), "databaseArchiveSha256": args.db_sha256},
         indent=2) + "\n")
     return directory
 
@@ -71,5 +73,5 @@ def findings(directory):
     summary, _ = AUDIT["read_json"](directory / "summary.json")
     report, _ = AUDIT["read_json"](directory / "grype.json")
     subject = {"closureRootId": summary["lockSha256"],
-               "databaseArchiveSha256": summary["databaseArchiveSha256"]}
+               "databaseArchiveSha256": summary["databaseArchiveSha256"], "storePath": summary["storePath"]}
     return {"closure": AUDIT["finding_index"](report)}, subject

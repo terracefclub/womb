@@ -7,17 +7,32 @@ let
     rev = "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6";
     narHash = "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=";
   };
-  source =
-    (import nixpkgs {
-      system = "x86_64-linux";
-      config = {};
-      overlays = [];
-    }).vaultwarden.webvault;
+  pkgs = import nixpkgs {
+    system = "x86_64-linux";
+    config = {};
+    overlays = [];
+  };
+  source = pkgs.vaultwarden.webvault;
+  # Upstream's lockfile still pins npm packages with published advisories. The
+  # patch moves only those (and what they require) to fixed releases; the
+  # version assert below stops the build when upstream moves, so it is rechecked.
+  src = pkgs.applyPatches {
+    name = "vw_web_builds-${source.version}-patched";
+    inherit (source) src;
+    patches = [./web-vault-security.patch];
+  };
+  npmDeps = pkgs.fetchNpmDeps {
+    inherit src;
+    name = "terrace-vaultwarden-webvault-${source.version}-npm-deps";
+    fetcherVersion = 2;
+    hash = "sha256-awUu7yTHFvTjlPHPEkcNxxoqmBQAtNZifSFd8wwXznE=";
+  };
 in
   assert source.version == pin.webvaultVersion + "+0";
   assert source.npmBuildScript == "dist:oss:selfhost";
     source.overrideAttrs (old: {
       pname = "terrace-vaultwarden-webvault-source";
+      inherit src npmDeps;
       postInstall =
         (old.postInstall or "")
         + ''
