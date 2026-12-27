@@ -569,6 +569,18 @@ class PromotionTest(unittest.TestCase):
         with mock.patch.dict(self.promotion.evidence['rehearsal'], target='guest'), self.assertRaisesRegex(promote.Refused, 'cloud'):
             self.promotion.check_artifact()
 
+    def test_vaultwarden_gate_needs_its_web_vault_verdict(self):
+        today = str(promote.datetime.datetime.now(promote.datetime.timezone.utc).date())
+        verdict = {'passed': True, 'evaluated': today, 'subject': {'webvault': {'storePath': '/nix/store/w'}}}
+        self.promotion.name = 'vaultwarden'
+        self.promotion.evidence = {'services': {'vaultwarden': {'gate': verdict}}}
+        manifest = {'services': {'vaultwarden': {'artifacts': ['/nix/store/w']}}}
+        with mock.patch.object(self.promotion, 'manifest', return_value=manifest):
+            self.promotion.check_gate()
+            for subject, message in [({}, 'no web vault verdict'), ({'webvault': {'storePath': '/nix/store/other'}}, 'another web vault')]:
+                with self.subTest(message), mock.patch.dict(verdict, subject=subject), self.assertRaisesRegex(promote.Refused, message):
+                    self.promotion.check_gate()
+
 
 class HostTest(unittest.TestCase):
     def test_limits(self):
