@@ -96,8 +96,9 @@ in rec {
   inherit updateCurl;
   # For Windmill's image, which takes none of the other fixes.
   sqliteReplacements = replace pkgs.sqlite sqlite;
+  # The website runtime's older pin (platform/website-node.nix) takes no graft.
   replacements =
-    replace pkgs.glibc glibc
+    lib.optionals (pkgs.glibc.name != "glibc-2.44-79") (replace pkgs.glibc glibc)
     ++ sqliteReplacements
     ++ replace pkgs.speex speex
     ++ replace pkgs.cjson cjson
