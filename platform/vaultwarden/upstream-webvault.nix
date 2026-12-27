@@ -4,7 +4,7 @@
   version = (builtins.fromJSON (builtins.readFile ./release.json)).webvaultVersion;
   archive = pkgs.fetchurl {
     url = "https://github.com/dani-garcia/bw_web_builds/releases/download/v${version}/bw_web_v${version}.tar.gz";
-    hash = "sha256-NU3pBWyHHkjbhJdZhefVfBEaxlN71ORyBIgBnoY4Bg8=";
+    hash = "sha256-/gLokBXMl2MtsG+feFwYncQh8CH0y/yXSe8BYspSyZ0=";
   };
 in
   pkgs.runCommand "vaultwarden-upstream-webvault-${version}" {nativeBuildInputs = [pkgs.gnutar pkgs.gzip];} ''

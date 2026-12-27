@@ -101,7 +101,7 @@ in {
     release = lib.mkOption {
       type = lib.types.raw;
       internal = true;
-      default = import ./vaultwarden/release.nix {inherit pkgs;} // {migrations = 48;};
+      default = import ./vaultwarden/release.nix {inherit pkgs;} // {migrations = 61;};
       description = "Server, web vault and native migration count; replaced only by the upgrade proof.";
     };
     inputsDirectory = lib.mkOption {

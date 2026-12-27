@@ -30,7 +30,7 @@ try:
         server.succeed("systemctl is-active --quiet vaultwarden-test-sentinel.service && systemctl stop vaultwarden-test-sentinel.service")
         server.succeed("rm /run/systemd/system/terrace-vaultwarden-migration-server.service.d/failure.conf && rmdir /run/systemd/system/terrace-vaultwarden-migration-server.service.d && systemctl daemon-reload && systemctl reset-failed terrace-vaultwarden-migrate.service")
         server.succeed("systemctl start terrace-vaultwarden-migrate.service", timeout=180)
-        assert sql("SELECT count(*) FROM __diesel_schema_migrations") == "48"
+        assert sql("SELECT count(*) FROM __diesel_schema_migrations") == "61"
         assert int(sql("SELECT count(*) FROM pg_tables WHERE schemaname='public'")) > 20
         assert status() == "503"
         client.fail("nc -z -w 1 server 18222")
