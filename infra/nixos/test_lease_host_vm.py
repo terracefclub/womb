@@ -137,9 +137,11 @@ def caches_returned(ssh):
     """Drop the guest's clean file caches above 2 GiB while the host steps run; its balloon then hands the memory back.
 
     The guest is as large as the rented server, but the builder limits what one user's processes may hold together.
+    By default only free blocks of 2 MiB go back, and dropped caches leave smaller ones: blocks of 32 KiB (order 3) do.
     """
-    loop = ("while sleep 5; do while read -r name size _; do if [[ $name == Cached: ]] && ((size > 2097152)); "
-            "then echo 1 >/proc/sys/vm/drop_caches; fi; done </proc/meminfo; done")
+    loop = ("echo 3 >/sys/module/page_reporting/parameters/page_reporting_order; while sleep 5; do files=0; "
+            "while read -r name size _; do case $name in Cached:) ((files += size));; Shmem:) ((files -= size));; esac; "
+            "done </proc/meminfo; ((files <= 2097152)) || echo 1 >/proc/sys/vm/drop_caches; done")
     command = [*ssh, "sudo -n bash -c " + shlex.quote(loop)]
     done = threading.Event()
     sessions = []
