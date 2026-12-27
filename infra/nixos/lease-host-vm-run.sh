@@ -150,8 +150,9 @@ preflight() {
 gate
 stage preflight preflight || { log "stopped: prepare failed in the scratch run directory"; finish 1; }
 gate
+eval_check() { "$REPO/platform/heavy-room" 8 session && "$@"; }
 # The evaluation check: the lease host and its seven variants must hold the profile's invariants.
-[[ -n ${SKIP_EVAL_CHECK:-} ]] && log "eval-check SKIPPED" || stage eval-check flock -w 28800 "$LOCK" bash -c 'cd "$1" && env -u BUILD_LOCK infra/nixos/production-eval-check.py | tee /dev/stderr | grep -q "^PASS"' _ "$REPO" \
+[[ -n ${SKIP_EVAL_CHECK:-} ]] && log "eval-check SKIPPED" || stage eval-check eval_check flock -w 28800 "$LOCK" bash -c 'cd "$1" && env -u BUILD_LOCK infra/nixos/production-eval-check.py | tee /dev/stderr | grep -q "^PASS"' _ "$REPO" \
   || { log "stopped: evaluation check"; finish 1; }
 gate
 ARCHIVE=$(ls "$archive"/*.tar.gz)

@@ -142,8 +142,9 @@ def caches_returned(ssh, declared_mib):
     (this guest only; `platform/production-demo` proves the real size and its refusal is tested in platform/production).
     By default only free blocks of 2 MiB go back, and dropped caches leave smaller ones: blocks of 32 KiB (order 3) do.
     """
-    small = (f"if ! test -e {ADOPTED}; then sed 's/^MemTotal:.*/MemTotal: {declared_mib * 1024} kB/' /proc/meminfo "
-             ">/run/lease-meminfo; mount --bind /run/lease-meminfo /proc/meminfo; "
+    small = (f"if ! test -e {ADOPTED}; then test -e /run/lease-meminfo || "
+             f"{{ sed 's/^MemTotal:.*/MemTotal: {declared_mib * 1024} kB/' /proc/meminfo >/run/lease-meminfo; "
+             "mount --bind /run/lease-meminfo /proc/meminfo; }; "
              f"until test -e {ADOPTED}; do sleep 1; done; umount -l /proc/meminfo; fi; ")
     loop = (small + "echo 3 >/sys/module/page_reporting/parameters/page_reporting_order; while sleep 5; do files=0; "
             "while read -r name size _; do case $name in Cached:) ((files += size));; Shmem:) ((files -= size));; esac; "
@@ -208,6 +209,9 @@ def exercise(args, run, evidence, facts):
     nonce = secrets.token_hex(32)
     native.private_text(run / f"{PREFIX}-bootstrap-nonce", nonce + "\n")
     bootstrap_public = native.key(run / steps.BOOTSTRAP_KEY)
+    # Checked before the builds too (lease-host-vm-run.sh); they take minutes.
+    install.require(subprocess.run([str(args.checkout / "platform/heavy-room"), "10", "session"],
+                                   stdin=subprocess.DEVNULL, check=False).returncode == 0, "the builder has no room")
     seed = run / "seed.img"
     native.render_seed(args, run, seed, nonce, bootstrap_public, prefix=PREFIX, context=CONTEXT)
     overlay = run / "guest.qcow2"
@@ -282,7 +286,8 @@ def exercise(args, run, evidence, facts):
             stage("installed-boot")
             boot_installed(args, run, process, qmp, facts)
             stage("host-steps")
-            with caches_returned(operator_ssh(args, run), steps.DECLARED_MIB if args.device else 15360):
+            facts["declaredMiBShownUntilAdoption"] = steps.DECLARED_MIB if args.device else 15360
+            with caches_returned(operator_ssh(args, run), facts["declaredMiBShownUntilAdoption"]):
                 code = run_driver(args, run, variants_out, evidence, facts)
             install.require(code == 0, f"host steps driver exit {code}")
             stage("complete")

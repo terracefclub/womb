@@ -22,7 +22,7 @@ free() {
     value=$(cat "$1/$file" 2>/dev/null) || continue
     if [[ $value =~ ^[0-9]+$ ]] && { [[ -z $limit ]] || ((value < limit)); }; then limit=$value; fi
   done
-  [[ -n $limit ]] || return 0
+  [[ -n $limit ]] || { echo "heavy-room: no readable limit in $1" >&2; return 0; }
   awk -v limit="$limit" '$1 == "active_file" || $1 == "inactive_file" {n += $2} NF == 1 {n -= $1} END {print int((limit + n) / 1048576)}' \
     "$1/memory.current" "$1/memory.stat"
 }
