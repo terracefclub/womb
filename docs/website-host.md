@@ -1,5 +1,9 @@
 # Optional native website host
 
+> **Note, 2026-12-26.** The website runtime stays on Node 24.22.3 through
+> [`website-node.nix`](../platform/website-node.nix) while the platform nixpkgs has
+> moved to a newer Node. Release the website on the platform Node, then remove it.
+
 > **Note, 2026-12-23.** Re-pinned to website `dev` `5a6ac00` (website PRs #36 and #37: `domutils` 4.1.2 clears four High findings; the release pin is Bun 1.4.5, the version the component dev shells provide, so the build needs no local override). Node 24.22.3 and the migrations are unchanged.
 
 > **Note, 2026-12-22.** Re-pinned to website `dev` `364eab9`, built with Node 24.22.3 (the platform nixpkgs `nodejs_24`) and Bun 1.4.4. No migration changed. At this revision the components' `devenv.lock` resolves Bun 1.4.5 while `tools/release/runtime.json` requires 1.4.4, so the build checkout overrode `languages.javascript.bun.package` in an untracked `devenv.local.nix`. The previous-release proofs still run `680ad56` on Node 24.21.0 (`platform/production/deploy-previous-node.nix`).

@@ -87,6 +87,12 @@ The gate fails closed on that date for 12 advisories.
   graft `platform/glibc-244.nix` into every platform closure (rewrites every
   store path, so every VM test needs a rerun) or renew after review.
 
+## Update 2026-12-26
+
+The platform lock moved to nixpkgs `cdaea047` (OpenSSL 3.5.10), which removes
+the OpenSSL entries from every service but `node`. The
+[current list](../vulnerability-exceptions.md) says what is left.
+
 ## Added 2026-12-24: SQLite FTS5 (CVE-2026-154739, -154740)
 
 Both are FTS5 heap overflows through 3.55.0, with no fixed release. None of the
