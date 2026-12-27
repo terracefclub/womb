@@ -191,7 +191,8 @@ def busy():
         while time.monotonic() < pause and work_ended("load") is None:
             time.sleep(5)
     assert work_ended("load") == 0, "the visitors' program failed"
-    load = json.loads(operator.succeed("tail -n 1 /root/load.log"))
+    # Not simply the last line: the device's tunnels write there too when they close.
+    load = json.loads(operator.succeed("grep '^{' /root/load.log | tail -n 1"))
     load |= {"minutes": LOAD_MINUTES, "backups": backups, "browserRounds": {}}
     for name in WORK:
         deadline = time.monotonic() + 600
