@@ -79,7 +79,8 @@
     vaultwarden.release = {
       pin.version = vaultwardenBefore.vaultwarden.version;
       server = vaultwardenBefore.vaultwarden-postgresql;
-      inherit (vaultwarden) webvault;
+      # Its own web vault: upstream supports each server only with the vault it shipped with.
+      inherit (vaultwardenBefore.vaultwarden) webvault;
       migrations = 48;
     };
   };
