@@ -1667,7 +1667,8 @@ class Steps(StepHarness):
             self.d.inputs["device"] = DEVICE
             self.patch(require_forward=None,
                        root=table([(r"restic primary snapshots", (0, json.dumps([{}] * kept))),
-                                   (r"deployments.log", (0, json.dumps({"phase": "finished"}) + "\n")), (r".", (0, "x\n"))]))
+                                   (r"^test ! -e \S+/deployments.log$", (0, "")),
+                                   (r"deployments.log", (1, "", "No such file")), (r".", (0, "x\n"))]))
             if kept == 1:
                 self.fails(steps.step_6, self.d, text="first backup")
             else:

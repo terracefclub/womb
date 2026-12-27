@@ -1444,7 +1444,9 @@ def step_5_5(d):
 def step_6(d):
     o = {}
     o["generations"] = d.root("nix-env --profile /nix/var/nix/profiles/system --list-generations", 60).out
-    o["deployments"] = [json.loads(line) for line in d.root("cat /var/lib/terrace-production/deployments.log", 60)
+    # A demonstration makes no signed switch, and the first one writes this file.
+    log = "/var/lib/terrace-production/deployments.log"
+    o["deployments"] = [json.loads(line) for line in d.root(f"test ! -e {log}" if d.device else f"cat {log}", 60)
                         .out.splitlines() if line.strip()]
     o["bootEntries"] = d.root("bootctl list --no-pager 2>&1 | grep -E '^ *(title|id|version|linux|initrd):' || true",
                               60).out
