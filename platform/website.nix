@@ -245,8 +245,12 @@ in {
     };
     nodePackage = lib.mkOption {
       type = lib.types.package;
-      default = websiteNode.nodejs;
-      defaultText = lib.literalExpression "(import ./website-node.nix {inherit system;}).nodejs";
+      # A release names its exact Node: the platform's, or the one kept for releases built before it moved.
+      default =
+        if pkgs.nodejs_24.version == cfg.nodeVersion
+        then pkgs.nodejs_24
+        else websiteNode.nodejs;
+      defaultText = lib.literalExpression "pkgs.nodejs_24 when the release names its version, else (import ./website-node.nix {inherit system;}).nodejs";
       description = "Exact Node runtime required by the accepted bundles.";
     };
     nodeVersion = lib.mkOption {
