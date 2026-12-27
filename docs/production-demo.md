@@ -14,7 +14,7 @@ BUILD_LOCK=$HOME/.falcon-heavy.lock platform/production-demo WEB_ARCHIVE CMS_ARC
 
 A run takes about 95 minutes, half an hour of it steady load. It needs ten processor threads and 60 GB of free disk. Its machines hold
 up to 9 GiB of memory. It waits for the build lock (do not hold that lock yourself) and then until the builder has room beside
-its other users (`platform/heavy-room`, at most four hours). Its server has the full 18 GiB because this run is what proves that
+its other users (`platform/heavy-room`, at most eight hours; never so that it would still run between 03:15 and 04:45 UTC, which falcon's other project needs). Its server has the full 18 GiB because this run is what proves that
 size, so on falcon agree the time with the builder's other project first. It costs nothing on Terrace's builder.
 Each run is new, never a cached result. It exits zero only when every step passed and
 no process of its machines, which the command watched while they ran, remains. `RECEIPT_DIRECTORY/receipt.json` records the revision, each step with its

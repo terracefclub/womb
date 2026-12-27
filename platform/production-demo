@@ -12,21 +12,9 @@ set -euo pipefail
 : "${BUILD_LOCK:?set the shared build lock path}"
 [[ $# == 4 && -f $1 && -f $2 && -d $3 && ! -e $4 ]] || { sed -n 2,10p "$0" >&2; exit 2; }
 web_archive=$(realpath "$1") cms_archive=$(realpath "$2") tfc_source=$(realpath "$3")
-# On a builder short of memory the machines freeze and one can die in the middle of a run. Looked at between two heavy
-# builds: the lock is given back at once, because run-check below waits for it again.
-exec 9>>"$BUILD_LOCK"
-flock -n 9 || echo "production-demo: waiting for $BUILD_LOCK; no caller may hold it" >&2
-flock -w 28800 9 || { echo 'production-demo: the builder stayed busy for eight hours.' >&2; exit 75; }
-for ((look = 1; look <= 240; look++)); do
-  ! "$(dirname "$0")/heavy-room" --once 9 daemon || break
-  flock -u 9; sleep 60 # other work of ours may use the time
-  flock -w 28800 9 || exit 75
-done
-((look <= 240)) || { echo 'production-demo: no room on the builder for four hours; try again later.' >&2; exit 75; }
 # Memory in MiB that all builds hold and cannot give up; empty when it cannot be read.
 builds=/sys/fs/cgroup$(systemctl show nix-daemon.service -p ControlGroup --value 2>/dev/null || true)
 held() { awk '$1 == "anon" || $1 == "shmem" {n += $2} END {if (NR) print int(n / 1048576)}' "$builds/memory.stat" 2>/dev/null || true; }
-exec 9>&-
 install -d -m 0700 "$4"
 receipts=$(realpath "$4")
 cd "$(dirname "$0")"
@@ -49,7 +37,7 @@ machines() {
 watcher=$!
 trap 'kill "$watcher" 2>/dev/null || true' EXIT
 code=0
-BUILD_LOCK_TIMEOUT=${BUILD_LOCK_TIMEOUT:-28800} CHECK_TIMEOUT=${CHECK_TIMEOUT:-14400} CHECK_BUILD_TIMEOUT=${CHECK_BUILD_TIMEOUT:-14400} \
+CHECK_ROOM="9 daemon 105" BUILD_LOCK_TIMEOUT=${BUILD_LOCK_TIMEOUT:-28800} CHECK_TIMEOUT=${CHECK_TIMEOUT:-14400} CHECK_BUILD_TIMEOUT=${CHECK_BUILD_TIMEOUT:-14400} \
   ./run-check --impure --file production-demo.nix --argstr runId "$run" --argstr loadMinutes "${LOAD_MINUTES:-30}" --argstr webArchive "$web_archive" --argstr cmsArchive "$cms_archive" \
   --argstr tfcSource "$tfc_source" 2>&1 >"$receipts/out-path" | tee "$receipts/run.log" >&2 || code=$?
 kill "$watcher" 2>/dev/null || true

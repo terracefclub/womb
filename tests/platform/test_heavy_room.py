@@ -31,9 +31,9 @@ class HeavyRoom(unittest.TestCase):
     def machine(self, gib):
         (self.root / "meminfo").write_text(f"MemTotal: 65572748 kB\nMemAvailable: {gib * 1024 ** 2} kB\n")
 
-    def run_tool(self, need="8", kind="session"):
-        return subprocess.run([TOOL, "--once", need, kind], capture_output=True, text=True, check=False,
-                              env={**os.environ, "HEAVY_ROOM_CGROUPS": str(self.root), "HEAVY_ROOM_MEMINFO": str(self.root / "meminfo")})
+    def run_tool(self, need="8", kind="session", minutes="105", now="1200"):
+        return subprocess.run([TOOL, "--once", need, kind, minutes], capture_output=True, text=True, check=False,
+                              env={**os.environ, "HEAVY_ROOM_CGROUPS": str(self.root), "HEAVY_ROOM_NOW": now, "HEAVY_ROOM_MEMINFO": str(self.root / "meminfo")})
 
     def refused(self, reason, **arguments):
         result = self.run_tool(**arguments)
@@ -63,7 +63,15 @@ class HeavyRoom(unittest.TestCase):
     def test_builds_without_a_limit(self):
         self.assertEqual(self.run_tool(kind="daemon").returncode, 0)
 
+    def test_the_reserved_hours(self):
+        for now, minutes, code in (("0130", "105", 0), ("0131", "105", 75), ("0315", "1", 75), ("0444", "1", 75),
+                                   ("0445", "105", 0), ("2359", "105", 0), ("2359", "240", 75), ("0230", "45", 0)):
+            with self.subTest(now=now, minutes=minutes):
+                self.assertEqual(self.run_tool(now=now, minutes=minutes).returncode, code)
+        self.refused("03:15 to 04:45 UTC is reserved", now="0300")
+
     def test_arguments(self):
+        self.assertEqual(self.run_tool(minutes="").returncode, 2)
         self.assertEqual(self.run_tool(need="x").returncode, 2)
         self.assertEqual(self.run_tool(kind="other").returncode, 2)
 
