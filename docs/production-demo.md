@@ -12,8 +12,8 @@ On the x86-64 Linux builder, from a clean checkout, with the website release tha
 BUILD_LOCK=$HOME/.falcon-heavy.lock platform/production-demo WEB_ARCHIVE CMS_ARCHIVE TFC_SOURCE RECEIPT_DIRECTORY
 ```
 
-A run takes about 85 minutes, half an hour of it steady load. It needs ten processor threads and 60 GB of free disk. Its machines hold
-up to 9 GiB of memory; it waits for the build lock and then refuses to start when the builder, or its limit for all Nix builds
+A run takes about 95 minutes, half an hour of it steady load. It needs ten processor threads and 60 GB of free disk. Its machines hold
+up to 9 GiB of memory; it waits for the build lock (do not hold that lock yourself) and then refuses to start when the builder, or its limit for all Nix builds
 together (23 GiB on falcon), leaves less than 16 GiB. It costs nothing on Terrace's builder.
 Each run is new, never a cached result. It exits zero only when every step passed and
 no process of its machines, which the command watched while they ran, remains. `RECEIPT_DIRECTORY/receipt.json` records the revision, each step with its
@@ -54,9 +54,9 @@ kernel and the file system take).
 | | Measured peak | Required | Why more than the peak |
 | --- | --- | --- | --- |
 | Memory | 4.2 GiB | 18 GiB | Every service has a ceiling and all ceilings together must leave 25 percent free ([profile](production-profile.md#decisions-waiting-on-the-owner), item 4) |
-| Disk | 22.6 GiB: 5.1 GiB system (two releases), 4.5 GiB container images, the rest data and logs | 40 GiB | Data grows, and each release kept side by side adds about 1.5 GiB and its container images |
+| Disk | 22.6 GiB: 5.1 GiB first system, 4.5 GiB container images, the rest the second system, data and logs | 40 GiB | Data grows, and each release kept side by side adds about 1.5 GiB and its container images |
 
-The whole demonstration passed on 2026-12-26 in 85 minutes (32 steps). Its 30 minutes of load were 281,050 requests by 40
+The whole demonstration passed on 2026-12-26 in 95 minutes (32 steps). Its 30 minutes of load were 281,050 requests by 40
 visitors (none failed, 95 percent answered within 0.12 seconds), 1,423 large scripts (all succeeded), 66 rounds of a person at work in
 an application, and four backups. No process was ended for lack of memory and no service used more than 40 percent of its
 ceiling. Largest: Keycloak 0.7 GiB, Documenso 0.6 GiB, PostgreSQL and the Windmill worker 0.4 GiB each. The memory peak leaves out file caches, which the
