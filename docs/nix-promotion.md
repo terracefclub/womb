@@ -101,7 +101,7 @@ All of these only read. Any refusal stops the command.
 | System | the running system is not the boot default, or the new one is for another host, has another kernel, or changes anything else in `/etc`, a unit of another service, users, or the gateway of another site. New commands in the system path are not compared |
 | Service | the official service is not running, or its data directory is a link or a mount |
 | Artifact | its path or content hash is not the one in the evidence, or that rehearsal did not finish against a cloud host |
-| Release gate | the result failed, is older than 7 days, or judged another image file. For Vaultwarden, evidence is written only if both the server (`vaultwarden`) and the static web vault (`webvault`) passed, and the web vault verdict is for the rehearsed store path. The server does not change in a promotion, and the host cannot match its scan to its own server |
+| Release gate | the result failed, is older than 7 days, or judged another image file. For Vaultwarden, evidence is written only if both the server (`vaultwarden`) and the static web vault (`webvault`) passed, and the web vault verdict is for the rehearsed store path. The command also refuses, at any age, evidence without a web vault verdict or with one for another store path than the one being promoted. The server does not change in a promotion, and the host cannot match its scan to its own server |
 | Backup | `terrace-backup age` is not clean, or no verification has passed |
 | Disk space | less than the copies need plus 5 GiB |
 | Sign-in | the test account file, identity provider or a certificate is not usable, or a certificate expires within 7 days |
