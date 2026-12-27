@@ -106,9 +106,9 @@ The [lease driver](cloud-rehearsal.md#production-lease-driver-lease-6) sets the 
 always deletes the server, address, firewall and key, reads their absence three times and compares the account with the
 baseline. `RUN_DIRECTORY/receipt.json` records the steps, the measurement and that comparison. Keys and generated secrets are deleted with it.
 
-What ran (2026-12-27, on the builder, synthetic data, no provider): all 13 steps passed on the virtual machine in 40 minutes with 10
-minutes of load, started with exactly the command and environment that the lease driver uses; nothing of the run remained. The
-plan's 12 checks and the evaluation check passed in an earlier run of `check` on the same system. The rehearsals found three
+What ran (2026-12-27, on the builder, synthetic data, no provider): `check` passed. All 13 steps ran on the virtual machine in 40
+minutes with 10 minutes of load, through the lease driver's own command line and environment (only its port, load and evidence path
+differ). The machine had 8 GiB and was shown as 18 GiB until adoption. Nothing of the run remained. The rehearsals found three
 faults that would each have failed a paid run: no backup before the applications' first release step, and two in reading results.
 
 Not covered there: the update between releases, the destroyed server and the disk search for secrets, which the run on virtual

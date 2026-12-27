@@ -19,7 +19,8 @@ flock -n 9 || echo "production-demo: waiting for $BUILD_LOCK; no caller may hold
 flock -w 28800 9 || { echo 'production-demo: the builder stayed busy for eight hours.' >&2; exit 75; }
 for ((look = 1; look <= 240; look++)); do
   ! "$(dirname "$0")/heavy-room" --once 9 daemon || break
-  flock -u 9; sleep 60; flock 9 # other work of ours may use the time
+  flock -u 9; sleep 60 # other work of ours may use the time
+  flock -w 28800 9 || exit 75
 done
 ((look <= 240)) || { echo 'production-demo: no room on the builder for four hours; try again later.' >&2; exit 75; }
 # Memory in MiB that all builds hold and cannot give up; empty when it cannot be read.
