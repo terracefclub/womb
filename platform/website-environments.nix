@@ -104,7 +104,7 @@
     '';
   };
 in {
-  imports = [./website-sandboxes.nix ./website-environments-certificates.nix ./security-fixes/module.nix];
+  imports = [./website-sandboxes.nix ./website-environments-certificates.nix];
   options.terrace.websiteEnvironments = {
     extraRoutes = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
@@ -181,8 +181,6 @@ in {
     };
   };
   config = lib.mkIf cfg.enable {
-    # The host itself, not only the containers that import website.nix.
-    system.terraceSecurityFixes.enable = true;
     assertions = [
       {
         assertion = site cfg.domain != site cfg.sandboxDomain;
