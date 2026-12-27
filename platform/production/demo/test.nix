@@ -107,15 +107,17 @@ in {
   globalTimeout = 14100;
   # The machines hand memory they no longer use back to the builder. Otherwise their file caches grow to their full
   # size, and a builder that limits what all builds may use together (falcon: 23 GiB) slows them to a standstill.
-  # Only free memory goes back, so clean file caches above 4 GiB are dropped; the measurement does not count them.
+  # Only free memory goes back, so clean file caches above 2 GiB are dropped; the measurement does not count them. By
+  # default only free blocks of 2 MiB go back, and dropped caches leave smaller ones: blocks of 32 KiB (order 3) do.
   defaults = {pkgs, ...}: {
     virtualisation.qemu.options = ["-device virtio-balloon-pci,free-page-reporting=on"];
     systemd.services.demo-return-memory = {
       wantedBy = ["multi-user.target"];
       path = [pkgs.gawk];
       script = ''
-        while sleep 20; do
-          if (($(awk '$1 == "Cached:" {print int($2 / 1048576)}' /proc/meminfo) >= 4)); then echo 1 >/proc/sys/vm/drop_caches; fi
+        echo 3 >/sys/module/page_reporting/parameters/page_reporting_order
+        while sleep 5; do
+          if (($(awk '$1 == "Cached:" {n += $2} $1 == "Shmem:" {n -= $2} END {print int(n / 1048576)}' /proc/meminfo) >= 2)); then echo 1 >/proc/sys/vm/drop_caches; fi
         done
       '';
     };
