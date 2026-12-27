@@ -509,6 +509,11 @@ class Promotion:
         self.need(verdict['passed'] is True, 'the release gate did not pass for this artifact')
         age = (datetime.datetime.now(datetime.timezone.utc).date() - datetime.date.fromisoformat(verdict['evaluated'])).days
         self.need(0 <= age <= self.config['gateMaxAgeDays'], f'the release gate result is {age} days old; scan again')
+        if self.name == 'vaultwarden':
+            webvault = verdict['subject'].get('webvault')
+            self.need(webvault, 'the evidence has no web vault verdict; scan and write the evidence again')
+            artifacts = self.manifest(self.target)['services'][self.name]['artifacts']
+            self.need([webvault['storePath']] == artifacts, 'the release gate judged another web vault')
         if 'archiveSha256' in verdict['subject']:
             [path] = self.manifest(self.target)['services'][self.name]['artifacts']
             self.need(file_hash(path) == verdict['subject']['archiveSha256'], 'the release gate judged another file')

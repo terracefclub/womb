@@ -64,8 +64,9 @@ def evidence(name='evidence', change=None):
     services = {}
     for service, row in wanted.items():
         rows = [{'path': path, 'narHash': production.succeed('nix-store --query --hash ' + path).strip()} for path in row['artifacts']]
-        subject = {}
-        if service != 'vaultwarden':
+        if service == 'vaultwarden':
+            subject = {'webvault': {'storePath': rows[0]['path']}}
+        else:
             subject = {'archiveSha256': production.succeed('sha256sum ' + rows[0]['path'], timeout=120).split()[0]}
         services[service] = {'artifacts': rows, 'gate': {'passed': True, 'evaluated': production.succeed('date -u +%F').strip(), 'subject': subject}}
     value = {'schema': 1, 'kind': 'nix-promotion-evidence', 'services': services,
