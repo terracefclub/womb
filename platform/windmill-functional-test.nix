@@ -61,6 +61,7 @@ in
           cores = 2;
           qemu.options = ["-fw_cfg" ownershipTag];
         };
+        documentation.doc.enable = false;
         environment.systemPackages = [pkgs.nssTools (pkgs.python3.withPackages (ps: [ps.playwright]))];
         environment.variables.TERRACE_BROWSER_BINARY = "${pkgs.chromium}/bin/chromium";
         environment.etc =

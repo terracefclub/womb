@@ -180,6 +180,7 @@ in
         environment.variables.TERRACE_BROWSER_BINARY = "${pkgs.chromium}/bin/chromium";
         environment.etc."cookie-isolation.py".source = ./website-environment/cookie_isolation.py;
         environment.etc."terrace-test-ca.pem".source = "${tls}/ca.pem";
+        documentation.doc.enable = false;
         environment.systemPackages = [pkgs.curl pkgs.jq pkgs.restic pkgs.netcat-openbsd (pkgs.python3.withPackages (ps: [ps.playwright]))];
         environment.etc."gateway-protocol.py".source = ./website-gateway/protocol.py;
         # The off-site storage provider: one account per environment.

@@ -106,6 +106,7 @@ in {
         qemu.options = ["-fw_cfg" tag];
       };
       networking.hosts.${nodes.server.networking.primaryIPAddress} = ["vault.terrace.invalid" "identity.terrace.invalid"];
+      documentation.doc.enable = false;
       environment.systemPackages = [browserPython pkgs.chromium pkgs.nssTools pkgs.curl];
       environment.variables.TERRACE_BROWSER_BINARY = "${pkgs.chromium}/bin/chromium";
       environment.etc."vaultwarden-browser.py".source = ./vaultwarden/browser.py;
