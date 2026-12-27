@@ -182,18 +182,19 @@ room() {
   (( high - $(cat "$slice/memory.current") + $(awk '$1 == "inactive_file" {print $2}' "$slice/memory.stat") >= 10 * 1024 ** 3 ))
 }
 wait_for_room() {
-  local minutes=0
   while ! room && (( ! interrupted )); do
-    (( minutes++ < 240 )) || { echo "gave up: other processes of this user held the memory the guest needs for four hours"; return 1; }
+    (( room_minutes++ < 240 )) || { echo "gave up: other processes of this user held the memory the guest needs for four hours"; return 1; }
     echo "$(date -u +%FT%TZ) waiting: other processes of this user hold the memory the guest needs"; sleep 60
   done
 }
 # The fixture is this shell's own child (the lock is taken on a descriptor), so a signal reaches it directly.
 fixture() {
   exec 9>>"$LOCK"
+  local room_minutes=0
   # The wait for the lock may end at a bad moment: give it back and wait again.
   while :; do
-    (( ! interrupted )) && flock -w 28800 9 && (( ! interrupted )) || { exec 9>&-; return 75; }
+    (( ! interrupted )) && flock -w 28800 9 || { exec 9>&-; (( ! interrupted )) || return 130; return 75; }
+    (( ! interrupted )) || { exec 9>&-; return 130; }
     if room && ! blackout; then break; fi
     flock -u 9
     wait_for_room || { exec 9>&-; return 75; }
