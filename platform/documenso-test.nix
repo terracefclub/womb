@@ -74,6 +74,7 @@ in {
           chmod 0600 ${inputs}/*.pem
         '';
       };
+      documentation.doc.enable = false;
       environment.systemPackages = [pkgs.curl pkgs.jq pkgs.python3 pkgs.iproute2];
       environment.etc."documenso-reserved-auth-test.py".source = ./documenso/reserved-auth-test.py;
       networking.firewall.allowedTCPPorts = [13050 5432];

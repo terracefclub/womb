@@ -74,6 +74,7 @@ in {
   virtualisation.diskSize = lib.mkForce 24576;
   virtualisation.qemu.options = ["-fw_cfg" "name=opt/terrace-windmill-upgrade,string=synthetic-windmill-upgrade-v1"];
   boot.kernelModules = ["qemu_fw_cfg"];
+  documentation.doc.enable = false;
   environment.systemPackages = [pkgs.python3 config.services.postgresql.package];
   environment.etc."windmill-ce".source = programs;
 

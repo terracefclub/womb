@@ -150,6 +150,7 @@ in {
       k3s-node = "/etc/rancher/node";
     };
   };
+  documentation.doc.enable = false;
   environment.systemPackages = [pkgs.curl pkgs.jq pkgs.python3 pkgs.openssl pkgs.netcat-openbsd cgroupCheck];
   environment.etc = {
     "rehearsal-pg-directory".text = config.services.postgresql.dataDir;

@@ -100,6 +100,7 @@ in {
           chmod 0400 ${directory}/{cert,key}.pem
         '';
       };
+      documentation.doc.enable = false;
       environment.systemPackages = [pkgs.curl pkgs.jq pkgs.python3 pkgs.postgresql_18];
       environment.etc."gateway-protocol.py".source = ./website-gateway/protocol.py;
       environment.etc."documenso-recovery.py".source = ./documenso/recovery-auth-test.py;
@@ -112,6 +113,7 @@ in {
         cores = 1;
       };
       networking.hosts.${nodes.documents.networking.primaryIPAddress} = ["documents.terrace.invalid" "identity.terrace.invalid"];
+      documentation.doc.enable = false;
       environment.systemPackages = [pkgs.curl pkgs.netcat-openbsd pkgs.nssTools pkgs.openssl (pkgs.python3.withPackages (ps: [ps.playwright]))];
       environment.variables.TERRACE_BROWSER_BINARY = "${pkgs.chromium}/bin/chromium";
       environment.etc."documenso-functional-browser.py".source = ./documenso/functional-browser.py;

@@ -108,6 +108,7 @@ in {
         StandardOutput = "append:/var/lib/windmill-test-launcher.log";
         StandardError = "append:/var/lib/windmill-test-launcher.log";
       };
+      documentation.doc.enable = false;
       environment.systemPackages = [pkgs.curl pkgs.jq pkgs.python3 pkgs.postgresql_18];
       environment.etc."windmill-probe.py".source = ./windmill/probe.py;
       environment.etc."windmill-lock-probe.py".text = ''

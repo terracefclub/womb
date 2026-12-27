@@ -282,6 +282,7 @@
       inherit (release) revision;
     };
     environment.etc."terrace/pair-app-ca.pem".source = ca;
+    documentation.doc.enable = false;
     environment.systemPackages = [pkgs.iproute2 pkgs.openssh pkgs.openssl pkgs.python3 pkgs.restic];
     services.openssh = lib.mkIf (port == replacementRepositoryPort) {
       authorizedKeysFiles = lib.mkAfter ["${fixture}/operator.pub"];

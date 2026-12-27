@@ -89,6 +89,7 @@ in {
       virtualisation.memorySize = 1536;
       environment.etc."terrace-recovery-tool/terrace-secrets".source = ./production/terrace-secrets;
       environment.etc."terrace-recovery-tool/inventory.json".source = ./production/inventory.json;
+      documentation.doc.enable = false;
       environment.systemPackages = [pkgs.age pkgs.openssh pkgs.openssl pkgs.postgresql_18 pkgs.python3 pkgs.restic pkgs.sops pkgs.sqlite pkgs.ssh-to-age];
     };
   };

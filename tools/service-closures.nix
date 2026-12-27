@@ -40,7 +40,13 @@ in {
     else fixed (import ../platform/security-fixes {inherit pkgs;}).k3s;
   podman = fixed pkgs.podman;
   postgresql = fixed pkgs.postgresql_18;
-  node = fixed pkgs.nodejs_24;
+  # The website runtime has its own nixpkgs pin, patched from that revision.
+  node = let
+    website = import ../platform/website-node.nix {inherit system;};
+  in
+    if beforeRewrite
+    then website.nodejs
+    else (import ../platform/security-fixes {inherit (website) pkgs;}).patch website.nodejs;
   headscale = import ../platform/headscale-package.nix {inherit pkgs;};
   vaultwarden = fixed vaultwarden.server;
   webvault = import ../platform/vaultwarden/web-source.nix;

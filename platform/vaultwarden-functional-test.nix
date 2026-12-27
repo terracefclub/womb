@@ -93,6 +93,7 @@ in {
           chmod 0400 ${directory}/{cert,key}.pem
         '';
       };
+      documentation.doc.enable = false;
       environment.systemPackages = [pkgs.bun pkgs.curl pkgs.jq pkgs.python3 pkgs.postgresql_18];
       environment.etc."gateway-protocol.py".source = ./website-gateway/protocol.py;
       environment.etc."vaultwarden-functional-fixture".source = fixture;
@@ -105,6 +106,7 @@ in {
         qemu.options = ["-fw_cfg" tag];
       };
       networking.hosts.${nodes.server.networking.primaryIPAddress} = ["vault.terrace.invalid" "identity.terrace.invalid"];
+      documentation.doc.enable = false;
       environment.systemPackages = [browserPython pkgs.chromium pkgs.nssTools pkgs.curl];
       environment.variables.TERRACE_BROWSER_BINARY = "${pkgs.chromium}/bin/chromium";
       environment.etc."vaultwarden-browser.py".source = ./vaultwarden/browser.py;

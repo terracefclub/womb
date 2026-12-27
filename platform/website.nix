@@ -5,6 +5,7 @@
   ...
 }: let
   cfg = config.terrace.website;
+  websiteNode = import ./website-node.nix {inherit (pkgs.stdenv.hostPlatform) system;};
   pin = builtins.fromJSON (builtins.readFile ./website-release.json);
   maintenance = builtins.fromJSON (builtins.readFile ./maintenance.json);
   cmsUser = "terrace_cms";
@@ -244,8 +245,8 @@ in {
     };
     nodePackage = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.nodejs_24;
-      defaultText = lib.literalExpression "pkgs.nodejs_24";
+      default = websiteNode.nodejs;
+      defaultText = lib.literalExpression "(import ./website-node.nix {inherit system;}).nodejs";
       description = "Exact Node runtime required by the accepted bundles.";
     };
     nodeVersion = lib.mkOption {
@@ -375,6 +376,9 @@ in {
   };
   config = lib.mkIf cfg.enable {
     system.terraceSecurityFixes.enable = true;
+    # The system-wide rewrite covers the platform's libraries. The website runtime has its own nixpkgs, and takes the
+    # patched SQLite from the same recipe.
+    system.replaceDependencies.replacements = (import ./security-fixes {inherit (websiteNode) pkgs;}).sqliteReplacements;
     assertions = [
       {
         assertion = pkgs.stdenv.hostPlatform.system == "x86_64-linux" && lib.getVersion cfg.nodePackage == cfg.nodeVersion;

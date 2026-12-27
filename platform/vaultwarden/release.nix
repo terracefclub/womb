@@ -14,6 +14,9 @@
       inherit (final) src;
       hash = pin.cargoHash;
     };
+    # The locked nixpkgs builds a newer server without OpenSSL; this release still links it.
+    nativeBuildInputs = (previous.nativeBuildInputs or []) ++ [pkgs.pkg-config];
+    buildInputs = (previous.buildInputs or []) ++ [pkgs.openssl];
     env = (previous.env or {}) // {VW_VERSION = pin.version;};
     passthru = (previous.passthru or {}) // {inherit webvault;};
   });

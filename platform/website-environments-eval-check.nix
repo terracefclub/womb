@@ -10,7 +10,7 @@ let
     web = bundle;
     cms = bundle;
     revision = lib.concatStrings (lib.genList (_: "a") 40);
-    node = pkgs.nodejs_24.version;
+    node = (import ./website-node.nix {system = "x86_64-linux";}).nodejs.version;
     migrations = [];
     contract = bundle;
   };
