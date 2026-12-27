@@ -38,7 +38,7 @@ in {
     }: let
       variant = modules: (extendModules {inherit modules;}).config.system.build.toplevel;
       vaultwarden = {
-        terrace.vaultwarden.release = lib.mkForce (import ../vaultwarden/release.nix {inherit pkgs;} // {migrations = 48;});
+        terrace.vaultwarden.release = lib.mkForce (import ../vaultwarden/release.nix {inherit pkgs;} // {migrations = 61;});
       };
       documenso = {terrace.documenso.runtime = "source";};
       windmill = {terrace.windmill.sourceBuild.enable = true;};
@@ -97,7 +97,7 @@ in {
         vaultwarden.release =
           import ../vaultwarden/release.nix {inherit pkgs;}
           // {
-            migrations = 48;
+            migrations = 61;
             webvault = import ../vaultwarden/upstream-webvault.nix {inherit pkgs;};
           };
         promotion = {
