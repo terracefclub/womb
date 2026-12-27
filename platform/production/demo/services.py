@@ -123,7 +123,7 @@ def newest_snapshot():
 
 
 def backup():
-    app.succeed("systemctl start terrace-backup.service", timeout=900)
+    app.succeed("systemctl start terrace-backup.service || { journalctl -u terrace-backup.service -n 30 --no-pager -o cat; exit 1; }", timeout=900)
     return newest_snapshot()
 
 

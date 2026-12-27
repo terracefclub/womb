@@ -139,5 +139,5 @@ fi
 install -d -m 0700 "$evidence"
 "${command[0]}" "${command[@]:1:4}" plan "${command[@]:5}" --start "$(date -u -d tomorrow +%F)T06:00" >"$evidence/plan.txt"
 grep -c '^  \[pass\]' "$evidence/plan.txt" | sed 's/$/ plan checks passed; nothing was asked of a provider/'
-APPLICATIONS=1 "$repository/infra/nixos/lease-host-vm-run.sh" "demo-check-${run:0:8}" "$evidence/server" "$tfc_source" "$release" - "$file" "$(shuf -i 20000-29999 -n 1)"
+APPLICATIONS=1 SKIP_EVAL_CHECK="" "$repository/infra/nixos/lease-host-vm-run.sh" "demo-check-${run:0:8}" "$evidence/server" "$tfc_source" "$release" - "$file" "$(shuf -i 20000-29999 -n 1)"
 echo "check passed; evidence in $evidence"
