@@ -167,7 +167,7 @@ def audit(service, args):
         subprocess.run(["nix", "build", "--impure", "-f", str(NIX_FILE), "webvault.src",
                         "--out-link", str(link)], check=True)
         args.db_dir = args.output / ".scan-db"
-        return WEBVAULT["audit"](link.resolve(strict=True), args, args.output / service)
+        return WEBVAULT["audit"](link.resolve(strict=True), root_path(service), args, args.output / service)
     # Some roots have several outputs: realise them, then scan the default one.
     subprocess.run(["nix", "build", "--impure", "-f", str(NIX_FILE), service,
                     "--out-link", str(args.output / "roots" / service)], check=True)
