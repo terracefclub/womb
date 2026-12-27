@@ -80,13 +80,13 @@
       pin.version = vaultwardenBefore.vaultwarden.version;
       server = vaultwardenBefore.vaultwarden-postgresql;
       inherit (vaultwarden) webvault;
-      migrations = 47;
+      migrations = 48;
     };
   };
   current = {
     documenso.sourceImage = documenso.image;
     windmill.sourceBuild = {inherit (windmill) image migrations;};
-    vaultwarden.release = vaultwarden // {migrations = 48;};
+    vaultwarden.release = vaultwarden // {migrations = 61;};
   };
   versions = {
     documenso = {

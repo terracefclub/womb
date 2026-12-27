@@ -145,21 +145,24 @@
     },
     {
       "id": "vaultwarden",
-      "kind": "source-recipe",
+      "kind": "nixpkgs",
       "owner": "platform",
       "pin": {
-        "file": "platform/vaultwarden/release.json"
+        "package": "vaultwarden"
       },
       "bindings": {
         "platform/vaultwarden/release.nix": [
-          "pkgs.fetchFromGitHub",
-          "hash = pin.sourceHash",
-          "hash = pin.cargoHash",
-          "builtins.readFile ./release.json"
+          "pkgs.vaultwarden.override",
+          "server.version == pin.version"
         ],
         "platform/vaultwarden.nix": [
           "package = release.server;"
         ]
+      },
+      "provenance": "fromSource",
+      "matches": {
+        "file": "platform/vaultwarden/release.json",
+        "field": "version"
       }
     },
     {

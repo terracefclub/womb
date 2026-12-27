@@ -129,7 +129,7 @@ in {
       terrace.vaultwarden.release =
         import ../vaultwarden/release.nix {inherit pkgs;}
         // {
-          migrations = 48;
+          migrations = 61;
           webvault = officialWebVault;
         };
       systemd = {

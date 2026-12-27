@@ -3,14 +3,8 @@
 # The server is vaultwarden-test.nix's. Production sign-in is SSO only, so login here
 # is the server's own API-key grant, which needs no identity provider.
 {pkgs}: let
-  # The last lock with an older server release than the pinned one (47 migrations). previous-nixpkgs.nix has moved past it.
-  previous = import (builtins.fetchTree {
-    type = "github";
-    owner = "NixOS";
-    repo = "nixpkgs";
-    rev = "31ecbaca1bdefa45dffc409f0250bd8039ea0010";
-    narHash = "sha256-dhoW6VgFWlaodSY5jrBn+CF2FLmaUvDVgM7+C7T2+NM=";
-  }) {system = "x86_64-linux";};
+  # The previous lock still packages the 1.37.5 server (48 migrations).
+  previous = import ./previous-nixpkgs.nix;
   host = (import ./vaultwarden-test.nix {inherit pkgs;}).nodes.server;
   pinned = import ./vaultwarden/release.nix {inherit pkgs;};
   # The web vault plays no part in a schema upgrade; the packaged one avoids a source build.
@@ -24,7 +18,7 @@ in {
       pin.version = previous.vaultwarden.version;
       server = previous.vaultwarden-postgresql;
       inherit webvault;
-      migrations = 47;
+      migrations = 48;
     };
     services.postgresql.package = lib.mkForce previous.postgresql_18;
     specialisation.upgraded.configuration = {
@@ -32,7 +26,7 @@ in {
         pinned
         // {
           inherit webvault;
-          migrations = 48;
+          migrations = 61;
         };
       services.postgresql.package = lib.mkOverride 40 pkgs.postgresql_18;
     };
@@ -59,7 +53,7 @@ in {
     def token():
         form = {"grant_type": "client_credentials", "scope": "api", "client_id": "user." + account, "client_secret": KEY,
                 "deviceIdentifier": "11111111-2222-3333-4444-555555555555", "deviceName": "upgrade-proof", "deviceType": "14"}
-        return json.loads(server.succeed(CURL + "-d " + shlex.quote(urllib.parse.urlencode(form)) + f" {URL}/identity/connect/token"))["access_token"]
+        return json.loads(server.succeed(CURL + "-H 'Bitwarden-Client-Version: 2026.11.5' -d " + shlex.quote(urllib.parse.urlencode(form)) + f" {URL}/identity/connect/token"))["access_token"]
 
     def api(path, body=None):
         data = "" if body is None else "-H 'Content-Type: application/json' -d " + shlex.quote(json.dumps(body))
@@ -87,7 +81,7 @@ in {
         note(BEFORE)
         assert notes() == [BEFORE]
         old_ledger = ledger()
-        assert len(old_ledger) == 47
+        assert len(old_ledger) == 48
 
     with subtest("dump and state copy, then explicit upgrade"):
         server.succeed("systemctl stop nginx.service vaultwarden.service")
@@ -99,7 +93,7 @@ in {
         server.fail("systemctl start vaultwarden.service", timeout=180)
         assert ledger() == old_ledger
         server.succeed("systemctl reset-failed && systemctl start terrace-vaultwarden-migrate.service", timeout=180)
-        assert len(ledger()) == 48 and set(old_ledger) < set(ledger())
+        assert len(ledger()) == 61 and set(old_ledger) < set(ledger())
         serve("${pinned.server}")
         assert notes() == [BEFORE]
         note(AFTER)
