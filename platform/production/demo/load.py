@@ -1,8 +1,9 @@
-"""Synthetic visitors for the demonstration: PEOPLE threads read public pages of every service for SECONDS.
+"""Synthetic visitors for the demonstration: PEOPLE threads read public pages of every service for SECONDS while
+one signed-in person keeps Windmill's worker busy with a script that holds a large table.
 
-    load.py CA_FILE SECONDS PEOPLE
+    load.py CA_FILE SECONDS PEOPLE WINDMILL_SESSION_FILE
 
-Prints one JSON object: requests, failures by service, and the 95th percentile of the response time. GET only.
+Prints one JSON object: requests, failures by service, the 95th percentile of the response time, and finished jobs.
 """
 import http.client
 import json
@@ -43,16 +44,45 @@ def visit(context, stop, seconds, failures, lock):
             time.sleep(0.2)
 
 
-def main(ca, duration, people):
+def work(context, stop, session, finished):
+    """Two jobs at a time: one runs, one waits. The browser checks' own jobs queue behind them."""
+    [token] = [cookie["value"] for cookie in json.load(open(session))["cookies"] if cookie["name"] == "token"]
+
+    def call(route, data=None):
+        request = urllib.request.Request("https://windmill.terrace.invalid/api/w/terrace/" + route, data=data, headers={"Cookie": "token=" + token, "Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=30, context=context) as response:
+            return response.read().decode()
+
+    waiting = []
+    while time.monotonic() < stop or waiting:
+        try:
+            if time.monotonic() < stop and len(waiting) < 2:
+                waiting.append(call("jobs/run/p/f/sso-rehearsal/heavy", b"{}").strip('"'))
+            finished["succeeded" if json.loads(call("jobs_u/completed/get/" + waiting[0]))["success"] else "failed"] += 1
+            waiting.pop(0)
+        except urllib.error.HTTPError as error:
+            if error.code != 404:  # still queued or running
+                finished["refused"] += 1
+        except OSError:
+            finished["refused"] += 1
+        if time.monotonic() > stop + 120:
+            finished["unfinished"] = len(waiting)
+            return
+        time.sleep(1)
+
+
+def main(ca, duration, people, session):
     context = ssl.create_default_context(cafile=ca)
     stop, seconds, failures, lock = time.monotonic() + int(duration), [], {}, threading.Lock()
     threads = [threading.Thread(target=visit, args=(context, stop, seconds, failures, lock)) for _ in range(int(people))]
+    jobs = {"succeeded": 0, "failed": 0, "refused": 0, "unfinished": 0}
+    threads.append(threading.Thread(target=work, args=(context, stop, session, jobs)))
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
     seconds.sort()
-    print(json.dumps({"people": int(people), "requests": len(seconds), "failures": failures, "p95Seconds": round(seconds[int(len(seconds) * 0.95)], 2)}))
+    print(json.dumps({"people": int(people), "requests": len(seconds), "failures": failures, "p95Seconds": round(seconds[int(len(seconds) * 0.95)], 2), "jobs": jobs}))
 
 
 if __name__ == "__main__":

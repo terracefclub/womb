@@ -250,11 +250,30 @@ Adding a person to Windmill therefore takes it offline from the `apply` until th
 **Going back.** `terrace-production rollback` returns to the previous release's
 services. If the newer release changed an application's database, `apply` refuses to open the
 older one on it: each release checks the database's list of migrations before anything of the
-application starts. Restore the backup taken before the update.
+application starts. Put the applications back to the backup taken before the update, on the same server:
+
+```sh
+sudo rm -rf /var/lib/terrace-restore   # only if an older copy is there; terrace-backup-restore refuses to overwrite it
+sudo terrace-backup-restore --target primary --snapshot ID --dest /var/lib/terrace-restore &&
+  sudo terrace-applications restore --snapshot ID documenso windmill vaultwarden   # or only the one that needs it
+```
+
+ID is the snapshot's full or short number as `terrace-backup restic primary snapshots` shows it, the same in both commands; `restore` refuses
+a copy of any other snapshot. A restore that fails puts the present data back and leaves the application closed until
+`terrace-applications apply NAME`. One that was cut off, for example by a power failure, keeps it closed until the
+same `restore` is run again.
+
+What people did in those applications after that backup is not in it. It is not deleted: the newer database stays as
+`terrace_NAME_replaced` and the newer files as `PATH.replaced`. Once everybody has checked the result, remove them, and
+the decrypted copy: `sudo -u postgres dropdb terrace_NAME_replaced`, `sudo rm -rf /var/lib/*.replaced /var/lib/terrace-restore`.
 
 A backup and a release step never overlap, however each was started: a backup, also `terrace-backup run`
 typed by hand, holds `/run/terrace-applications.lock` until it has finished. Meanwhile `terrace-applications apply`,
 `terrace-production activate` and `rollback` refuse; a backup started during an `apply` waits for it.
+
+**Many people in one place.** Vaultwarden lets one internet address sign in ten times and then once a minute, against password
+guessing. Everybody in one building shares an address, so when more than ten sign in to the vault together, some must try again
+a few minutes later. An open vault is not affected.
 
 **Mail.** No mail relay exists on the host, so Documenso cannot send mail.
 
