@@ -210,9 +210,15 @@ def exercise(args, run, evidence, facts):
     native.private_text(run / f"{PREFIX}-bootstrap-nonce", nonce + "\n")
     bootstrap_public = native.key(run / steps.BOOTSTRAP_KEY)
     # Checked before the builds too (lease-host-vm-run.sh); they take minutes.
-    install.require(subprocess.run([str(args.checkout / "platform/heavy-room"), "--once", "10", "session",
-                                    "75" if args.device else "135"],
-                                   stdin=subprocess.DEVNULL, check=False).returncode == 0, "the builder has no room")
+    # A few looks: the builds that just ended still count in the one-minute memory pressure.
+    room = [str(args.checkout / "platform/heavy-room"), "--once", "10", "session",
+            str(65 + args.load_minutes) if args.device else "135"]
+    for look in range(6):
+        time.sleep(60 if look else 0)
+        code = subprocess.run(room, stdin=subprocess.DEVNULL, check=False).returncode
+        if code != 75:
+            break
+    install.require(code == 0, "the builder has no room")
     seed = run / "seed.img"
     native.render_seed(args, run, seed, nonce, bootstrap_public, prefix=PREFIX, context=CONTEXT)
     overlay = run / "guest.qcow2"
