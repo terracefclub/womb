@@ -16,7 +16,7 @@
 # PORT          a free loopback port for the guest's SSH forward
 #
 # APPLICATIONS=1 rehearses a demonstration of the full profile (docs/production-demo.md, "On a rented server") on an
-#               18 GiB guest instead: PREVIOUS_RELEASE_DIR is not used (pass -), LOAD_MINUTES (default 30) is its load
+#               8 GiB guest instead: PREVIOUS_RELEASE_DIR is not used (pass -), LOAD_MINUTES (default 10) is its load
 # SKIP_EVAL_CHECK=1  development only: leave out the half-hour evaluation check when it passed for the same modules
 # BUILD_LOCK    required: the build machine's shared lock file, held for the evaluation, the builds and the VM run
 # Run it from a clean checkout of the revision under test (the script's own repository).
@@ -131,7 +131,7 @@ NEXT=$(jq -r .revision "$REPO/platform/website-release.json")
 PREV=$(jq -r .revision "$REPO/platform/production/deploy-previous-release.json")
 if [[ -n $APPLICATIONS ]]; then
   # shellcheck disable=SC2154 # tools.env sets it
-  kind=(--device "$device") size=(--memory-mib 18432 --load-minutes "${LOAD_MINUTES:-30}")
+  kind=(--device "$device") size=(--load-minutes "${LOAD_MINUTES:-10}")
 else
   kind=(--previous-web-archive "$(pick "$RP" web "$PREV")" --previous-cms-archive "$(pick "$RP" cms "$PREV")") size=()
 fi
@@ -173,18 +173,13 @@ stage timer-window timer_window
 gate
 install -d -m 0700 "$OUT"
 # The guest is a process of this user, whose processes together may use only so much: above memory.high the kernel holds
-# them all back, and steps then fail on time limits (seen 2026-12-26 beside another project's 7 GB build). An 18 GiB
-# guest that hands its file caches back needs about 9 GiB with its browsers.
-room() {
-  local slice=/sys/fs/cgroup/user.slice/user-$(id -u).slice high
-  high=$(cat "$slice/memory.high" 2>/dev/null) || return 0
-  [[ $high != max ]] || return 0
-  (( high - $(cat "$slice/memory.current") + $(awk '$1 == "inactive_file" {print $2}' "$slice/memory.stat") >= 10 * 1024 ** 3 ))
-}
+# them all back, and steps then fail on time limits (seen 2026-12-26 beside another project's 7 GB build). An 8 GiB guest
+# with its browsers needs about 10 GiB.
+room() { "$REPO/platform/heavy-room" --once 10 session; }
 wait_for_room() {
   while ! room && (( ! interrupted )); do
-    (( room_minutes++ < 240 )) || { echo "gave up: other processes of this user held the memory the guest needs for four hours"; return 1; }
-    echo "$(date -u +%FT%TZ) waiting: other processes of this user hold the memory the guest needs"; sleep 60
+    (( room_minutes++ < 240 )) || { echo "gave up: the builder had no room for the guest for four hours"; return 1; }
+    sleep 60
   done
 }
 # The fixture is this shell's own child (the lock is taken on a descriptor), so a signal reaches it directly.

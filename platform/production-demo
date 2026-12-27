@@ -17,17 +17,10 @@ web_archive=$(realpath "$1") cms_archive=$(realpath "$2") tfc_source=$(realpath 
 exec 9>>"$BUILD_LOCK"
 flock -n 9 || echo "production-demo: waiting for $BUILD_LOCK; no caller may hold it" >&2
 flock -w 28800 9 || { echo 'production-demo: the builder stayed busy for eight hours.' >&2; exit 75; }
-available=$(($(sed -n 's/^MemAvailable: *\([0-9]*\) kB$/\1/p' /proc/meminfo) / 1048576))
-((available >= 16)) || { echo "production-demo: $available GiB of memory is available, 16 GiB is needed; try again when the builder is quieter." >&2; exit 75; }
-# The builder may also limit what all Nix builds hold together, which freezes the machines in the same way.
+"$(dirname "$0")/heavy-room" 9 daemon
+# Memory in MiB that all builds hold and cannot give up; empty when it cannot be read.
 builds=/sys/fs/cgroup$(systemctl show nix-daemon.service -p ControlGroup --value 2>/dev/null || true)
-# Memory in MiB that the builds hold and cannot give up; empty when it cannot be read.
 held() { awk '$1 == "anon" || $1 == "shmem" {n += $2} END {if (NR) print int(n / 1048576)}' "$builds/memory.stat" 2>/dev/null || true; }
-limit=$(cat "$builds/memory.high" 2>/dev/null || echo max)
-if [[ $limit =~ ^[0-9]+$ && -n $(held) ]]; then
-  free=$((limit / 1048576 - $(held)))
-  ((free >= 16384)) || { echo "production-demo: other builds leave $free MiB of the memory limit for builds, 16384 MiB is needed; try again later." >&2; exit 75; }
-fi
 exec 9>&-
 install -d -m 0700 "$4"
 receipts=$(realpath "$4")

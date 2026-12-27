@@ -13,8 +13,9 @@ BUILD_LOCK=$HOME/.falcon-heavy.lock platform/production-demo WEB_ARCHIVE CMS_ARC
 ```
 
 A run takes about 95 minutes, half an hour of it steady load. It needs ten processor threads and 60 GB of free disk. Its machines hold
-up to 9 GiB of memory; it waits for the build lock (do not hold that lock yourself) and then refuses to start when the builder, or its limit for all Nix builds
-together (23 GiB on falcon), leaves less than 16 GiB. It costs nothing on Terrace's builder.
+up to 9 GiB of memory. It waits for the build lock (do not hold that lock yourself) and then until the builder has room beside
+its other users (`platform/heavy-room`, at most four hours). Its server has the full 18 GiB because this run is what proves that
+size, so on falcon agree the time with the builder's other project first. It costs nothing on Terrace's builder.
 Each run is new, never a cached result. It exits zero only when every step passed and
 no process of its machines, which the command watched while they ran, remains. `RECEIPT_DIRECTORY/receipt.json` records the revision, each step with its
 duration, the memory and disk measurement, and what remained; it holds no
@@ -79,7 +80,7 @@ above the 18 GiB this setup asserts.
 
 ```sh
 export BUILD_LOCK=$HOME/.falcon-heavy.lock
-# 1. Rents nothing: the plan with a placeholder token, then the same install and steps on a virtual machine.
+# 1. Rents nothing: the plan with a placeholder token, then the same install and steps on a virtual machine of 8 GiB.
 platform/production-demo-server check RELEASE_DIRECTORY TFC_SOURCE DEBIAN_IMAGE EVIDENCE_DIRECTORY
 # 2. Rents nothing: builds everything and prints the plan, its cost and the exact command of step 3.
 platform/production-demo-server plan RELEASE_DIRECTORY TFC_SOURCE TOKEN_FILE ADDRESS servers=1,primary_ips=2,ssh_keys=1
@@ -88,6 +89,9 @@ platform/production-demo-server run RUN_DIRECTORY PLAN_DIGEST
 # Without an approval: delete the plan with its keys and its copy of the token.
 platform/production-demo-server discard RUN_DIRECTORY
 ```
+
+`check` keeps the server busy for 10 minutes instead of 30 (`LOAD_MINUTES`) and tells the size check that its smaller machine is the declared
+size, which only the test's own machine can be told; the demonstration above proves the real size and the load.
 
 `ADDRESS` is the builder's public IPv4 and the last argument of `plan` is what the provider account holds before the run; a
 difference stops the run before it rents anything. If Nuremberg has no stock, add `hel1` or `fsn1` to `plan`. `plan` works

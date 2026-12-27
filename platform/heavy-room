@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Wait until the shared builder has room for a heavy run. Take the lock (BUILD_LOCK) first, then call this.
+#
+#   platform/heavy-room [--once] NEED_GIB daemon|session
+#
+# NEED_GIB is what the run holds at its peak; `daemon` when Nix builds hold it, `session` when this user's processes do.
+# Room means: the run fits below that group's own limit, 9 GiB stay free beside it on the machine and in the pool that
+# all users' work shares (the floor below which the builder's other queue starts nothing), and neither is short of memory
+# now (pressure under 10 percent over the last minute). --once only answers; otherwise it looks every minute and gives up
+# with 75 after four hours. A limit that cannot be read does not count.
+set -euo pipefail
+once=
+if [[ ${1:-} == --once ]]; then once=1; shift; fi
+[[ $# == 2 && $1 =~ ^[1-9][0-9]?$ && $2 =~ ^(daemon|session)$ ]] || { sed -n 2,11p "$0" >&2; exit 2; }
+need=$1 floor=9 cgroups=${HEAVY_ROOM_CGROUPS:-/sys/fs/cgroup} meminfo=${HEAVY_ROOM_MEMINFO:-/proc/meminfo}
+pool=$cgroups/user.slice
+if [[ $2 == session ]]; then own=$pool/user-$(id -u).slice; else own=$pool/user-builds.slice/nix-daemon.service; fi
+# MiB that a group may still take, file caches counted as free; nothing without a limit.
+free() {
+  local limit="" value file
+  for file in memory.high memory.max; do
+    value=$(cat "$1/$file" 2>/dev/null) || continue
+    if [[ $value =~ ^[0-9]+$ ]] && { [[ -z $limit ]] || ((value < limit)); }; then limit=$value; fi
+  done
+  [[ -n $limit ]] || return 0
+  awk -v limit="$limit" '$1 == "active_file" || $1 == "inactive_file" {n += $2} NF == 1 {n -= $1} END {print int((limit + n) / 1048576)}' \
+    "$1/memory.current" "$1/memory.stat"
+}
+short() { # NAME FREE_MIB NEEDED_GIB
+  [[ -z $2 ]] || (($2 >= $3 * 1024)) || echo "$1 has $2 MiB free, $(($3 * 1024)) needed; "
+}
+reasons() {
+  short machine "$(awk '$1 == "MemAvailable:" {print int($2 / 1024)}' "$meminfo")" $((need + floor))
+  short "shared pool" "$(free "$pool")" $((need + floor))
+  short "own limit" "$(free "$own")" "$need"
+  local group pressure
+  for group in "$pool" "$own"; do
+    pressure=$(sed -n 's/^some .*avg60=\([0-9]*\).*/\1/p' "$group/memory.pressure" 2>/dev/null) || continue
+    [[ -z $pressure ]] || ((pressure < 10)) || echo "memory pressure $pressure percent; "
+  done
+}
+for ((minute = 0; minute < 240; minute++)); do
+  why=$(reasons | tr -d '\n')
+  [[ -n $why ]] || exit 0
+  echo "$(date -u +%FT%TZ) heavy-room: $why" >&2
+  [[ -z $once ]] || exit 75
+  sleep 60
+done
+echo "heavy-room: gave up after four hours" >&2
+exit 75

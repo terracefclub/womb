@@ -53,6 +53,7 @@ PHASE, ROLE = "original", "app"
 PREFIX = f"{PHASE}-{ROLE}"
 CONTEXT = (native.FIXTURE_RUN, PHASE, ROLE)
 ALIAS = "terrace-lease-host-fixture"
+ADOPTED = "/var/lib/terrace-production/adopted"
 HERE = Path(__file__).resolve().parent
 
 
@@ -133,13 +134,18 @@ def boot_installed(args, run, process, qmp, facts):
 
 
 @contextmanager
-def caches_returned(ssh):
+def caches_returned(ssh, declared_mib):
     """Drop the guest's clean file caches above 2 GiB while the host steps run; its balloon then hands the memory back.
 
-    The guest is as large as the rented server, but the builder limits what one user's processes may hold together.
+    The builder is shared and limits what one user's processes may hold together, so the guest is also smaller than the
+    rented server. `terrace-production adopt` rightly refuses that: until it is done, /proc/meminfo names `declared_mib`
+    (this guest only; `platform/production-demo` proves the real size and its refusal is tested in platform/production).
     By default only free blocks of 2 MiB go back, and dropped caches leave smaller ones: blocks of 32 KiB (order 3) do.
     """
-    loop = ("echo 3 >/sys/module/page_reporting/parameters/page_reporting_order; while sleep 5; do files=0; "
+    small = (f"if ! test -e {ADOPTED}; then sed 's/^MemTotal:.*/MemTotal: {declared_mib * 1024} kB/' /proc/meminfo "
+             ">/run/lease-meminfo; mount --bind /run/lease-meminfo /proc/meminfo; "
+             f"until test -e {ADOPTED}; do sleep 1; done; umount -l /proc/meminfo; fi; ")
+    loop = (small + "echo 3 >/sys/module/page_reporting/parameters/page_reporting_order; while sleep 5; do files=0; "
             "while read -r name size _; do case $name in Cached:) ((files += size));; Shmem:) ((files -= size));; esac; "
             "done </proc/meminfo; ((files <= 2097152)) || echo 1 >/proc/sys/vm/drop_caches; done")
     command = [*ssh, "sudo -n bash -c " + shlex.quote(loop)]
@@ -276,7 +282,7 @@ def exercise(args, run, evidence, facts):
             stage("installed-boot")
             boot_installed(args, run, process, qmp, facts)
             stage("host-steps")
-            with caches_returned(operator_ssh(args, run)):
+            with caches_returned(operator_ssh(args, run), steps.DECLARED_MIB if args.device else 15360):
                 code = run_driver(args, run, variants_out, evidence, facts)
             install.require(code == 0, f"host steps driver exit {code}")
             stage("complete")
@@ -305,7 +311,7 @@ def main():
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument("--archive-sha256", required=True)
     parser.add_argument("--port", type=int, required=True)
-    parser.add_argument("--memory-mib", type=int, default=16384, help="the CPX42's 16 GB")
+    parser.add_argument("--memory-mib", type=int, default=8192, help="less than the rented server has (caches_returned)")
     parser.add_argument("--cpus", type=int, default=8, help="the CPX42's 8 vCPUs")
     parser.add_argument("--steps", help="development: pass a step selection to the driver")
     for tool in ("qemu", "qemu-img", "mkfs-vfat", "mcopy", "ovmf-code", "ovmf-vars", "openssl", "ssh-keygen",

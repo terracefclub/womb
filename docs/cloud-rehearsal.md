@@ -742,9 +742,10 @@ document says so:
 
 `infra/nixos/test_lease_host_vm.py`, run by `infra/nixos/lease-host-vm-run.sh`, gives
 the driver a host installed the lease's way. One UEFI/KVM guest is shaped like the
-CPX42:
+CPX42 except for its memory:
 - OVMF with a private variable store;
-- 16 GiB and 8 vCPUs;
+- 8 vCPUs and 8 GiB, because the builder is shared (`platform/heavy-room`); until
+  adoption the fixture shows the size check the declared size in `/proc/meminfo`;
 - one 320 GiB sparse qcow2 disk on virtio-SCSI (`/dev/sda`) beside a CD-ROM;
 - a virtio NIC on QEMU's user network, whose built-in DHCP server hands out the
   address.
@@ -767,8 +768,7 @@ It boots the pinned Debian 13 stock image. Then the fixture:
   port 22. `run` gets the command and the whole environment that the lease driver
   gives it (`rehearsal_lease_driver.py`, `run_steps` and `child_env`).
 
-`APPLICATIONS=1` rehearses the demonstration of the full profile instead, on an
-18 GiB guest: the host steps of `lease_host_steps.py list --applications`.
+`APPLICATIONS=1` rehearses the demonstration of the full profile instead: the host steps of `lease_host_steps.py list --applications`.
 
 The reboots in steps 4.1, 5.3 and 5.5 are real reboots of the guest through the
 firmware and the boot loader. Only the provider binding, the bootstrap review and the
@@ -808,7 +808,7 @@ infra/nixos/lease-host-vm-run.sh RUN_NAME EVIDENCE_DIR TFC_SOURCE NEXT_RELEASE_D
 ```
 
 Before the fixture the runner waits out the hours in which the host steps would meet a writer timer (the backup at 03:15 UTC, the sweep at 03:30, the weekly check on Sunday at 05:30), because the update steps refuse to start within 10 minutes of one. It is heavy (seven system builds per run, because the run's keys are build inputs,
-and a 16 GiB guest for about an hour) and is not a CI job.
+and an 8 GiB guest for about an hour) and is not a CI job.
 
 **What ran (2026-11-27, on the Linux build machine, synthetic data, no provider).**
 Development runs, each failure with its cause:
