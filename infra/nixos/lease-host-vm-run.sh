@@ -150,9 +150,18 @@ preflight() {
 gate
 stage preflight preflight || { log "stopped: prepare failed in the scratch run directory"; finish 1; }
 gate
-eval_check() { "$REPO/platform/heavy-room" 8 session 45 && "$@"; }
+# Asked for room under the lock, which goes back between looks (75).
+eval_check() {
+  local look rc
+  for ((look = 0; look < 480 && ! interrupted; look++)); do
+    "$@"; rc=$?
+    (( rc == 75 )) || return $rc
+    sleep 60
+  done
+  return 75
+}
 # The evaluation check: the lease host and its seven variants must hold the profile's invariants.
-[[ -n ${SKIP_EVAL_CHECK:-} ]] && log "eval-check SKIPPED" || stage eval-check eval_check flock -w 28800 "$LOCK" bash -c 'cd "$1" && env -u BUILD_LOCK infra/nixos/production-eval-check.py | tee /dev/stderr | grep -q "^PASS"' _ "$REPO" \
+[[ -n ${SKIP_EVAL_CHECK:-} ]] && log "eval-check SKIPPED" || stage eval-check eval_check flock -w 28800 "$LOCK" bash -c 'cd "$1" && { platform/heavy-room --once 8 session 45 || exit 75; } && env -u BUILD_LOCK infra/nixos/production-eval-check.py | tee /dev/stderr | grep -q "^PASS"' _ "$REPO" \
   || { log "stopped: evaluation check"; finish 1; }
 gate
 ARCHIVE=$(ls "$archive"/*.tar.gz)
@@ -176,7 +185,7 @@ install -d -m 0700 "$OUT"
 # The guest is a process of this user, whose processes together may use only so much: above memory.high the kernel holds
 # them all back, and steps then fail on time limits (seen 2026-12-26 beside another project's 7 GB build). An 8 GiB guest
 # with its browsers needs about 10 GiB.
-room() { "$REPO/platform/heavy-room" --once 10 session 90; }
+room() { "$REPO/platform/heavy-room" --once 10 session "$([[ -n $APPLICATIONS ]] && echo 90 || echo 150)"; }
 wait_for_room() {
   while ! room && (( ! interrupted )); do
     (( room_minutes++ < 480 )) || { echo "gave up: the builder had no room for the guest for eight hours"; return 1; }

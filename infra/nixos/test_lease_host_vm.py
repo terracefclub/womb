@@ -210,7 +210,8 @@ def exercise(args, run, evidence, facts):
     native.private_text(run / f"{PREFIX}-bootstrap-nonce", nonce + "\n")
     bootstrap_public = native.key(run / steps.BOOTSTRAP_KEY)
     # Checked before the builds too (lease-host-vm-run.sh); they take minutes.
-    install.require(subprocess.run([str(args.checkout / "platform/heavy-room"), "10", "session", "75"],
+    install.require(subprocess.run([str(args.checkout / "platform/heavy-room"), "--once", "10", "session",
+                                    "75" if args.device else "135"],
                                    stdin=subprocess.DEVNULL, check=False).returncode == 0, "the builder has no room")
     seed = run / "seed.img"
     native.render_seed(args, run, seed, nonce, bootstrap_public, prefix=PREFIX, context=CONTEXT)
