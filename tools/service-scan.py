@@ -74,18 +74,18 @@ def unchanged(base, names, evaluate_inputs=closure_inputs, root=ROOT):
             and contents(root / exceptions / f"{name}.json") == contents(base / exceptions / f"{name}.json")}
 
 
-def evaluate(service, directory, today, exceptions=EXCEPTIONS):
+def evaluate(service, directory, today, exceptions=EXCEPTIONS, fixes=()):
     """Judge one completed audit with that service's exception file."""
     if service == "webvault":
         return GATE["judge_index"](*WEBVAULT["findings"](directory), exceptions / f"{service}.json", today)
-    return GATE["judge"](directory, exceptions / f"{service}.json", today, closure_only=True)
+    return GATE["judge"](directory, exceptions / f"{service}.json", today, closure_only=True, fixes=fixes)
 
 
 def describe(service, verdict):
     scope = verdict["scopes"]["closure"]
     lines = [f"{service}: " + ("pass" if verdict["passed"] else "BLOCKED")
              + f" critical={scope['findings']['CRITICAL']} high={scope['findings']['HIGH']}"
-             + f" excepted={scope['excepted']} unexcepted={scope['unexceptedCount']} stale={len(verdict['stale'])}"]
+             + f" excepted={scope['excepted']} patched={len(scope.get('patched', []))} unexcepted={scope['unexceptedCount']} stale={len(verdict['stale'])}"]
     for label, rows in (("unexcepted", scope["unexcepted"]), ("expired", scope["expired"]),
                         ("stale", verdict["stale"])):
         lines += [f"  {label}: {row['advisory']} {row['package']} {row['version']}" for row in rows]
@@ -150,10 +150,10 @@ def root_path(service, *options):
                            "--apply", "toString"], check=True, capture_output=True, text=True).stdout
 
 
-def renamed():
-    """Store names that platform/security-fixes changes."""
+def security_fixes(attribute):
+    """One attribute of platform/security-fixes: the store names it changes, or the advisories it patches."""
     expression = (f"let p = builtins.getFlake (toString {ROOT}/platform); in (import {ROOT}/platform/security-fixes "
-                  "{ pkgs = p.inputs.nixpkgs.legacyPackages.x86_64-linux; }).renamed")
+                  f"{{ pkgs = p.inputs.nixpkgs.legacyPackages.x86_64-linux; }}).{attribute}")
     result = subprocess.run(["nix", "eval", "--impure", "--json", "--expr", expression],
                             check=True, capture_output=True, text=True)
     return json.loads(result.stdout)
@@ -178,7 +178,7 @@ def audit(service, args):
         subprocess.run(["nix", "build", "--impure", "-f", str(NIX_FILE), *BEFORE_REWRITE, service,
                         "--out-link", str(args.output / "roots" / f"{service}-before")], check=True)
         rewrite = ["--before-rewrite-root", before]
-        for names in renamed():
+        for names in security_fixes("renamed"):
             rewrite += ["--renamed", names["old"], names["new"]]
     directory = args.output / service
     code = subprocess.run([sys.executable, "-B", str(ROOT / "tools/closure-sbom-audit.py"),
@@ -218,9 +218,10 @@ def main():
         print(f"scanning {len(names)}; same inputs as the base, not scanned: "
               + (" ".join(sorted(skipped)) or "none"), flush=True)
     summary, failed, incomplete = {}, False, False
+    fixes = security_fixes("patched")
     for service in names:
         try:
-            verdict = evaluate(service, audit(service, args), today)
+            verdict = evaluate(service, audit(service, args), today, fixes=fixes)
         except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError,
                 subprocess.SubprocessError) as error:
             print(f"{service}: INCOMPLETE ({type(error).__name__})", flush=True)

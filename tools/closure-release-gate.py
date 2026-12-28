@@ -56,15 +56,40 @@ def load_exceptions(path, today):
     return accepted, digest
 
 
-def judge_index(indexed, subject, exceptions, today):
+def proven_patched(directory, fixes):
+    """Closure findings that this audit's own store paths show to be fixed.
+
+    A fix names a package, its version, the advisories and the patched store paths.
+    It applies when the rewritten closure holds that version only as those paths.
+    """
+    summary, _ = audit["read_json"](directory / "summary.json")
+    if "rewrite" not in summary["closure"]:
+        return set()
+    # audited_findings has already replayed the rewrite against these records.
+    records, _ = audit["read_json"](directory / "closure.rewritten.paths.json")
+    proven = set()
+    for fix in fixes:
+        name = f"{text(fix['package'])}-{text(fix['version'])}"
+        held = {path for path in records
+                if Path(path).name[33:] == name or Path(path).name[33:].startswith(name + "-")}
+        if held and held <= set(fix["paths"]):
+            proven |= {(advisory, "nix", fix["package"], fix["version"]) for advisory in fix["advisories"]}
+    return proven
+
+
+def judge_index(indexed, subject, exceptions, today, patched=frozenset()):
     """Judge findings by scope, as finding_index returns them, against one exception file."""
     accepted, digest = load_exceptions(exceptions, today)
     public = audit["public_keys"]
     result, used = {}, set()
     for scope, findings in indexed.items():
-        unexcepted, excepted, expired = [], [], []
+        unexcepted, excepted, expired, fixed = [], [], [], []
         for key, (severity, _) in findings.items():
             if severity not in BLOCKING:
+                continue
+            # Only a closure's store paths are evidence, never an image archive's.
+            if scope == "closure" and key in patched:
+                fixed.append(key)
                 continue
             expires, reviewed = accepted.get((scope, key), (None, None))
             if expires is None:
@@ -79,6 +104,7 @@ def judge_index(indexed, subject, exceptions, today):
         result[scope] = {
             **audit["finding_totals"](findings.values()),
             "excepted": len(excepted),
+            "patched": public(fixed),
             "expired": public(expired),
             "unexceptedCount": len(unexcepted) + len(expired),
             "unexcepted": public(unexcepted),
@@ -90,7 +116,7 @@ def judge_index(indexed, subject, exceptions, today):
             "stale": stale, "scopes": result}
 
 
-def judge(directory, exceptions, today, closure_only=False):
+def judge(directory, exceptions, today, closure_only=False, fixes=()):
     _, indexed, _ = audit["audited_findings"](directory)
     require(set(indexed) == ({"closure"} if closure_only else set(SCOPES)))
     summary, _ = audit["read_json"](directory / "summary.json")
@@ -98,7 +124,7 @@ def judge(directory, exceptions, today, closure_only=False):
                "databaseArchiveSha256": summary["databaseArchiveSha256"]}
     if not closure_only:
         subject["archiveSha256"] = summary["archive"]["archiveSha256"]
-    return judge_index(indexed, subject, exceptions, today)
+    return judge_index(indexed, subject, exceptions, today, proven_patched(directory, fixes))
 
 
 def main(argv=None):
