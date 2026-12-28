@@ -2,7 +2,8 @@
 
 > **Note, 2026-12-28.** Re-pinned to website `dev` `36a4651` (Node 24.24.0, the platform
 > nixpkgs `nodejs_24`; one new CMS migration, `20261224_150132_menus`). The pins name the
-> archives its `dev` CI run built.
+> archives its `dev` CI run built. A rollback to a release built with Node 24.22.3 must pass
+> that Node through `nodePackages`; there is no fallback any more.
 
 > **Note, 2026-12-23.** Re-pinned to website `dev` `5a6ac00` (website PRs #36 and #37: `domutils` 4.1.2 clears four High findings; the release pin is Bun 1.4.5, the version the component dev shells provide, so the build needs no local override). Node 24.22.3 and the migrations are unchanged.
 

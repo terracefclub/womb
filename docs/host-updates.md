@@ -483,8 +483,8 @@ a switch failing only because `operator`'s user manager was stopping (READ, belo
 drill avoids it); the lock under two concurrent SSH sessions and the race of two
 first-ever runs on the lock file, and a symlinked signing key (unit tests only);
 Headscale clients through an update; a migration whose own failure leaves a change
-behind (the one release pair has one migration, which Payload runs in one
-transaction); a migration longer than the limit on real data. One release pair
+behind (in the release pair's run the first pending migration was the one that
+failed, and Payload runs each migration in its own transaction); a migration longer than the limit on real data. One release pair
 (`680ad56` to `dd1aef7`) and small synthetic data. The test nodes enable
 `switch-to-configuration` (the test framework turns it off for its nodes; an installed
 host keeps NixOS's default, on) and write the GRUB menu without installing it (the VM
@@ -606,14 +606,14 @@ pre-migration state. This run used synthetic data on the Linux builder.
 On the x86-64 Linux builder, use the kept pair for the current website pin, the
 matching TFC checkout and the kept `680ad56` pair recorded in
 `platform/production/deploy-previous-release.json`. The drill adopts the
-eleven-migration fixture first so it can exercise the roster-journal migration,
+eleven-migration fixture first so it can exercise the roster-journal and menus migrations,
 including failure and recovery with populated synthetic data.
 
 ```sh
 direnv exec . env BUILD_LOCK=$HOME/.falcon-heavy.lock ./platform/production-update-drill-check \
-  /protected/releases/terrace-web-5a6ac0063f7c9634ddf54201aee0ff491507f14d-linux-x64-gnu.tar.gz \
-  /protected/releases/terrace-cms-5a6ac0063f7c9634ddf54201aee0ff491507f14d-linux-x64-gnu.tar.gz \
-  /source/tfc-at-5a6ac0063f7c9634ddf54201aee0ff491507f14d \
+  /protected/releases/terrace-web-36a4651fcdc387d8503511070a067282a37de841-linux-x64-gnu.tar.gz \
+  /protected/releases/terrace-cms-36a4651fcdc387d8503511070a067282a37de841-linux-x64-gnu.tar.gz \
+  /source/tfc-at-36a4651fcdc387d8503511070a067282a37de841 \
   /protected/releases/terrace-web-680ad567f553449280664cafad2d200011b6abac-linux-x64-gnu.tar.gz \
   /protected/releases/terrace-cms-680ad567f553449280664cafad2d200011b6abac-linux-x64-gnu.tar.gz
 ```
@@ -1210,7 +1210,7 @@ after every activation or rollback (each starts them, step 7). **A reboot undoes
   the marker holds, so the old CMS **would start** on whatever the database now is.
   Do not run "restart after quiesce" either.
 - **What the command enforces, and what it leaves to you** (RAN IN VM, update drill
-  A1 to A3, one release pair whose new release adds one migration): when the ledger
+  A1 to A3, one release pair whose new release adds one migration; the current pin adds two, not yet rerun): when the ledger
   holds a migration the previous release lacks while the marker is still the old
   revision (H9: the migration committed, then the run was killed before writing the
   marker), every way back to the previous release (`rollback`, with or without

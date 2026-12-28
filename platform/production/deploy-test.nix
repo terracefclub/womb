@@ -1,6 +1,6 @@
 # VM proof of the opt-in deploy path (docs/host-updates.md, "Deploy path"): the production app role at the
 # PREVIOUS website release (680ad56) is adopted and populated; an operator guest standing in for the build
-# machine signs and copies a second system (the pinned release, one more CMS migration) as `operator`; the host
+# machine signs and copies a second system (the pinned release, two more CMS migrations) as `operator`; the host
 # refuses what it must; activation survives a dropped SSH session; a generation rollback before the migration
 # brings the old site back; the upgrade migration runs once on the populated data; a rollback after it leaves the
 # old CMS refusing to start. Synthetic `.invalid` names; every key (SSH, escrow, deploy signing) is made at build

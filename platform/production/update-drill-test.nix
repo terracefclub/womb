@@ -79,7 +79,7 @@
     };
   };
   variantFile = text: {environment.etc."terrace-drill-variant".text = text;};
-  # The pinned release (one more CMS migration than the previous one) at a new Womb revision.
+  # The pinned release (two more CMS migrations than the previous one) at a new Womb revision.
   nextRelease = womb: {
     terrace.website = {
       webPackage = lib.mkForce release.web;
@@ -699,7 +699,8 @@ in {
         sql("alter role terrace_cms reset synchronous_commit", "postgres")
         sql("select pg_reload_conf()", "postgres")
         app.wait_until_succeeds("test \"$(runuser -u postgres -- psql -XAt -d postgres -c " + shlex.quote("select count(*) from pg_stat_activity where usename = 'terrace_cms'") + ")\" = 0", timeout=120)
-        ok(ledger() == NEW_MIGRATIONS and marker() == OLD_PIN, f"A3 (H9): the ledger lists the new migration {ADDED}, the marker still the old revision")
+        # Payload commits each migration on its own, so only the first of the two is there.
+        ok(ledger() == OLD_MIGRATIONS + ADDED[:1] and marker() == OLD_PIN, f"A3 (H9): the ledger lists the first new migration of {ADDED}, the marker still the old revision")
         ok(sql("select to_regclass('public.roster_runs') is not null") == "t", "A3: the migration's tables exist")
         site_down("A3")
         status = app.succeed("terrace-production status")
@@ -747,7 +748,9 @@ in {
         app.succeed("systemctl start terrace-cms-sweep.timer")
         cms_serves("A4: after fixing forward")
         added = sorted(set(tables()) - set(tables_before))
-        ok(data() == before_upgrade and set(tables_before) <= set(tables()) and added == ["roster_run_items", "roster_runs"], f"A4: data unchanged; the migration added exactly its two tables: {added}")
+        expected = sorted(["roster_run_items", "roster_runs", "menus", "menus_items", "menus_items_children", "menus_items_children_subitems", "_menus_v",
+                           "_menus_v_version_items", "_menus_v_version_items_children", "_menus_v_version_items_children_subitems"])
+        ok(data() == before_upgrade and set(tables_before) <= set(tables()) and added == expected, f"A4: data unchanged; the migrations added exactly their tables: {added}")
         ok(app.succeed("systemctl list-units --state=failed --plain --no-legend").strip() == "", "A4: no failed unit")
 
     with subtest("stop owned guests"):
