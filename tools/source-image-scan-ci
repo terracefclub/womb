@@ -25,6 +25,14 @@ build() { nix build --impure -j 1 --cores 4 -f "$recipe" "$1" --out-link "$work/
 before=$(build beforeRewriteRoot)
 runtime=$(build runtimeRoot)
 image=$(build image)
+# The recipe's glibc carries the 2.44 stable fixes under the same version; the gate
+# accepts that only from the store paths in the audited closure.
+nix eval --impure --json -f "$recipe" libc --apply 'libc: [{
+  package = "glibc";
+  version = (builtins.parseDrvName libc.name).version;
+  advisories = ["CVE-2026-136270" "CVE-2026-146837" "CVE-2026-146838"];
+  paths = map (output: builtins.unsafeDiscardStringContext libc.${output}.outPath) libc.outputs;
+}]' >"$work/patched.json"
 status=0
 python3 -B "$root/tools/closure-sbom-audit.py" --tools "$(readlink -f "$work/scanner")" \
   --closure "$runtime" --before-rewrite-root "$before" \
@@ -32,4 +40,5 @@ python3 -B "$root/tools/closure-sbom-audit.py" --tools "$(readlink -f "$work/sca
   --db-archive "$work/db.tar.zst" --db-sha256 "$checksum" --output "$work/audit" || status=$?
 # 1 means the audit found something, which the gate below judges.
 [[ $status -le 1 ]] || exit "$status"
-exec python3 -B "$root/tools/closure-release-gate.py" --audit "$work/audit" --exceptions "$root/$exceptions"
+exec python3 -B "$root/tools/closure-release-gate.py" --audit "$work/audit" --exceptions "$root/$exceptions" \
+  --patched "$work/patched.json"
