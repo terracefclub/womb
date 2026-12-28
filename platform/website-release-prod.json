@@ -1,8 +1,8 @@
 {
-  "revision": "5a6ac0063f7c9634ddf54201aee0ff491507f14d",
-  "node": "24.22.3",
-  "web": "7be612c1fc60e23c7084c8f91081959165b7108b1be0c3181d022ba97a2176a7",
-  "cms": "8b3802498418d43329d2e7e28e1fd9a034ce3754d98194cbe0eb4d39eb5ce4f1",
+  "revision": "36a4651fcdc387d8503511070a067282a37de841",
+  "node": "24.24.0",
+  "web": "934709a1e7815dffe0e8c13769bb16bc9299580499d6e6111e3348eaf745376c",
+  "cms": "fb49c1072224c8dc53a12ffd455adac176be6989ad6158bcd057f4db78b2b709",
   "migrations": [
     "20261028_080047",
     "20261029_053207",
@@ -15,7 +15,8 @@
     "20261119_045216_mirrored_at",
     "20261119_052852_invitation_link",
     "20261119_063012_link_indexes",
-    "20261119_165021_roster_journal"
+    "20261119_165021_roster_journal",
+    "20261224_150132_menus"
   ],
   "identity": {
     "identity/tools/production-realm.ts": "91ff97ec6d0902e085a29cf3e96349ee7ef99c21eabffedc033543b67931603e",

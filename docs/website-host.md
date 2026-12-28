@@ -1,8 +1,9 @@
 # Optional native website host
 
-> **Note, 2026-12-26.** The website runtime stays on Node 24.22.3 through
-> [`website-node.nix`](../platform/website-node.nix) while the platform nixpkgs has
-> moved to a newer Node. Release the website on the platform Node, then remove it.
+> **Note, 2026-12-28.** Re-pinned to website `dev` `36a4651` (Node 24.24.0, the platform
+> nixpkgs `nodejs_24`; one new CMS migration, `20261224_150132_menus`). The pins name the
+> archives its `dev` CI run built. A rollback to a release built with Node 24.22.3 must pass
+> that Node through `nodePackages`; there is no fallback any more.
 
 > **Note, 2026-12-23.** Re-pinned to website `dev` `5a6ac00` (website PRs #36 and #37: `domutils` 4.1.2 clears four High findings; the release pin is Bun 1.4.5, the version the component dev shells provide, so the build needs no local override). Node 24.22.3 and the migrations are unchanged.
 
@@ -30,15 +31,14 @@ remain disabled in actual host profiles; CDN activation remains separate.
 ## Accepted inputs
 
 `platform/website-release.json` (staging; production has its own copy, [website environments](website-environments.md)) pins the exact secret-free Linux x86-64 glibc
-archives from TFC source `5a6ac0063f7c9634ddf54201aee0ff491507f14d` (website `dev`: the
-[semver and esbuild advisory fixes](https://github.com/terracefclub/tfc-website/pull/31),
-[Node 24.22.3](https://github.com/terracefclub/tfc-website/pull/33) and the synthetic import path).
+archives from TFC source `36a4651fcdc387d8503511070a067282a37de841` (website `dev`,
+[Node 24.24.0](https://github.com/terracefclub/tfc-website/pull/46)).
 `website-release.nix` checks the raw archive SHA256, source/runtime manifest and
 every packaged file hash before producing immutable Nix packages. The archive hash
 must match before that archive is copied into the Nix store. It uses local retained
 archives, not expiring CI links. The website archives are not byte-reproducible
 (two builds of one commit differ in build-ID files and chunk names), so the pin is
-one kept build: keep those exact files; a rebuild of the same commit will not match. Node24.22.3 (from [`website-node.nix`](../platform/website-node.nix)) is required; Bun,
+one kept build: keep those exact files; a rebuild of the same commit will not match. Node 24.24.0 (the platform `nodejs_24`) is required; Bun,
 package installation, source and builds are absent from runtime services.
 
 Retain the web/CMS pair, manifests and checksum index independently of expiring
@@ -67,8 +67,8 @@ Preserve the archive hashes alongside the test evidence.
 
 Import `platform/website.nix` or `nixosModules.website`. A reviewed host can
 construct `release = import ./platform/website-release.nix { inherit pkgs;
-webArchive = "/protected/releases/terrace-web-5a6ac0063f7c9634ddf54201aee0ff491507f14d-linux-x64-gnu.tar.gz";
-cmsArchive = "/protected/releases/terrace-cms-5a6ac0063f7c9634ddf54201aee0ff491507f14d-linux-x64-gnu.tar.gz"; };`
+webArchive = "/protected/releases/terrace-web-36a4651fcdc387d8503511070a067282a37de841-linux-x64-gnu.tar.gz";
+cmsArchive = "/protected/releases/terrace-cms-36a4651fcdc387d8503511070a067282a37de841-linux-x64-gnu.tar.gz"; };`
 and set `terrace.website.webPackage = release.web`, `cmsPackage = release.cms`,
 `revision = release.revision` and `enable = true`. This is an integration
 example, not an enabled host configuration.
@@ -455,8 +455,8 @@ On the x86-64 Linux builder, under the shared queue:
 
 ```sh
 BUILD_LOCK=/path/to/shared-heavy.lock platform/website-check \
-  /protected/releases/terrace-web-5a6ac0063f7c9634ddf54201aee0ff491507f14d-linux-x64-gnu.tar.gz \
-  /protected/releases/terrace-cms-5a6ac0063f7c9634ddf54201aee0ff491507f14d-linux-x64-gnu.tar.gz
+  /protected/releases/terrace-web-36a4651fcdc387d8503511070a067282a37de841-linux-x64-gnu.tar.gz \
+  /protected/releases/terrace-cms-36a4651fcdc387d8503511070a067282a37de841-linux-x64-gnu.tar.gz
 ```
 
 This separate check accepts local hash-pinned artifacts so ordinary flake

@@ -182,7 +182,7 @@ Critical and High findings at womb `5c46b4e`, from `tools/service-scan-ci` with
 the 2026-12-22 Grype database. "Fixable" counts those with a listed fixed
 version. None of them was fixed by a change here; each has an exception. Those
 for fixes still on their way (OpenSSL 3.5.10, unbound 1.26.3, two glibc 2.44
-patches) expire on 2027-01-12. The website Node runtime row was rescanned on
+patches) were dated 2027-01-12; they have since been patched and removed. The website Node runtime row was rescanned on
 2026-12-23, after it moved from its own pin to the platform nixpkgs.
 Windmill and Documenso are tracked by their own audits. The table is from that
 date; [what is left now](vulnerability-exceptions.md) is shorter.

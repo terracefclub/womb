@@ -5,7 +5,6 @@
   ...
 }: let
   cfg = config.terrace.website;
-  websiteNode = import ./website-node.nix {inherit (pkgs.stdenv.hostPlatform) system;};
   pin = builtins.fromJSON (builtins.readFile ./website-release.json);
   maintenance = builtins.fromJSON (builtins.readFile ./maintenance.json);
   cmsUser = "terrace_cms";
@@ -245,12 +244,8 @@ in {
     };
     nodePackage = lib.mkOption {
       type = lib.types.package;
-      # A release names its exact Node: the platform's, or the one kept for releases built before it moved.
-      default =
-        if pkgs.nodejs_24.version == cfg.nodeVersion
-        then pkgs.nodejs_24
-        else websiteNode.nodejs;
-      defaultText = lib.literalExpression "pkgs.nodejs_24 when the release names its version, else (import ./website-node.nix {inherit system;}).nodejs";
+      default = pkgs.nodejs_24;
+      defaultText = lib.literalExpression "pkgs.nodejs_24";
       description = "Exact Node runtime required by the accepted bundles.";
     };
     nodeVersion = lib.mkOption {
@@ -380,9 +375,6 @@ in {
   };
   config = lib.mkIf cfg.enable {
     system.terraceSecurityFixes.enable = true;
-    # The system-wide rewrite covers the platform's libraries. The website runtime has its own nixpkgs, and takes the
-    # patched SQLite from the same recipe.
-    system.replaceDependencies.replacements = (import ./security-fixes {inherit (websiteNode) pkgs;}).sqliteReplacements;
     assertions = [
       {
         assertion = pkgs.stdenv.hostPlatform.system == "x86_64-linux" && lib.getVersion cfg.nodePackage == cfg.nodeVersion;
