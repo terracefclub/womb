@@ -85,7 +85,7 @@
       webPackage = lib.mkForce release.web;
       cmsPackage = lib.mkForce release.cms;
       revision = lib.mkForce release.revision;
-      nodePackage = lib.mkForce (import ../website-node.nix {inherit (pkgs.stdenv.hostPlatform) system;}).nodejs;
+      nodePackage = lib.mkForce pkgs.nodejs_24;
       nodeVersion = lib.mkForce release.node;
     };
     terrace.production.app.releaseMigrations = lib.mkForce release.migrations;

@@ -169,7 +169,7 @@
             revision = lib.mkForce next.revision;
           }
           // lib.optionalAttrs olderNode {
-            nodePackage = lib.mkForce (import ../../platform/website-node.nix {inherit (pkgs.stdenv.hostPlatform) system;}).nodejs;
+            nodePackage = lib.mkForce pkgs.nodejs_24;
             nodeVersion = lib.mkForce (builtins.fromJSON (builtins.readFile ../../platform/website-release.json)).node;
           };
         terrace.production.app.releaseMigrations = lib.mkForce next.migrations;

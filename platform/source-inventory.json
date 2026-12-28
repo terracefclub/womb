@@ -87,7 +87,7 @@
       },
       "bindings": {
         "platform/website.nix": [
-          "else websiteNode.nodejs;",
+          "default = pkgs.nodejs_24;",
           "lib.getVersion cfg.nodePackage == cfg.nodeVersion"
         ]
       },
