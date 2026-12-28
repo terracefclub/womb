@@ -657,7 +657,8 @@ in {
           app.succeed(f"kill -ABRT {pid}")
           app.wait_until_succeeds(f"test \"$(systemctl show terrace-cms.service -p NRestarts --value)\" -gt {restarts} && now=$(systemctl show terrace-cms.service -p MainPID --value) && test \"$now\" != 0 && test \"$now\" != {pid} && systemctl is-active terrace-cms.service", timeout=240)
           ok(True, "the CMS was aborted and restarted")
-          ok(app.succeed("cat /proc/sys/kernel/core_pattern").strip() == "|${pkgs.coreutils}/bin/false", "kernel core pattern discards dumps")
+          # platform/security-fixes rewrites the running system, so only the package name is fixed.
+          ok(re.fullmatch(r"\|/nix/store/[a-z0-9]{32}-${pkgs.coreutils.name}/bin/false", app.succeed("cat /proc/sys/kernel/core_pattern").strip()) is not None, "kernel core pattern discards dumps")
           ok(app.succeed("find /var/lib/systemd/coredump -type f 2>/dev/null | wc -l").strip() == "0", "no systemd-coredump file")
           ok(app.succeed("find / -xdev -newer /run/terrace-core-marker -type f \\( -name core -o -name 'core.*' \\) 2>/dev/null | wc -l").strip() == "0", "no core file on the root disk")
           ok(app.succeed("journalctl --namespace='*' -o export --no-pager 2>/dev/null | grep -ac '^SYSLOG_IDENTIFIER=systemd-coredump$' || true").strip() == "0", "no coredump journal entry")

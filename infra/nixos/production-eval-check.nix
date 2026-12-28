@@ -837,6 +837,11 @@
           extra = null;
         }) "Default production Nix trust changed: ${builtins.toJSON (nixTrust (app {}))}")
       (lib.assertMsg (nixTrust (relayAs "rehearsal" {}) == nixTrust (app {})) "Default relay Nix trust differs")
+      # A release with another web vault does not change production's; only a rehearsal may bring one.
+      (lib.assertMsg (let
+        vault = other: (app ({pkgs, ...}: {terrace.vaultwarden.release = import ../../platform/vaultwarden/release.nix {inherit pkgs;} // {migrations = 61;} // lib.optionalAttrs other {webvault = pkgs.hello;};})).config.services.vaultwarden.webVaultPackage.drvPath;
+      in
+        vault true == vault false) "Production took a release's own web vault")
       # With a deploy key it is added, and nothing else changes.
       (lib.assertMsg (nixTrust appWithKey
         == {

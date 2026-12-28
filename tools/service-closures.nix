@@ -32,12 +32,16 @@
     then drv: drv
     else (import ../platform/security-fixes {inherit pkgs;}).patch;
 in {
-  inherit (pkgs) keycloak nginx openssh restic;
+  keycloak = fixed pkgs.keycloak;
+  nginx = fixed pkgs.nginx;
+  openssh = fixed pkgs.openssh;
+  restic = fixed pkgs.restic;
   tailscale = fixed pkgs.tailscale;
+  # Deployed K3s is cut off from the rewrite (platform/security-fixes/module.nix).
   k3s =
     if beforeRewrite
     then pkgs.k3s
-    else fixed (import ../platform/security-fixes {inherit pkgs;}).k3s;
+    else (import ../platform/security-fixes {inherit pkgs;}).k3s;
   podman = fixed pkgs.podman;
   postgresql = fixed pkgs.postgresql_18;
   # The website runtime has its own nixpkgs pin, patched from that revision.
@@ -47,7 +51,7 @@ in {
     if beforeRewrite
     then website.nodejs
     else (import ../platform/security-fixes {inherit (website) pkgs;}).patch website.nodejs;
-  headscale = import ../platform/headscale-package.nix {inherit pkgs;};
+  headscale = fixed (import ../platform/headscale-package.nix {inherit pkgs;});
   vaultwarden = fixed vaultwarden.server;
   webvault = import ../platform/vaultwarden/web-source.nix;
   # The package the unit runs, with the configured components' dependencies.
@@ -59,5 +63,5 @@ in {
   ffmpeg-go2rtc = fixed (dirOf (dirOf demos.go2rtc.settings.ffmpeg.bin));
   frigate = fixed demos.frigate.package;
   go2rtc = fixed demos.go2rtc.package;
-  sops-install-secrets = platform.inputs.sops-nix.packages.${system}.sops-install-secrets;
+  sops-install-secrets = fixed platform.inputs.sops-nix.packages.${system}.sops-install-secrets;
 }

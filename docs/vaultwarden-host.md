@@ -2,10 +2,9 @@
 
 This increment prepares a narrowly pinned native PostgreSQL binary and the
 matching web vault, [built from source](vaultwarden-source-webvault.md). No runtime module or actual profile is enabled.
-The source pin follows the official Nixpkgs1.37.5 recipe at
-[`224e5a3d`](https://github.com/NixOS/nixpkgs/blob/224e5a3d70c79442a94d16352f55fb28f0025744/pkgs/by-name/va/vaultwarden/package.nix),
-with explicit source/vendor hashes. No dependency
-or image build runs on a developer's Mac.
+The server is `pkgs.vaultwarden` (1.38.0, PostgreSQL backend) from the platform
+lock; `release.nix` stops evaluation if the lock packages another version than
+`release.json` names. No dependency or image build runs on a developer's Mac.
 
 Run the Linux artifact check under the shared builder lock:
 
@@ -19,6 +18,10 @@ inside the build sandbox with an empty environment, disabled dotenv and an
 absent saved-config path. It does not start a service, create accounts, connect
 to PostgreSQL or deliver mail. The output must identify the pinned server and
 web-vault versions.
+
+1.38.0 adds 13 PostgreSQL migrations to the 48 of 1.37.5, and refuses a login
+without a `Bitwarden-Client-Version` header. `platform/check vaultwarden-upgrade`
+upgrades from 1.37.5 and rolls back from the pre-upgrade dump.
 
 The November5 Linux proof at source `66f5df8` passed with `Vaultwarden 1.37.5`
 and `Web-Vault 2026.10.1`; the native build also passed all38 upstream tests.
@@ -90,7 +93,7 @@ systemctl start vaultwarden.service
 systemctl start terrace-vaultwarden-bootstrap.service
 ```
 
-The native binary [runs embedded Diesel migrations before HTTP startup](https://github.com/dani-garcia/vaultwarden/blob/1.37.5/src/db/mod.rs).
+The native binary [runs embedded Diesel migrations before HTTP startup](https://github.com/dani-garcia/vaultwarden/blob/1.38.0/src/db/mod.rs).
 There is no invented migration-only or skip flag: the explicit unit runs the
 original binary on its separate loopback port, checks every expected migration
 version and generated RSA key, stops its exact systemd-owned private migration-server unit and verifies zero
@@ -198,7 +201,7 @@ API denial, an unapproved identity, a previously valid/unexpired revoked session
 fresh disabled-account denial, and re-enabled-user decryption of retained data.
 It preserves all native runtime policy, checks signatures through the actual
 server/API, and uses JWT expiry parsing only to exclude expiration as a false
-revocation result. The pinned upstream [SSO browser tests](https://github.com/dani-garcia/vaultwarden/blob/1.37.5/playwright/tests/setups/sso.ts)
+revocation result. The pinned upstream [SSO browser tests](https://github.com/dani-garcia/vaultwarden/blob/1.38.0/playwright/tests/setups/sso.ts)
 provide the UI entry contract; identity credentials and vault master passwords
 are separate. Browser traffic to other hosts is denied; no real provider is used.
 The synthetic enrollment explicitly deselects the optional external password-breach
@@ -211,9 +214,9 @@ tour. Item creation selects the native Login type through the pinned client pick
 
 The reproducible Vaultwarden client sets `access.token.lifespan=600`; the shared
 realm's website/CMS lifetime remains60 seconds. With native IdP session coupling
-enabled, [Vaultwarden1.37.5](https://github.com/dani-garcia/vaultwarden/blob/1.37.5/src/sso.rs)
+enabled, [Vaultwarden1.38.0](https://github.com/dani-garcia/vaultwarden/blob/1.38.0/src/sso.rs)
 carries the IdP expiry into its own token, while its web client refresh window is
-[five minutes](https://github.com/dani-garcia/vaultwarden/blob/1.37.5/src/auth.rs).
+[five minutes](https://github.com/dani-garcia/vaultwarden/blob/1.38.0/src/auth.rs).
 The browser requires a real refresh token and more than300 seconds remaining,
 native profile200, expected email/UUID and token-subject equality. Failure
 evidence retains only bounded lifetime/status numbers and equality booleans.

@@ -123,7 +123,7 @@ def newest_snapshot():
 
 
 def backup():
-    app.succeed("systemctl start terrace-backup.service", timeout=900)
+    app.succeed("systemctl start terrace-backup.service || { journalctl -u terrace-backup.service -n 30 --no-pager -o cat; exit 1; }", timeout=900)
     return newest_snapshot()
 
 
@@ -191,7 +191,8 @@ def busy():
         while time.monotonic() < pause and work_ended("load") is None:
             time.sleep(5)
     assert work_ended("load") == 0, "the visitors' program failed"
-    load = json.loads(operator.succeed("tail -n 1 /root/load.log"))
+    # Not simply the last line: the device's tunnels write there too when they close.
+    load = json.loads(operator.succeed("grep '^{' /root/load.log | tail -n 1"))
     load |= {"minutes": LOAD_MINUTES, "backups": backups, "browserRounds": {}}
     for name in WORK:
         deadline = time.monotonic() + 600

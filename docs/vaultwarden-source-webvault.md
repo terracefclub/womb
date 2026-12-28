@@ -2,10 +2,11 @@
 
 The Vaultwarden runtime serves the web vault built from source:
 `pkgs.vaultwarden.webvault` from pinned Nixpkgs revision
-`23bf3288d87fd6d46b0f2ef6e7050b770839f5d6` (version `2026.10.1+0`), with its
+`cdaea047fcab9e534ffff5011e32872ec500665d` (version `2026.11.5+0`, the one
+Vaultwarden 1.38.0 ships), with its
 pinned npm dependencies. [`web-source.nix`](../platform/vaultwarden/web-source.nix)
-is the only place that uses the newer revision; the server and the hosts keep the
-platform lock. The version must match `webvaultVersion` in
+pins its own revision, so a lock update does not move the client; the server comes
+from the platform lock. The version must match `webvaultVersion` in
 `platform/vaultwarden/release.json`.
 
 ```sh
@@ -16,8 +17,7 @@ nix build --impure --no-link --print-out-paths -f platform/vaultwarden/web-sourc
 moves the npm packages with published advisories to fixed releases, in
 `package.json` and `package-lock.json` only: node-forge 1.4.5, PapaParse 5.7.2,
 multer 2.5.0, Angular 21.2.25, vite 7.3.8, ws 7.5.14 and 8.23.0, parse5 8.1.1
-and probe-image-size 7.5.0. Upstream 2026.11.5 still locks vulnerable node-forge
-and PapaParse releases. Drop each change when upstream's lockfile has it.
+and probe-image-size 7.5.0. Drop each change when upstream's lockfile has it.
 
 The functional check (`platform/vaultwarden-functional-check TFC_SOURCE`) compares
 the `index.html` served over CA-verified HTTPS with the built package, then runs

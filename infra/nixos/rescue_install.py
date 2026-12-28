@@ -32,7 +32,10 @@ NIX_STORE = "/nix/store/irfrbndi76zhkvqsfhmsn4a99iafck29-nix-2.35.2/bin/nix-stor
 NIX_SERVE = "/run/terrace-rescue-nix-serve"
 TARGET_COPY_SECONDS = {"app": 1800, "relay": 720}
 STORE_SERVE_SECONDS = {role: str(seconds + 10) for role, seconds in TARGET_COPY_SECONDS.items()}
-STORE_SERVE_GUARD = 'case "$1" in ' + "|".join(STORE_SERVE_SECONDS.values()) + ") ;; *) exit 1;; esac"
+# The app with every application, over a home connection (--large-system).
+LARGE_COPY_SECONDS = 3900
+STORE_SERVE_GUARD = ('case "$1" in ' + "|".join([*STORE_SERVE_SECONDS.values(), str(LARGE_COPY_SECONDS + 10)])
+                     + ") ;; *) exit 1;; esac")
 MAX_FACTS = 65536
 DISK = re.compile(r"/dev/(?:sd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme[0-9]+n[0-9]+)")
 BY_ID = re.compile(r"/dev/disk/by-id/[A-Za-z0-9][A-Za-z0-9_.:+-]{0,220}")
@@ -608,12 +611,13 @@ def remaining(directory, binding, limit):
     return seconds
 
 
-def install(directory, phase, role, approved, archive):
+def install(directory, phase, role, approved, archive, large=False):
     with install_stage("authority"):
         require(not reviewed_probe_mode(directory, phase), "console probe cannot write a disk")
         ram = reviewed_bootstrap(directory, phase, role) is not None
         prefix = f"{phase}-{role}"
-        target_seconds = TARGET_COPY_SECONDS[role]
+        target_seconds = LARGE_COPY_SECONDS if large else TARGET_COPY_SECONDS[role]
+        serve_seconds = str(target_seconds + 10)
         require(re.fullmatch(r"/[A-Za-z0-9/_.-]+", str(directory)), "unsupported SSH state path")
         binding, key, options, ssh = authority(directory, phase, role, ram=ram)
     with install_stage("disk-receipt"):
@@ -640,7 +644,7 @@ def install(directory, phase, role, approved, archive):
                 "Rescue disk identity changed")
     with install_stage("store-service"):
         if ram:
-            remote(ssh, remaining(directory, binding, 20), RAM_SERVE, STORE_SERVE_SECONDS[role])
+            remote(ssh, remaining(directory, binding, 20), RAM_SERVE, serve_seconds)
         else:
             require(archive is not None, "Rescue Nix archive is required")
             descriptor = os.open(archive, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -650,7 +654,7 @@ def install(directory, phase, role, approved, archive):
                         and hashlib.file_digest(source, "sha256").hexdigest() == NIX_SHA,
                         "Rescue Nix archive rejected")
                 source.seek(0)
-                remote(ssh, remaining(directory, binding, 120), BOOTSTRAP, STORE_SERVE_SECONDS[role], stdin=source)
+                remote(ssh, remaining(directory, binding, 120), BOOTSTRAP, serve_seconds, stdin=source)
     with install_stage("store-copy"):
         copy_store(binding, options, remaining(directory, binding, 240), [plan["disko"], plan["installer"]])
     with install_stage("recheck"):
@@ -689,6 +693,7 @@ def build_parser():
     action.add_argument("--inspect-disk")
     action.add_argument("--install-approved-sha")
     parser.add_argument("--bootstrap-archive", type=Path)
+    parser.add_argument("--large-system", action="store_true", help="allow 65 minutes to copy the system")
     return parser
 
 
@@ -700,7 +705,8 @@ def main():
             inspect(directory, args.phase, args.role, args.inspect_disk)
             message = "Pinned Rescue host and whole-disk probe recorded privately."
         else:
-            install(directory, args.phase, args.role, args.install_approved_sha, args.bootstrap_archive)
+            install(directory, args.phase, args.role, args.install_approved_sha, args.bootstrap_archive,
+                    large=args.large_system)
             message = "Reviewed NixOS installed to the verified disk. Reboot is separate."
     except InstallFailed as failure:
         print(failure.report(), file=sys.stderr)

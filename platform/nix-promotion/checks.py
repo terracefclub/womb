@@ -200,7 +200,7 @@ def vaultwarden(browser, service, identity, account, label):
     status, _, body = browser.form(origin + '/identity/connect/token', {
         'grant_type': 'authorization_code', 'client_id': 'web', 'code': answer['code'][0], 'code_verifier': verifier,
         'redirect_uri': redirect, 'scope': 'api offline_access', 'deviceType': '9', 'deviceIdentifier': str(DEVICE),
-        'deviceName': 'promotion-check'})
+        'deviceName': 'promotion-check'}, {'Bitwarden-Client-Version': '2026.11.5'})
     require(status == 200, 'Vaultwarden gave the test account no session')
     bearer = {'Authorization': 'Bearer ' + json.loads(body)['access_token']}
     # Vaultwarden only ever sees ciphertext. This has the right shape and no key.

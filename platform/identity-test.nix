@@ -91,6 +91,9 @@ in {
         identity.wait_until_succeeds("curl --fail --silent --max-time 5 http://127.0.0.1:9000/health/ready | jq -e '.status == \"UP\"' >/dev/null", timeout=120)
         identity.succeed("systemctl reset-failed terrace-identity-health.service && systemctl start terrace-identity-health.service")
     ready()
+    # platform/security-fixes: PID 1 and the shell run the patched glibc.
+    identity.succeed("grep -q ${(import ./security-fixes {inherit pkgs;}).libraries.glibc}/lib/libc.so.6 /proc/1/maps")
+    identity.succeed("ldd /run/current-system/sw/bin/bash | grep -q ${(import ./security-fixes {inherit pkgs;}).libraries.glibc}/lib/libc.so.6")
     health = json.loads(identity.succeed("curl --fail --silent --max-time 5 http://127.0.0.1:9000/health/ready"))
     assert any("database" in check["name"].lower() for check in health["checks"])
     identity.wait_for_unit("terrace-identity-health.timer")

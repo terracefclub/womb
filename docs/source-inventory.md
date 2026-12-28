@@ -16,8 +16,8 @@ referenced release JSON. The inventory does not repeat version values.
   the local source recipe documented in [Headscale updates](headscale-update.md).
   Keycloak is
   currently packaged from upstream Java bytecode.
-- `source-recipe` identifies the Vaultwarden server's pinned source and Cargo
-  dependency recipe.
+- `source-recipe` identifies a pinned source and Cargo dependency recipe, as for
+  Windmill.
 - `nixpkgs-pinned` identifies the Vaultwarden web vault, built from source from
   the separate Nixpkgs revision in `platform/vaultwarden/web-source.nix`.
 - `upstream-image` identifies pinned upstream binaries.

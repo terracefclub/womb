@@ -197,6 +197,32 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(self.result(child)[0], 143)
         self.assertFalse(self.record.exists())
 
+    def test_without_room_the_lock_goes_back_and_nothing_starts(self):
+        self.fake("open(os.environ['RECORD'],'w').write('started')\n")
+        meminfo = self.root / "meminfo"
+        meminfo.write_text("MemAvailable: 1024 kB\n")
+        room = {"CHECK_ROOM": "8 session 60", "CHECK_ROOM_PAUSE": "0.5", "HEAVY_ROOM_NOW": "1200",
+                "HEAVY_ROOM_MEMINFO": str(meminfo), "HEAVY_ROOM_CGROUPS": str(self.root)}
+        code, _, err = self.result(self.start(**room))
+        self.assertEqual(code, 75)
+        self.assertIn("no room on the builder", err)
+        self.assertFalse(self.record.exists())
+        child = self.start(**room, BUILD_LOCK_TIMEOUT="30")
+        time.sleep(1)
+        deadline = time.monotonic() + 5  # another check gets the lock between two looks
+        while time.monotonic() < deadline:
+            try:
+                self.unlocked()
+                break
+            except BlockingIOError:
+                time.sleep(0.02)
+        else:
+            self.fail("the lock was never free")
+        meminfo.write_text(f"MemAvailable: {40 * 1024 ** 2} kB\n")
+        self.assertEqual(self.result(child)[0], 0)
+        self.assertTrue(self.record.exists())
+        self.assertEqual(self.result(self.start(CHECK_ROOM="8 session"))[0], 2)
+
     def test_arriving_blocking_waiters_cannot_starve_the_runner(self):
         self.fake("open(os.environ['RECORD'],'w').write('started')\n")
         self.assertEqual(self.holder(0.5).stdout.readline(), "held\n")

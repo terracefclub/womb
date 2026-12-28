@@ -4,8 +4,8 @@ let
     type = "github";
     owner = "NixOS";
     repo = "nixpkgs";
-    rev = "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6";
-    narHash = "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=";
+    rev = "cdaea047fcab9e534ffff5011e32872ec500665d";
+    narHash = "sha256-2rvXFYkA23euPm2t5DRYd3QPDFRqZ29gRciOCJCUpuU=";
   };
   pkgs = import nixpkgs {
     system = "x86_64-linux";
@@ -25,7 +25,7 @@ let
     inherit src;
     name = "terrace-vaultwarden-webvault-${source.version}-npm-deps";
     fetcherVersion = 2;
-    hash = "sha256-awUu7yTHFvTjlPHPEkcNxxoqmBQAtNZifSFd8wwXznE=";
+    hash = "sha256-YbukeiWTiPKr1yK6l0fmJYy61qxQqhEuIFPk/u3G8cc=";
   };
 in
   assert source.version == pin.webvaultVersion + "+0";

@@ -37,11 +37,11 @@ class RescueInstallTest(unittest.TestCase):
         for script in (rescue.BOOTSTRAP, rescue.RAM_SERVE):
             prefix, end, _ = script.partition("esac")
             self.assertTrue(end)
-            for value in ("730", "1810", "430", "720", "0", "1811", "730 ", "730; true", ""):
+            for value in ("730", "1810", "3910", "3900", "430", "720", "0", "1811", "730 ", "730; true", ""):
                 with self.subTest(value=value, ram=script == rescue.RAM_SERVE):
                     result = subprocess.run(["bash", "-c", prefix + end, "fixture", value],
                                             timeout=3, capture_output=True, check=False)
-                    self.assertEqual(result.returncode, 0 if value in ("730", "1810") else 1)
+                    self.assertEqual(result.returncode, 0 if value in ("730", "1810", "3910") else 1)
 
     def write(self, name, data):
         path = self.directory / name
@@ -869,7 +869,8 @@ umount() { test "$2" = "$scratch"; printf '%s\\n' "$2"; }
                                                                   "relay": {"nonceSha256": "e" * 64}}})
         self.assertEqual(rescue.reviewed_bootstrap(self.directory, "original", "relay"), (RUN, "e" * 64))
 
-    def run_install(self, *, step_failure=None, recheck_binding=None):
+    def run_install(self, *, step_failure=None, recheck_binding=None, large=False):
+        self.budgets = []
         binding = {"run": RUN, "phase": "original", "role": "relay", "serverId": 22, "ipv4": "1.1.1.22",
                    "expires": 9000}
         disk = {"device": "/dev/sda", "bootId": "b", "canonical": "/dev/sda", "majorMinor": "8:0", "size": 1}
@@ -883,6 +884,8 @@ umount() { test "$2" = "$scratch"; printf '%s\\n' "$2"; }
 
         def remote(ssh, seconds, script, *args, stdin=None, capture=False):
             calls.append({rescue.PROBE: "probe", rescue.RAM_SERVE: "store-service"}[script])
+            if script == rescue.RAM_SERVE:
+                self.budgets += args
             return b"probe"
 
         def checked_process(argv, seconds, capture=False, **kwargs):
@@ -900,6 +903,8 @@ umount() { test "$2" = "$scratch"; printf '%s\\n' "$2"; }
 
         def copy_store(binding, options, seconds, paths, *, target=False):
             calls.append(("target-copy" if target else "store-copy", tuple(paths)))
+            if target:
+                self.budgets.append(seconds)
 
         def write_private(path, value):
             calls.append(path.name)
@@ -925,7 +930,7 @@ umount() { test "$2" = "$scratch"; printf '%s\\n' "$2"; }
             self.addCleanup(item.stop)
         failure = None
         try:
-            rescue.install(self.directory, "original", "relay", "a" * 64, None)
+            rescue.install(self.directory, "original", "relay", "a" * 64, None, large=large)
         except rescue.InstallFailed as error:
             failure = (error.label, error.line)
         for item in patches:
@@ -941,6 +946,9 @@ umount() { test "$2" = "$scratch"; printf '%s\\n' "$2"; }
             "authority", "probe", "original-relay-install-dispatched.json",
             "format", ("target-copy", ("/nix/store/system",)), "finish", "original-relay-installed.json",
         ])
+        self.assertEqual(self.budgets, ["730", 720])
+        self.assertIsNone(self.run_install(large=True)[1])
+        self.assertEqual(self.budgets, ["3910", 3900])
         # A failed FORMAT keeps its line and stops before any later stage or receipt.
         calls, failure = self.run_install(step_failure="format")
         self.assertEqual(failure, ("format", 7))
