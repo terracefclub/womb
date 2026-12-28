@@ -3,8 +3,8 @@
 # (docs/production-demo.md, "On a rented server"). Every use of `run` needs its own approval by the owner.
 #
 #   export BUILD_LOCK=/path/to/shared.lock
-#   platform/production-demo-server check RELEASE_DIRECTORY TFC_SOURCE DEBIAN_IMAGE EVIDENCE_DIRECTORY
-#   platform/production-demo-server plan RELEASE_DIRECTORY TFC_SOURCE TOKEN_FILE ADDRESS BASELINE [LOCATION]
+#   platform/production-demo-server check RELEASE_DIRECTORY TFC_SOURCE DEBIAN_IMAGE EVIDENCE_DIRECTORY [SERVER_TYPE]
+#   platform/production-demo-server plan RELEASE_DIRECTORY TFC_SOURCE TOKEN_FILE ADDRESS BASELINE [LOCATION [SERVER_TYPE]]
 #   platform/production-demo-server run RUN_DIRECTORY PLAN_DIGEST
 #   platform/production-demo-server discard RUN_DIRECTORY
 #
@@ -18,9 +18,10 @@
 # RELEASE_DIRECTORY holds the website and CMS archives of platform/website-release.json. TOKEN_FILE holds the provider's
 # API token (copied by file, never read here). ADDRESS is this machine's public IPv4, the only one the server's firewall
 # admits. BASELINE is what the provider account holds now, for example servers=1,primary_ips=2,ssh_keys=1. LOCATION is
-# nbg1 (default), hel1 or fsn1. LEASE_ROOT (default ~/work/terrace-rehearsal/leases) keeps the run directories.
+# nbg1 (default), hel1 or fsn1. SERVER_TYPE is cx53 (default), cpx62 or ccx33; the approval must name it.
+# LEASE_ROOT (default ~/work/terrace-rehearsal/leases) keeps the run directories.
 set -euo pipefail
-usage() { sed -n 2,24p "$0" >&2; exit 2; }
+usage() { sed -n 2,23p "$0" >&2; exit 2; }
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'Run it on the x86_64 Linux builder.' >&2; exit 1; }
 for tool in git jq flock; do command -v "$tool" >/dev/null || { echo "$tool is not installed." >&2; exit 1; }; done
 umask 077
@@ -50,7 +51,8 @@ if [[ $action == run || $action == discard ]]; then
   jq -n --argjson exit "$code" --slurpfile closed <(cat "$directory/lease-closed.json" 2>/dev/null || echo null) \
     --slurpfile audit <(cat "$directory/driver/final-audit.json" 2>/dev/null || echo null) \
     --slurpfile steps <(cat "$directory"/host-evidence/receipts/*.json 2>/dev/null || true) \
-    '{schema: 1, kind: "production-demonstration", target: "rented-server", passed: ($exit == 0 and $audit[0].pass == true), exit: $exit,
+    --slurpfile plan <(cat "$directory/lease-plan.json" 2>/dev/null || echo null) \
+    '{schema: 1, kind: "production-demonstration", target: "rented-server", serverType: $plan[0].inputs.serverType, location: $plan[0].inputs.location, passed: ($exit == 0 and $audit[0].pass == true), exit: $exit,
       teardown: {closed: ($closed[0] != null), inventoryEqual: ($audit[0].inventoryEqual // false), absent: ($audit[0].absence // false)},
       steps: ($steps | sort_by(.started) | map({step, title, status, seconds})),
       measured: ($steps | map(select(.step == "A3" or .step == "A4") | {(.step): .observations.measured}) | add)}' >"$directory/receipt.json"
@@ -65,13 +67,14 @@ release=$(realpath "$1") tfc_source=$(realpath "$2") file=$(realpath "$3")
 repository=$(cd "$(dirname "$0")/.." && pwd)
 [[ -z $(git -C "$repository" status --porcelain) ]] || { echo 'Run it from a clean checkout.' >&2; exit 1; }
 if [[ $action == check ]]; then
-  [[ $# == 4 && ! -e $4 ]] || usage
+  [[ ( $# == 4 || $# == 5 ) && ! -e $4 ]] || usage
   # An address of the documentation network and an empty account: nothing is asked of a provider.
-  evidence=$(realpath -m "$4") address=192.0.2.1 baseline='' location=nbg1
+  evidence=$(realpath -m "$4") address=192.0.2.1 baseline='' location=nbg1 type=${5:-cx53}
 else
-  [[ $# == 5 || $# == 6 ]] || usage
-  address=$4 baseline=$5 location=${6:-nbg1}
+  [[ $# -ge 5 && $# -le 7 ]] || usage
+  address=$4 baseline=$5 location=${6:-nbg1} type=${7:-cx53}
 fi
+[[ $location =~ ^(nbg1|hel1|fsn1)$ && $type =~ ^(cx53|cpx62|ccx33)$ ]] || usage
 revision=$(git -C "$repository" rev-parse HEAD)
 run=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 directory=$root/$run stage=$root/$run-source tools=$root/$run-tools
@@ -118,7 +121,7 @@ fi
 driver=$stage/infra/cloud/rehearsal_lease_driver.py
 "$python" -B "$driver" stage-project --run-directory "$directory" --source "$stage" --bun "$(store bun)/bin/bun" >&2
 system=/run/current-system/sw/bin
-printf '%s\n' "$python" -E -s -B "$driver" --run-directory "$directory" --source "$stage" --python "$python" --applications --location "$location" \
+printf '%s\n' "$python" -E -s -B "$driver" --run-directory "$directory" --source "$stage" --python "$python" --applications --location "$location" --server-type "$type" \
   --revision "$revision" --source-manifest-sha256 "$("$python" -B "$driver" manifest "$stage")" \
   --kexec-archive "$archive" --kexec-archive-sha256 "$(sha256sum "$archive" | cut -d' ' -f1)" --ssh-cidr "$address/32" \
   --unit-path "$(store pulumi)/bin:$(store language)/bin:$(store node)/bin" --expect-baseline "$baseline" \
@@ -139,5 +142,6 @@ fi
 install -d -m 0700 "$evidence"
 "${command[0]}" "${command[@]:1:4}" plan "${command[@]:5}" --start "$(date -u -d tomorrow +%F)T06:00" >"$evidence/plan.txt"
 grep -c '^  \[pass\]' "$evidence/plan.txt" | sed 's/$/ plan checks passed; nothing was asked of a provider/'
-APPLICATIONS=1 SKIP_EVAL_CHECK="" "$repository/infra/nixos/lease-host-vm-run.sh" "demo-check-${run:0:8}" "$evidence/server" "$tfc_source" "$release" - "$file" "$(shuf -i 20000-29999 -n 1)"
+disk=$(jq -er ".inputs.serverDiskGb | numbers" "$directory/lease-plan.json")
+DISK_GB=$disk APPLICATIONS=1 SKIP_EVAL_CHECK="" "$repository/infra/nixos/lease-host-vm-run.sh" "demo-check-${run:0:8}" "$evidence/server" "$tfc_source" "$release" - "$file" "$(shuf -i 20000-29999 -n 1)"
 echo "check passed; evidence in $evidence"

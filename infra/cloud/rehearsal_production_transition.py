@@ -32,7 +32,7 @@ ORIGINAL_FIELDS = {"run", "phase", "sshKeyId", "firewallId", "image", "location"
                    "bootstrapOperatorPublicKey", "bootstrapProofs"}
 ED25519_WIRE_PREFIX = bytes.fromhex("0000000b7373682d6564323535313900000020")
 # The staged creator accepts these same x86_64 types and EU locations in budget.ts.
-INITIAL_SERVER_TYPES = ("cx23", "cx33", "cx43", "cx53", "cpx12", "cpx22", "cpx32", "cpx42")
+INITIAL_SERVER_TYPES = ("cx23", "cx33", "cx43", "cx53", "cpx12", "cpx22", "cpx32", "cpx42", "cpx62", "ccx33")
 INITIAL_LOCATIONS = ("fsn1", "nbg1", "hel1")
 
 

@@ -47,6 +47,7 @@ class Server(unittest.TestCase):
         for path in [directory, Path(f"{directory}-source"), Path(f"{directory}-tools")]:
             path.mkdir()
         (directory / "provider-token").write_text("placeholder")
+        (directory / "lease-plan.json").write_text(json.dumps({"inputs": {"serverType": "cpx62", "location": "nbg1"}}))
         Path(f"{directory}.arguments").write_text("\n".join([sys.executable, "-E", "-s", "-B", str(self.root / "driver.py"), ending, str(directory)]) + "\n")
         return directory
 
@@ -60,6 +61,7 @@ class Server(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         receipt = json.loads((directory / "receipt.json").read_text())
         self.assertEqual((receipt["passed"], receipt["teardown"], receipt["measured"]), (True, {"closed": True, "inventoryEqual": True, "absent": True}, {"A3": {"usedMiB": 7}}))
+        self.assertEqual((receipt["serverType"], receipt["location"]), ("cpx62", "nbg1"))
         for arguments in [("run", directory, "d" * 64), ("discard", directory)]:
             self.assertEqual(self.call(*arguments).returncode, 1)
         self.assertEqual(json.loads((directory / "receipt.json").read_text()), receipt)
@@ -76,6 +78,20 @@ class Server(unittest.TestCase):
             self.assertEqual((result.returncode, (directory / "receipt.json").exists()), (2, False))
         self.assertEqual(self.call("discard", directory).returncode, 0)
         self.assertEqual(list(self.leases.iterdir()), [])
+
+    def test_a_type_or_place_outside_the_list_is_refused_before_any_build(self):
+        file = self.root / "driver.py"
+        for extra in [("nbg1", "cpx42"), ("ash",), ("nbg1\n--revision", "cx53"), ("nbg1", "cx53\nx"), ("nbg1", "cx53", "more")]:
+            environment = {"PATH": f"{self.root}/bin:{os.environ['PATH']}", "HOME": str(self.root), "LEASE_ROOT": str(self.leases), "BUILD_LOCK": str(file)}
+            repository = self.root / "repository"
+            (repository / "platform").mkdir(parents=True, exist_ok=True)
+            subprocess.run(["git", "init", "-q", str(repository)], check=True)
+            copy = repository / "platform/production-demo-server"
+            copy.write_bytes(SCRIPT.read_bytes())
+            (repository / ".gitignore").write_text("*\n")
+            result = subprocess.run(["bash", str(copy), "plan", str(self.root), str(self.root), str(file), "192.0.2.1", "", *extra],
+                                    env=environment, capture_output=True, text=True, timeout=60)
+            self.assertEqual((result.returncode, list(self.leases.iterdir())), (2, []), result.stderr)
 
     def test_a_plan_that_was_cut_off_can_only_be_discarded(self):
         directory = self.planned()
