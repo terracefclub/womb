@@ -119,9 +119,13 @@ in rec {
       propagatedBuildInputs = patchedParts;
     });
   in
-    patch rebuilt
-    // {inherit (base) pname version meta passthru;}
-    // base.passthru;
+    # Lazy: the module system inspects a definition to find its priority, and the
+    # rewrite reads build results, which an evaluation-only check cannot make.
+    lib.lazyDerivation {
+      derivation = patch rebuilt;
+      inherit (base) meta;
+      passthru = base.passthru // {inherit (base) pname version name;};
+    };
   libraries = {inherit glibc speex cjson libsndfile sqlite;};
   # Advisories that the graft fixes under an unchanged version, which a scanner
   # cannot see. The closure gate (tools/closure-release-gate.py) drops them only
