@@ -55,7 +55,7 @@ kernel and the file system take).
 | | Measured peak | Required | Why more than the peak |
 | --- | --- | --- | --- |
 | Memory | 4.2 GiB | 18 GiB | Every service has a ceiling and all ceilings together must leave 25 percent free ([profile](production-profile.md#decisions-waiting-on-the-owner), item 4) |
-| Disk | 22.6 GiB: 5.1 GiB first system, 4.5 GiB container images, the rest the second system, data and logs | 40 GiB | Data grows, and each release kept side by side adds about 1.5 GiB and its container images |
+| Disk | 22.7 GiB: 5.1 GiB first system, 4.5 GiB container images, the rest the second system, data and logs | 40 GiB | Data grows, and each release kept side by side adds about 1.5 GiB and its container images |
 
 The whole demonstration last passed on 2026-12-27 at revision `629a080` (32 steps, 108 minutes with the wait for the builder). It
 updated Documenso 2.21.0 to 2.21.1, Windmill 1.914.0 to 1.917.0 and Vaultwarden 1.37.5 to 1.38.0, and went back. Its 30 minutes of
@@ -63,7 +63,7 @@ load were 288,530 requests by 40 visitors (none failed, 95 percent answered with
 succeeded), 69 rounds of a person at work in an application, and four backups. No process was ended for lack of memory and no
 service used more than 41 percent of its ceiling. Largest: Keycloak 0.7 GiB, Documenso 0.6 GiB, PostgreSQL and the Windmill worker
 0.4 GiB each. The memory peak leaves out file caches, which the system gives up when a program needs the space. The table shows the
-highest of the runs of 2026-12-26 and 2026-12-27; the last one used 4.0 GiB of memory and 17.7 GiB of disk.
+highest of the runs of 2026-12-26 and 2026-12-27; the last one used 4.0 GiB of memory and 22.7 GiB of disk, first system included.
 
 So 18 GiB and 40 GiB hold with room to spare. The memory ceilings could be lowered later, after longer use, to fit a 16 GB server.
 
