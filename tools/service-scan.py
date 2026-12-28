@@ -39,6 +39,7 @@ UNVERSIONED = {
 # What decides how a closure is built or judged, beyond the closure's own inputs.
 # A difference in any of these scans every service.
 SHARED_INPUTS = (".github/workflows/services.yml", "platform/flake.lock", "platform/security-fixes",
+                 "platform/glibc-244.nix",
                  "tools/closure-release-gate.py", "tools/closure-sbom-audit.py", "tools/closure-scanner.nix",
                  "tools/nix-runtime-closure", "tools/service-closures.nix", "tools/service-scan-ci",
                  "tools/service-scan.py", "tools/webvault-audit.py")
