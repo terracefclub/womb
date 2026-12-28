@@ -70,7 +70,7 @@ So 18 GiB and 40 GiB hold with room to spare. The memory ceilings could be lower
 ## What it does not show
 
 - Real mail, payments, DNS, public certificates or members. Mail goes to a local mailbox.
-- A real provider's network, disks or firewall, or many days of use.
+- Many days of use. The provider's network, disk and firewall are only in the runs [on a rented server](#on-a-rented-server).
 - Alerts. Monitoring stays off until the club chooses where alerts go.
 
 ## On a rented server
@@ -113,11 +113,30 @@ The [lease driver](cloud-rehearsal.md#production-lease-driver-lease-6) sets the 
 always deletes the server, address, firewall and key, reads their absence three times and compares the account with the
 baseline. `RUN_DIRECTORY/receipt.json` records the steps, the measurement and that comparison. Keys and generated secrets are deleted with it.
 
-What ran (2026-12-27, revision `629a080`, on the builder, synthetic data, no provider): `check` passed. All 13 steps ran on the virtual machine in 40
-minutes with 10 minutes of load, through the lease driver's own command line and environment (only its port, load and evidence path
-differ). The machine had 8 GiB and was shown as 18 GiB until adoption. Nothing of the run remained. The rehearsals found three
-faults that would each have failed a paid run: no backup before the applications' first release step, and two in reading results.
+### What ran
 
-That check ran before the update was added to the rented server's run. Not covered there: the destroyed server and the disk search for
-secrets, which the run on virtual machines covers. **Not run on a real provider yet.** The CX class has never been used here, so whether it starts the way the installer needs
-(UEFI, one disk at `/dev/sda`) is unknown; the run checks that before it installs and otherwise deletes the server and stops.
+On 2026-12-28, on a CPX62 (16 threads, 32 GB of memory, 640 GB disk) in Nuremberg, with synthetic data. **No run has passed all 14
+steps on a rented server yet.** Both runs below stopped early; after each, the server was deleted and the account equalled its
+baseline. Together they cost about $1.
+
+| Run | Revision | Passed | Why it stopped |
+| --- | --- | --- | --- |
+| 1 | `f335838` | 7 of 14 | The Documenso signing page, 163 ms per round trip away, ignored the test's first click. The test now repeats it until it works. |
+| 2 | `4e1487f` | 10 of 14 | A process outside the run held 10.8 GB of the builder's 12 GiB limit for this user, so the test browser stood still until its time limit. The server was not at fault. |
+
+| Shown on the rented server | Result |
+| --- | --- |
+| Installation | Real UEFI boot, the whole 640 GB disk used, 5.6 GB copied and installed in 14 minutes (about 54 Mbit/s) |
+| Sign-in and use | Website, CMS, Documenso (a document signed and sealed), Windmill (workflows run) and Vaultwarden, each in a browser |
+| Backup | First backup, checked in full from its copy off the server |
+| Update | Signed; the switch took 42 seconds; all three databases migrated, no checked record changed, every application used again |
+| 30 minutes of load | 95,780 requests by 40 visitors, 858 large scripts, 88 rounds of a person at work, four backups; none failed. 95 percent answered within 0.79 seconds. Memory 4.6 GiB, disk 18.3 GiB, no service above 44 percent of its ceiling |
+| Way back | The older releases refused the newer databases; the backup from before the update was restored; the website and its sign-in passed |
+
+Not shown on a rented server: the applications used after the way back, the restart, and use after it. All 14 steps, those
+included, passed on the virtual machine on the same day (`4e1487f`, 160 ms away). The destroyed server and the disk search for secrets are covered
+only by the run on virtual machines. The CX class has never been used here.
+
+In run 2 the driver's first clean-up also failed, after it had deleted the server; `resume-teardown`
+([how](cloud-rehearsal.md)) finished it two minutes later. The cause was not found; the builder had been short of memory until just before.
+**Before a run, make sure nothing else on the builder is using this user's memory:** `platform/heavy-room` looks once and cannot keep it free.
