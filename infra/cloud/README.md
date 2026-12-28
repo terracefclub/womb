@@ -2,7 +2,7 @@
 
 This Pulumi project declares exactly four resources in the **dedicated
 Terrace Hetzner Cloud project**: one SSH public key, one inbound-SSH-only
-firewall, and two protected EU x86_64 shared-vCPU servers, each with a primary
+firewall, and two protected EU x86_64 servers, each with a primary
 IPv4 and Hetzner image backups by default: a small Headscale/DERP **relay**
 (`cx23`, `hel1`) and a heavier single-node **application** host (`cx43`,
 `nbg1`). The reviewed plan, its arithmetic and the sources are in
