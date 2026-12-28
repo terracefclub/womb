@@ -86,60 +86,6 @@
       "expires": "2027-02-05"
     },
     {
-      "advisory": "CVE-2026-136270",
-      "packageType": "nix",
-      "package": "glibc",
-      "version": "2.44-94",
-      "severity": "HIGH",
-      "scopes": [
-        "closure"
-      ],
-      "reason": "Fixed by the stable patch series applied to this glibc; OUTPUT_CHARSET ignored in AT_SECURE programs. The scanner matches the unchanged store name.",
-      "evidence": [
-        "platform/glibc-244.nix",
-        "https://github.com/NixOS/nixpkgs/blob/d80fb7ed7a1846797248a23168a35dc472b31089/pkgs/development/libraries/glibc/2.44-master.patch",
-        "https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=advisories/GLIBC-SA-2026-0033",
-        "docs/documenso-source.md#release-gate-exceptions"
-      ],
-      "expires": "2027-02-05"
-    },
-    {
-      "advisory": "CVE-2026-146837",
-      "packageType": "nix",
-      "package": "glibc",
-      "version": "2.44-94",
-      "severity": "HIGH",
-      "scopes": [
-        "closure"
-      ],
-      "reason": "Fixed by the stable patch series applied to this glibc; catopen path traversal fix for bug 35137. The scanner matches the unchanged store name.",
-      "evidence": [
-        "platform/glibc-244.nix",
-        "https://github.com/NixOS/nixpkgs/blob/d80fb7ed7a1846797248a23168a35dc472b31089/pkgs/development/libraries/glibc/2.44-master.patch",
-        "https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=advisories/GLIBC-SA-2026-0035",
-        "docs/documenso-source.md#release-gate-exceptions"
-      ],
-      "expires": "2027-02-05"
-    },
-    {
-      "advisory": "CVE-2026-146838",
-      "packageType": "nix",
-      "package": "glibc",
-      "version": "2.44-94",
-      "severity": "HIGH",
-      "scopes": [
-        "closure"
-      ],
-      "reason": "Fixed by the stable patch series applied to this glibc; CP1255 and CP1258 mb_cur_max fix for bug 35092. The scanner matches the unchanged store name.",
-      "evidence": [
-        "platform/glibc-244.nix",
-        "https://github.com/NixOS/nixpkgs/blob/d80fb7ed7a1846797248a23168a35dc472b31089/pkgs/development/libraries/glibc/2.44-master.patch",
-        "https://sourceware.org/git/?p=glibc.git;a=blob_plain;f=advisories/GLIBC-SA-2026-0036",
-        "docs/documenso-source.md#release-gate-exceptions"
-      ],
-      "expires": "2027-02-05"
-    },
-    {
       "advisory": "GHSA-hpcx-3pw8-g3j2",
       "packageType": "rust-crate",
       "package": "telemetry",

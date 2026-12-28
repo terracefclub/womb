@@ -132,9 +132,11 @@ def main(argv=None):
     parser.add_argument("--audit", type=Path, required=True)
     parser.add_argument("--exceptions", type=Path, required=True)
     parser.add_argument("--closure-only", action="store_true", help="the audit has no image archive")
+    parser.add_argument("--patched", type=Path, help="patched builds whose store paths prove their advisories fixed")
     args = parser.parse_args(argv)
     try:
-        verdict = judge(args.audit, args.exceptions, datetime.now(timezone.utc).date(), args.closure_only)
+        fixes = audit["read_json"](args.patched)[0] if args.patched else []
+        verdict = judge(args.audit, args.exceptions, datetime.now(timezone.utc).date(), args.closure_only, fixes)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         print("Release gate incomplete; check the audit receipts and the exception file.", file=sys.stderr)
         return 2
