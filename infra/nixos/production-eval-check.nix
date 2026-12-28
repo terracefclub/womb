@@ -518,7 +518,8 @@
   fullLease =
     (leaseWith {
       applications = true;
-      inherit demonstration;
+      # Without appModules' images: they come from the stand-ins below.
+      inherit extraModules demonstration;
     }).systems;
   # Stand-ins for the images, as in appModules; Vaultwarden's releases are the real ones.
   demonstration = let
@@ -922,6 +923,8 @@
         && target.sftp.port == leaseInputs.backupPort
         && target.repository == "sftp:tr-app-w-bbbbbbbb@127.0.0.1:repository/app"
         && cfg.environment.etc."terrace/backup/primary-known-hosts".text == "[127.0.0.1]:22433 ${operatorKey}\n") "Paired app install release, backup or safety contract differs")
+    ]
+    [
       # A lease of the full profile, for a demonstration on a rented server.
       (lib.assertMsg (violations "app" fullLease.v0 == [] && violations "app" fullLease.update == [] && fullLease.v0.config.terrace.production.app.applications.enable) "Full lease host violations: ${toString (violations "app" fullLease.v0 ++ violations "app" fullLease.update)}")
       # It starts with the previous release of each application and updates to the current one.
