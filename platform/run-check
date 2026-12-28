@@ -79,6 +79,9 @@ def interrupt(signum, _frame):
     raise Interrupted(signum)
 
 
+ROOM_PAUSE = float(os.environ.get("CHECK_ROOM_PAUSE", "60"))
+
+
 def held_by_ancestor(fd):
     """True when a parent already holds this lock (a `flock` wrapper on the same file)."""
     inode = str(os.fstat(fd).st_ino)
@@ -130,6 +133,11 @@ def main():
     lock_path = os.environ.get("BUILD_LOCK", "")
     if not os.path.isabs(lock_path):
         raise ValueError()
+    # Optional: what the build needs from the shared builder, as heavy-room's arguments. Asked again after every wait
+    # for the lock; without room the lock goes back to other checks for a minute.
+    room = os.environ.get("CHECK_ROOM", "").split()
+    if room and len(room) != 3:
+        raise ValueError()
     # Optional GC root for a result that runs after this build (the full rehearsal
     # driver): a new link in an existing private directory owned by this user.
     out_link = os.environ.get("CHECK_OUT_LINK", "")
@@ -155,13 +163,32 @@ def main():
             print("Terrace check lock is already held by a parent process; do not wrap the check in flock "
                   "on its BUILD_LOCK.", file=sys.stderr)
             return 75
-        try:
-            acquire(fd, lock_seconds)
-        except Interrupted as stopped:
-            if stopped.args[0] != signal.SIGALRM:
-                return 128 + stopped.args[0]
-            print("Terrace check lock wait expired; no build started.", file=sys.stderr)
-            return 75
+        waited_until = time.monotonic() + lock_seconds
+        while True:
+            try:
+                acquire(fd, max(1, waited_until - time.monotonic()))
+            except Interrupted as stopped:
+                if stopped.args[0] != signal.SIGALRM:
+                    return 128 + stopped.args[0]
+                print("Terrace check lock wait expired; no build started.", file=sys.stderr)
+                return 75
+            if not room or cancelled:
+                break
+            asked = subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "heavy-room"), "--once", *room],
+                                   stdin=subprocess.DEVNULL, check=False).returncode
+            if asked != 75:
+                if asked:
+                    raise ValueError()
+                break
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            if time.monotonic() >= waited_until:
+                print("Terrace check found no room on the builder; no build started.", file=sys.stderr)
+                return 75
+            pause = time.monotonic() + ROOM_PAUSE
+            while time.monotonic() < pause and not cancelled:
+                time.sleep(0.1)
+            if cancelled:
+                return 128 + cancelled
         if cancelled:
             return 128 + cancelled
         command = ["nix", "build", *arguments, "--timeout", str(build_seconds),

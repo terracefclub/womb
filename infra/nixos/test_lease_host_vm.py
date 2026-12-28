@@ -17,23 +17,33 @@ provider's server does. The fixture then takes the lease's own path, with the sa
 
 Only the provider binding, the bootstrap review and the store copy's address are substituted (as in
 test_stock_kexec_native.py). The guest is stopped when the fixture ends, also after a failure, and verified gone.
+With --device (infra/nixos/lease-device.nix) it rehearses a demonstration of the full profile instead
+(docs/production-demo.md, "On a rented server"): the applications' steps, no update variants.
+
+The host steps run with the command and the whole environment the lease driver gives them.
 docs/cloud-rehearsal.md, "VM rehearsal of the host steps", says how to rerun it and what it cannot show.
 """
 
 import argparse
 import base64
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
 import secrets
+import shlex
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from unittest.mock import patch
 
 import lease_host_steps as steps
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cloud"))
+import rehearsal_lease_driver as lease_driver
 import lease_install_plan as plan
 import rescue_install as install
 import stock_kexec
@@ -43,6 +53,7 @@ PHASE, ROLE = "original", "app"
 PREFIX = f"{PHASE}-{ROLE}"
 CONTEXT = (native.FIXTURE_RUN, PHASE, ROLE)
 ALIAS = "terrace-lease-host-fixture"
+ADOPTED = "/var/lib/terrace-production/adopted"
 HERE = Path(__file__).resolve().parent
 
 
@@ -74,7 +85,8 @@ def prepare_and_build(args, run, evidence, facts):
     logged([sys.executable, "-B", str(HERE / "lease_host_steps.py"), "prepare", str(run),
             "--terrace-secrets", args.terrace_secrets, "--openssl", args.openssl, "--ssh-keygen", args.ssh_keygen,
             "--web-archive", args.web_archive, "--cms-archive", args.cms_archive,
-            "--previous-web-archive", args.previous_web_archive, "--previous-cms-archive", args.previous_cms_archive,
+            *(["--device", args.device] if args.device else
+              ["--previous-web-archive", args.previous_web_archive, "--previous-cms-archive", args.previous_cms_archive]),
             "--tfc-source", args.tfc_source, "--womb-revision", revision], evidence / "prepare.log", 600)
     outputs = {}
     for name in ("install", "variants"):
@@ -95,6 +107,13 @@ def prepare_and_build(args, run, evidence, facts):
     return run / "gcroot-install", run / "gcroot-variants", install_outputs
 
 
+def operator_ssh(args, run):
+    return ["ssh", "-F", "/dev/null", "-i", str(run / steps.OPERATOR_KEY), "-o", "IdentitiesOnly=yes",
+            "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={run / steps.KNOWN_HOSTS}",
+            "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HostKeyAlgorithms=ssh-ed25519", "-o", "ConnectTimeout=10",
+            "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3", "-p", str(args.port), "operator@127.0.0.1"]
+
+
 def boot_installed(args, run, process, qmp, facts):
     """The provider's reboot into the disk: a reset; then the installed system must answer the pinned operator key."""
     with native.qmp_commands(qmp) as ask:
@@ -103,10 +122,7 @@ def boot_installed(args, run, process, qmp, facts):
     install.require(subprocess.run([sys.executable, "-B", str(HERE / "lease_host_steps.py"), "pin", str(run),
                                     "--address", "127.0.0.1", "--port", str(args.port)],
                                    stdout=subprocess.DEVNULL, check=False).returncode == 0, "pin refused")
-    ssh = ["ssh", "-F", "/dev/null", "-i", str(run / steps.OPERATOR_KEY), "-o", "IdentitiesOnly=yes",
-           "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={run / steps.KNOWN_HOSTS}",
-           "-o", "GlobalKnownHostsFile=/dev/null", "-o", "HostKeyAlgorithms=ssh-ed25519", "-o", "ConnectTimeout=10",
-           "-p", str(args.port), "operator@127.0.0.1"]
+    ssh = operator_ssh(args, run)
     native.await_fact(process, 600, lambda: install.remote(ssh, 20, "true"))
     facts["installedBootSeconds"] = round(time.monotonic() - start)
     # Read-only: the firmware used the removable loader path (no variable names this disk).
@@ -117,16 +133,62 @@ def boot_installed(args, run, process, qmp, facts):
                     "installed system did not boot from the fallback loader")
 
 
+@contextmanager
+def caches_returned(ssh, declared_mib):
+    """Drop the guest's clean file caches above 2 GiB while the host steps run; its balloon then hands the memory back.
+
+    The builder is shared and limits what one user's processes may hold together, so the guest is also smaller than the
+    rented server. `terrace-production adopt` rightly refuses that: until it is done, /proc/meminfo names `declared_mib`
+    (this guest only; `platform/production-demo` proves the real size and its refusal is tested in platform/production).
+    By default only free blocks of 2 MiB go back, and dropped caches leave smaller ones: blocks of 32 KiB (order 3) do.
+    """
+    small = (f"if ! test -e {ADOPTED}; then test -e /run/lease-meminfo || "
+             f"{{ sed 's/^MemTotal:.*/MemTotal: {declared_mib * 1024} kB/' /proc/meminfo >/run/lease-meminfo; "
+             "mount --bind /run/lease-meminfo /proc/meminfo; }; "
+             f"until test -e {ADOPTED}; do sleep 1; done; umount -l /proc/meminfo; fi; ")
+    loop = (small + "echo 3 >/sys/module/page_reporting/parameters/page_reporting_order; while sleep 5; do files=0; "
+            "while read -r name size _; do case $name in Cached:) ((files += size));; Shmem:) ((files -= size));; esac; "
+            "done </proc/meminfo; ((files <= 2097152)) || echo 1 >/proc/sys/vm/drop_caches; done")
+    command = [*ssh, "sudo -n bash -c " + shlex.quote(loop)]
+    done = threading.Event()
+    sessions = []
+
+    def keep():
+        while not done.is_set():  # the host restarts once
+            sessions.append(subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                             stderr=subprocess.DEVNULL))
+            sessions[-1].wait()
+            done.wait(15)
+    keeper = threading.Thread(target=keep, daemon=True)
+    keeper.start()
+    try:
+        yield
+    finally:
+        done.set()
+        for session in sessions:
+            if session.poll() is None:
+                session.terminate()
+        keeper.join(timeout=30)
+
+
 def run_driver(args, run, variants, evidence, facts):
-    argv = [sys.executable, "-B", str(HERE / "lease_host_steps.py"), "run", str(run), "--address", "127.0.0.1",
-            "--port", str(args.port), "--evidence", str(evidence / "driver"), "--variants", str(variants),
-            "--rclone", args.rclone, "--restic", args.restic, "--sops", args.sops,
-            "--terrace-secrets", args.terrace_secrets]
+    cfg = lease_driver.Config(run_directory=run, source=args.checkout, variants=variants, rclone=args.rclone,
+                              restic=args.restic, sops=args.sops, terrace_secrets=args.terrace_secrets,
+                              nix=args.nix, child_path=args.child_path, applications=bool(args.device))
+    step = lease_driver.run_steps(cfg)[-1]
+    install.require(step.host, "the lease driver's last step is the host steps")
+    argv = [part.format(address="127.0.0.1") for part in step.command]
+    argv[argv.index("--evidence") + 1] = str(evidence / "driver")
+    argv += ["--port", str(args.port)]
+    if args.device:
+        argv += ["--load-minutes", str(args.load_minutes)]
     if args.steps:
         argv += ["--steps", args.steps]
+    facts["driverEnvironment"] = sorted(cfg.child_env())
     start = time.monotonic()
     with open(evidence / "driver.out", "wb") as out:
-        driver = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+        driver = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                  env=cfg.child_env(), cwd=run)
         try:
             code = driver.wait()
         except BaseException:
@@ -147,6 +209,16 @@ def exercise(args, run, evidence, facts):
     nonce = secrets.token_hex(32)
     native.private_text(run / f"{PREFIX}-bootstrap-nonce", nonce + "\n")
     bootstrap_public = native.key(run / steps.BOOTSTRAP_KEY)
+    # Checked before the builds too (lease-host-vm-run.sh); they take minutes.
+    # A few looks: the builds that just ended still count in the one-minute memory pressure.
+    room = [str(args.checkout / "platform/heavy-room"), "--once", "10", "session",
+            str(65 + args.load_minutes) if args.device else "135"]
+    for look in range(6):
+        time.sleep(60 if look else 0)
+        code = subprocess.run(room, stdin=subprocess.DEVNULL, check=False).returncode
+        if code != 75:
+            break
+    install.require(code == 0, "the builder has no room")
     seed = run / "seed.img"
     native.render_seed(args, run, seed, nonce, bootstrap_public, prefix=PREFIX, context=CONTEXT)
     overlay = run / "guest.qcow2"
@@ -168,7 +240,8 @@ def exercise(args, run, evidence, facts):
     qmp = Path(monitor) / "qmp.sock"
     try:
         with native.guest(args, overlay, seed, serial, facts, qmp, run / "efi-vars.fd",
-                          memory_mib=args.memory_mib, cpus=args.cpus) as process, \
+                          memory_mib=args.memory_mib, cpus=args.cpus,
+                          extra=["-device", "virtio-balloon-pci,free-page-reporting=on"]) as process, \
                 patch.object(install, "bootstrap_authority", side_effect=lambda *_a: (stock_binding, public, options, ssh)), \
                 patch.object(install, "remaining", side_effect=lambda _d, _b, limit: limit):
             stage("proof")
@@ -208,7 +281,7 @@ def exercise(args, run, evidence, facts):
                 start = time.monotonic()
                 with patch.object(install, "copy_store", side_effect=loopback_copy):
                     try:
-                        install.install(run, PHASE, ROLE, approved, None)
+                        install.install(run, PHASE, ROLE, approved, None, large=bool(args.device))
                     except install.InstallFailed as failure:
                         facts["installFailure"] = {"label": failure.label, "line": failure.line, "status": failure.status}
                         raise
@@ -220,7 +293,9 @@ def exercise(args, run, evidence, facts):
             stage("installed-boot")
             boot_installed(args, run, process, qmp, facts)
             stage("host-steps")
-            code = run_driver(args, run, variants_out, evidence, facts)
+            facts["declaredMiBShownUntilAdoption"] = steps.DECLARED_MIB if args.device else 15360
+            with caches_returned(operator_ssh(args, run), facts["declaredMiBShownUntilAdoption"]):
+                code = run_driver(args, run, variants_out, evidence, facts)
             install.require(code == 0, f"host steps driver exit {code}")
             stage("complete")
     finally:
@@ -248,13 +323,19 @@ def main():
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument("--archive-sha256", required=True)
     parser.add_argument("--port", type=int, required=True)
-    parser.add_argument("--memory-mib", type=int, default=16384, help="the CPX42's 16 GB")
+    parser.add_argument("--memory-mib", type=int, default=8192, help="less than the rented server has (caches_returned)")
     parser.add_argument("--cpus", type=int, default=8, help="the CPX42's 8 vCPUs")
     parser.add_argument("--steps", help="development: pass a step selection to the driver")
     for tool in ("qemu", "qemu-img", "mkfs-vfat", "mcopy", "ovmf-code", "ovmf-vars", "openssl", "ssh-keygen",
-                 "terrace-secrets", "rclone", "restic", "sops", "web-archive", "cms-archive", "previous-web-archive",
-                 "previous-cms-archive", "tfc-source"):
+                 "terrace-secrets", "rclone", "restic", "sops", "web-archive", "cms-archive", "tfc-source"):
         parser.add_argument("--" + tool, required=True)
+    parser.add_argument("--previous-web-archive", help="required without --device")
+    parser.add_argument("--previous-cms-archive", help="required without --device")
+    parser.add_argument("--device", help="rehearse a demonstration of the full profile with this device")
+    parser.add_argument("--load-minutes", type=int, default=30)
+    parser.add_argument("--nix", default="/run/current-system/sw/bin/nix")
+    parser.add_argument("--child-path", default="/run/wrappers/bin:/run/current-system/sw/bin",
+                        help="the whole PATH of the host steps, as the lease driver's option of this name")
     args = parser.parse_args()
     facts = {"stage": "inputs", "memoryMiB": args.memory_mib, "cpus": args.cpus}
     code = 1

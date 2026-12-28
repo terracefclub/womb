@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# The demonstration of the full production profile on one rented server that exists only for the run
+# (docs/production-demo.md, "On a rented server"). Every use of `run` needs its own approval by the owner.
+#
+#   export BUILD_LOCK=/path/to/shared.lock
+#   platform/production-demo-server check RELEASE_DIRECTORY TFC_SOURCE DEBIAN_IMAGE EVIDENCE_DIRECTORY
+#   platform/production-demo-server plan RELEASE_DIRECTORY TFC_SOURCE TOKEN_FILE ADDRESS BASELINE [LOCATION]
+#   platform/production-demo-server run RUN_DIRECTORY PLAN_DIGEST
+#   platform/production-demo-server discard RUN_DIRECTORY
+#
+# check  rents nothing and contacts no provider: the whole plan with a placeholder token, then the lease's own install
+#        and steps against a virtual machine, with the command and environment that `run` would use
+# plan   builds everything the lease needs and prints the plan with the exact `run` command; rents nothing
+# run    rents the server, runs the demonstration, deletes everything, compares the provider's inventory with BASELINE,
+#        and writes RUN_DIRECTORY/receipt.json
+# discard  deletes a planned run that was not approved or not started, with its keys and its copy of the token
+#
+# RELEASE_DIRECTORY holds the website and CMS archives of platform/website-release.json. TOKEN_FILE holds the provider's
+# API token (copied by file, never read here). ADDRESS is this machine's public IPv4, the only one the server's firewall
+# admits. BASELINE is what the provider account holds now, for example servers=1,primary_ips=2,ssh_keys=1. LOCATION is
+# nbg1 (default), hel1 or fsn1. LEASE_ROOT (default ~/work/terrace-rehearsal/leases) keeps the run directories.
+set -euo pipefail
+usage() { sed -n 2,24p "$0" >&2; exit 2; }
+[[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'Run it on the x86_64 Linux builder.' >&2; exit 1; }
+for tool in git jq flock; do command -v "$tool" >/dev/null || { echo "$tool is not installed." >&2; exit 1; }; done
+umask 077
+[[ $# -ge 1 ]] || usage
+action=$1
+shift
+root=$(realpath -m "${LEASE_ROOT:-$HOME/work/terrace-rehearsal/leases}")
+
+drop() { rm -rf -- "$directory" "$directory-source" "$directory-tools" "$directory.arguments" "$directory-plan.txt" "$directory.open"; }
+
+if [[ $action == run || $action == discard ]]; then
+  [[ $# == $([[ $action == run ]] && echo 2 || echo 1) && -d $1 ]] || usage
+  directory=$(realpath "$1")
+  [[ $directory =~ ^"$root"/[0-9a-f]{32}$ ]] || { echo "Not a run directory under $root." >&2; exit 1; }
+  [[ -f $directory.arguments ]] || usage
+  exec 9<"$directory.arguments"
+  flock -n 9 || { echo "This run is under way." >&2; exit 1; }
+  # The driver writes lease.json before it can rent anything and never removes it.
+  [[ ! -e $directory/lease.json ]] || { echo "This run has started already; docs/cloud-rehearsal.md says how to end one that was cut off." >&2; exit 1; }
+  if [[ $action == discard ]]; then drop; echo "discarded $directory"; exit 0; fi
+  [[ -s $directory.arguments ]] || { echo "The plan of this run was not finished; discard it." >&2; exit 1; }
+  mapfile -t command <"$directory.arguments"
+  code=0
+  # The driver alone decides the children's environment; this shell's reaches only the driver itself.
+  "${command[0]}" "${command[@]:1:4}" run "${command[@]:5}" --approved-plan-sha "$2" || code=$?
+  [[ -e $directory/lease.json ]] || { echo "Nothing was rented (exit $code)." >&2; exit "$((code ? code : 1))"; }
+  jq -n --argjson exit "$code" --slurpfile closed <(cat "$directory/lease-closed.json" 2>/dev/null || echo null) \
+    --slurpfile audit <(cat "$directory/driver/final-audit.json" 2>/dev/null || echo null) \
+    --slurpfile steps <(cat "$directory"/host-evidence/receipts/*.json 2>/dev/null || true) \
+    '{schema: 1, kind: "production-demonstration", target: "rented-server", passed: ($exit == 0 and $audit[0].pass == true), exit: $exit,
+      teardown: {closed: ($closed[0] != null), inventoryEqual: ($audit[0].inventoryEqual // false), absent: ($audit[0].absence // false)},
+      steps: ($steps | sort_by(.started) | map({step, title, status, seconds})),
+      measured: ($steps | map(select(.step == "A3" or .step == "A4") | {(.step): .observations.measured}) | add)}' >"$directory/receipt.json"
+  cat "$directory/receipt.json"
+  exit "$code"
+fi
+
+[[ $action == check || $action == plan ]] || usage
+: "${BUILD_LOCK:?set the shared build lock path}"
+[[ $# -ge 4 && -d $1 && -d $2 && -f $3 ]] || usage
+release=$(realpath "$1") tfc_source=$(realpath "$2") file=$(realpath "$3")
+repository=$(cd "$(dirname "$0")/.." && pwd)
+[[ -z $(git -C "$repository" status --porcelain) ]] || { echo 'Run it from a clean checkout.' >&2; exit 1; }
+if [[ $action == check ]]; then
+  [[ $# == 4 && ! -e $4 ]] || usage
+  # An address of the documentation network and an empty account: nothing is asked of a provider.
+  evidence=$(realpath -m "$4") address=192.0.2.1 baseline='' location=nbg1
+else
+  [[ $# == 5 || $# == 6 ]] || usage
+  address=$4 baseline=$5 location=${6:-nbg1}
+fi
+revision=$(git -C "$repository" rev-parse HEAD)
+run=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+directory=$root/$run stage=$root/$run-source tools=$root/$run-tools
+# The host steps' and SSH's sockets lie in the run directory, and Linux ends a socket's path at 107 characters.
+(( ${#directory} <= 80 )) || { echo "LEASE_ROOT is too long: $root" >&2; exit 1; }
+install -d -m 0700 "$root" "$directory" "$stage" "$tools"
+: >"$directory.arguments"  # empty until the plan is complete; `discard` accepts it either way
+# Keys and the token do not outlive a check, or a plan that was refused.
+trap drop EXIT
+git -C "$repository" archive "$revision" | tar -x -C "$stage"
+locked() { flock -w 28800 "$BUILD_LOCK" "$@"; }
+build() { locked nix build --impure --option builders "" "$@"; }
+pin() { build --out-link "$tools/$1" --expr "(import (builtins.getFlake \"path:$stage/platform\").inputs.nixpkgs {system = \"x86_64-linux\";}).$2"; }
+echo "building the lease's tools" >&2
+for tool in rclone restic sops python3 pulumi bun; do pin "$tool" "$tool.out"; done
+pin openssl openssl.bin
+pin openssh openssh.out
+pin node nodejs.out
+pin language pulumi.pkgs.pulumi-nodejs.out
+# An out-link names the output it leads to, so `openssl.bin` is `openssl-bin`.
+store() { realpath "$(find "$tools" -maxdepth 1 -name "$1*" | head -n 1)"; }
+build --out-link "$tools/secrets" "path:$stage/platform#terrace-secrets"
+build --out-link "$tools/kexec" --file "$stage/infra/nixos/kexec-installer.nix" archive
+build --out-link "$tools/device" --file "$stage/infra/nixos/lease-device.nix" --argstr tfcSource "$tfc_source"
+python=$(store python3)/bin/python3
+archive=$(store kexec)/nixos-kexec-installer-x86_64-linux.tar.gz
+website=$(jq -r .revision "$stage/platform/website-release.json")
+only() { local found=("$release/terrace-$1-$website"-*.tar.gz); [[ ${#found[@]} == 1 && -f ${found[0]} ]] || { echo "no single $1 archive of $website in $release" >&2; exit 1; }; echo "${found[0]}"; }
+web=$(only web) cms=$(only cms)
+"$python" -B "$stage/infra/nixos/lease_host_steps.py" prepare "$directory" --device "$(store device)" \
+  --terrace-secrets "$(store secrets)/bin/terrace-secrets" --openssl "$(store openssl)/bin/openssl" --ssh-keygen "$(store openssh)/bin/ssh-keygen" \
+  --web-archive "$web" --cms-archive "$cms" --tfc-source "$tfc_source" --womb-revision "$revision" >&2
+echo "building the server's system" >&2
+for output in install variants; do
+  link=$directory/$output
+  if [[ $output == install ]]; then link=$directory/lease; fi
+  build --out-link "$link" --expr "(import $stage/infra/nixos/lease-host.nix (import $directory/lease-inputs.nix)).$output"
+done
+if [[ $action == check ]]; then
+  echo "placeholder: check rents nothing" >"$directory/provider-token"
+else
+  install -m 0600 "$file" "$directory/provider-token"
+fi
+driver=$stage/infra/cloud/rehearsal_lease_driver.py
+"$python" -B "$driver" stage-project --run-directory "$directory" --source "$stage" --bun "$(store bun)/bin/bun" >&2
+system=/run/current-system/sw/bin
+printf '%s\n' "$python" -E -s -B "$driver" --run-directory "$directory" --source "$stage" --python "$python" --applications --location "$location" \
+  --revision "$revision" --source-manifest-sha256 "$("$python" -B "$driver" manifest "$stage")" \
+  --kexec-archive "$archive" --kexec-archive-sha256 "$(sha256sum "$archive" | cut -d' ' -f1)" --ssh-cidr "$address/32" \
+  --unit-path "$(store pulumi)/bin:$(store language)/bin:$(store node)/bin" --expect-baseline "$baseline" \
+  --ssh-keygen "$system/ssh-keygen" --nix "$system/nix" --nix-store "$system/nix-store" --rclone "$(store rclone)/bin/rclone" \
+  --restic "$(store restic)/bin/restic" --sops "$(store sops)/bin/sops" --terrace-secrets "$(store secrets)/bin/terrace-secrets" >"$directory.arguments"
+mapfile -t command <"$directory.arguments"
+if [[ $action == plan ]]; then
+  "${command[0]}" "${command[@]:1:4}" plan "${command[@]:5}" | tee "$directory-plan.txt"
+  size=$("$system/nix" path-info --closure-size "$(jq -r .system "$directory/lease")" | awk '{print $2}')
+  seconds=$("$python" -B -c 'import sys; sys.path[:0] = sys.argv[1:]; import rescue_install; print(rescue_install.LARGE_COPY_SECONDS)' "$stage/infra/nixos" "$stage/infra/cloud")
+  printf '\nThe system is %d MB. Its copy to the server must finish in %d minutes: this connection must upload at least %d Mbit/s.\n' \
+    $((size / 1000000)) $((seconds / 60)) $((size * 8 / seconds / 1000000 + 1))
+  trap - EXIT
+  printf '\nAfter the owner approved this one lease, run:\n  LEASE_ROOT=%q %q run %q %s\n' "$root" "$(realpath "$0")" "$directory" "$(sha256sum "$directory/lease-plan.json" | cut -d' ' -f1)"
+  exit 0
+fi
+# The plan at a time of day at which a lease may start, whatever the time is now.
+install -d -m 0700 "$evidence"
+"${command[0]}" "${command[@]:1:4}" plan "${command[@]:5}" --start "$(date -u -d tomorrow +%F)T06:00" >"$evidence/plan.txt"
+grep -c '^  \[pass\]' "$evidence/plan.txt" | sed 's/$/ plan checks passed; nothing was asked of a provider/'
+APPLICATIONS=1 SKIP_EVAL_CHECK="" "$repository/infra/nixos/lease-host-vm-run.sh" "demo-check-${run:0:8}" "$evidence/server" "$tfc_source" "$release" - "$file" "$(shuf -i 20000-29999 -n 1)"
+echo "check passed; evidence in $evidence"

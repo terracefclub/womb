@@ -79,7 +79,8 @@
     vaultwarden.release = {
       pin.version = vaultwardenBefore.vaultwarden.version;
       server = vaultwardenBefore.vaultwarden-postgresql;
-      inherit (vaultwarden) webvault;
+      # Its own web vault: the 1.37.5 server failed the sign-in check with the 1.38.0 vault.
+      inherit (vaultwardenBefore.vaultwarden) webvault;
       migrations = 48;
     };
   };
@@ -110,6 +111,7 @@ in {
   # Only free memory goes back, so clean file caches above 2 GiB are dropped; the measurement does not count them. By
   # default only free blocks of 2 MiB go back, and dropped caches leave smaller ones: blocks of 32 KiB (order 3) do.
   defaults = {pkgs, ...}: {
+    documentation.doc.enable = false;
     virtualisation.qemu.options = ["-device virtio-balloon-pci,free-page-reporting=on"];
     systemd.services.demo-return-memory = {
       wantedBy = ["multi-user.target"];

@@ -13,8 +13,9 @@ BUILD_LOCK=$HOME/.falcon-heavy.lock platform/production-demo WEB_ARCHIVE CMS_ARC
 ```
 
 A run takes about 95 minutes, half an hour of it steady load. It needs ten processor threads and 60 GB of free disk. Its machines hold
-up to 9 GiB of memory; it waits for the build lock (do not hold that lock yourself) and then refuses to start when the builder, or its limit for all Nix builds
-together (23 GiB on falcon), leaves less than 16 GiB. It costs nothing on Terrace's builder.
+up to 9 GiB of memory. It waits for the build lock (do not hold that lock yourself) and then until the builder has room beside
+its other users (`platform/heavy-room`, at most eight hours; never when it would normally still run between 03:15 and 04:45 UTC, which falcon's other project needs). Its server has the full 18 GiB because this run is what proves that
+size, so on falcon agree the time with the builder's other project first. It costs nothing on Terrace's builder.
 Each run is new, never a cached result. It exits zero only when every step passed and
 no process of its machines, which the command watched while they ran, remains. `RECEIPT_DIRECTORY/receipt.json` records the revision, each step with its
 duration, the memory and disk measurement, and what remained; it holds no
@@ -54,13 +55,15 @@ kernel and the file system take).
 | | Measured peak | Required | Why more than the peak |
 | --- | --- | --- | --- |
 | Memory | 4.2 GiB | 18 GiB | Every service has a ceiling and all ceilings together must leave 25 percent free ([profile](production-profile.md#decisions-waiting-on-the-owner), item 4) |
-| Disk | 22.6 GiB: 5.1 GiB first system, 4.5 GiB container images, the rest the second system, data and logs | 40 GiB | Data grows, and each release kept side by side adds about 1.5 GiB and its container images |
+| Disk | 22.7 GiB: 5.1 GiB first system, 4.5 GiB container images, the rest the second system, data and logs | 40 GiB | Data grows, and each release kept side by side adds about 1.5 GiB and its container images |
 
-The whole demonstration passed on 2026-12-26 in 95 minutes (32 steps). Its 30 minutes of load were 281,050 requests by 40
-visitors (none failed, 95 percent answered within 0.12 seconds), 1,423 large scripts (all succeeded), 66 rounds of a person at work in
-an application, and four backups. No process was ended for lack of memory and no service used more than 40 percent of its
-ceiling. Largest: Keycloak 0.7 GiB, Documenso 0.6 GiB, PostgreSQL and the Windmill worker 0.4 GiB each. The memory peak leaves out file caches, which the
-system gives up when a program needs the space.
+The whole demonstration last passed on 2026-12-27 at revision `629a080` (32 steps, 108 minutes with the wait for the builder). It
+updated Documenso 2.21.0 to 2.21.1, Windmill 1.914.0 to 1.917.0 and Vaultwarden 1.37.5 to 1.38.0, and went back. Its 30 minutes of
+load were 288,530 requests by 40 visitors (none failed, 95 percent answered within 0.12 seconds), 1,185 large scripts (all
+succeeded), 69 rounds of a person at work in an application, and four backups. No process was ended for lack of memory and no
+service used more than 41 percent of its ceiling. Largest: Keycloak 0.7 GiB, Documenso 0.6 GiB, PostgreSQL and the Windmill worker
+0.4 GiB each. The memory peak leaves out file caches, which the system gives up when a program needs the space. The table shows the
+highest of the runs of 2026-12-26 and 2026-12-27; the last one used 4.0 GiB of memory and 22.7 GiB of disk, first system included.
 
 So 18 GiB and 40 GiB hold with room to spare. The memory ceilings could be lowered later, after longer use, to fit a 16 GB server.
 
@@ -72,12 +75,44 @@ So 18 GiB and 40 GiB hold with room to spare. The memory ceilings could be lower
 
 ## On a rented server
 
-Not run. It needs one new disposable lease, approved separately by the owner. `infra/nixos/lease-host.nix` takes
-`applications = true`, which adds the three applications and the 18 GiB size to the lease host, and
-`infra/nixos/production-eval-check.nix` checks that variant.
+The same setup on one real server that exists only for the run: rented, installed over the network, used, checked and
+deleted, usually within three hours. **Each run needs its own approval by the owner**, for one disposable CX53 (16 threads, 32 GB of memory,
+320 GB disk) in Nuremberg for at most five hours. The list price is about $0.05 an hour, so well under $1. It is the smallest class
+above the 18 GiB this setup asserts.
 
-Two things are missing before a lease can run it: the lease driver (`infra/cloud/rehearsal_lease_driver.py`) creates a
-CPX42 with 16 GB, which the size check refuses, and it has no steps for the applications or their browser checks. The
-smallest class that fits has 32 GB, for example CX53 at $34.99 a month in the
-[list prices recorded here](access-relay.md), about $0.05 an hour, so under $1 for a six-hour lease with its address.
-Check price and stock again on the day.
+```sh
+export BUILD_LOCK=$HOME/.falcon-heavy.lock
+# 1. Rents nothing: the plan with a placeholder token, then the same install and steps on a virtual machine of 8 GiB.
+platform/production-demo-server check RELEASE_DIRECTORY TFC_SOURCE DEBIAN_IMAGE EVIDENCE_DIRECTORY
+# 2. Rents nothing: builds everything and prints the plan, its cost and the exact command of step 3.
+platform/production-demo-server plan RELEASE_DIRECTORY TFC_SOURCE TOKEN_FILE ADDRESS servers=1,primary_ips=2,ssh_keys=1
+# 3. After the approval, between 03:45 and 16:55 UTC:
+platform/production-demo-server run RUN_DIRECTORY PLAN_DIGEST
+# Without an approval: delete the plan with its keys and its copy of the token.
+platform/production-demo-server discard RUN_DIRECTORY
+```
+
+`check` keeps the server busy for 10 minutes instead of 30 (`LOAD_MINUTES`) and tells the size check that its smaller machine is the declared
+size, which only the test's own machine can be told; the demonstration above proves the real size and the load.
+
+`ADDRESS` is the builder's public IPv4 and the last argument of `plan` is what the provider account holds before the run; a
+difference stops the run before it rents anything. If Nuremberg has no stock, add `hel1` or `fsn1` to `plan`. `plan` works
+only while a run may start, and also prints the system's size and the upload speed that copying it needs.
+
+After the installation (steps 2.1 to 3.5 of the [host steps](cloud-rehearsal.md#host-steps-driver)) the run enrols the made-up
+people and opens the applications, uses each in a browser, fills and loads the server for 30 minutes, restores the
+applications' data in place, restarts the server and uses everything again. The browsers run on the builder, in a box without network
+whose only way out is the SSH connection to the server; the provider's firewall admits SSH from the builder alone.
+
+The [lease driver](cloud-rehearsal.md#production-lease-driver-lease-6) sets the independent deletion timer before it creates anything. It
+always deletes the server, address, firewall and key, reads their absence three times and compares the account with the
+baseline. `RUN_DIRECTORY/receipt.json` records the steps, the measurement and that comparison. Keys and generated secrets are deleted with it.
+
+What ran (2026-12-27, revision `629a080`, on the builder, synthetic data, no provider): `check` passed. All 13 steps ran on the virtual machine in 40
+minutes with 10 minutes of load, through the lease driver's own command line and environment (only its port, load and evidence path
+differ). The machine had 8 GiB and was shown as 18 GiB until adoption. Nothing of the run remained. The rehearsals found three
+faults that would each have failed a paid run: no backup before the applications' first release step, and two in reading results.
+
+Not covered there: the update between releases, the destroyed server and the disk search for secrets, which the run on virtual
+machines covers. **Not run on a real provider yet.** The CX class has never been used here, so whether it starts the way the installer needs
+(UEFI, one disk at `/dev/sda`) is unknown; the run checks that before it installs and otherwise deletes the server and stops.
