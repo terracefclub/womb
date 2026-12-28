@@ -743,7 +743,7 @@ in {
         release_lock()
         app.wait_until_succeeds("test \"$(systemctl show terrace-cms-migrate.service -p ActiveState --value)\" = inactive", timeout=300)
         ok(state(app, "terrace-cms-migrate.service", "Result") == "success", "A4: the migration succeeded once the lock was released")
-        ok(marker() == NEW_PIN and ledger() == NEW_MIGRATIONS, "A4: the marker holds the new revision; the ledger is the new pin's (the run found nothing left to apply)")
+        ok(marker() == NEW_PIN and ledger() == NEW_MIGRATIONS, "A4: the marker holds the new revision; the ledger is the new pin's (the run applied what was still pending)")
         app.succeed("systemctl reset-failed terrace-cms.service terrace-web.service && systemctl start terrace-cms.service terrace-web.service", timeout=300)
         app.succeed("systemctl start terrace-cms-sweep.timer")
         cms_serves("A4: after fixing forward")
