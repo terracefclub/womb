@@ -122,7 +122,7 @@ baseline. Together they cost about $1.
 | Run | Revision | Passed | Why it stopped |
 | --- | --- | --- | --- |
 | 1 | `f335838` | 7 of 14 | The Documenso signing page, 163 ms per round trip away, ignored the test's first click (run 2 recorded that too). The test now repeats it until it works. |
-| 2 | `4e1487f` | 10 of 14 | The builder stalled and the test browser stood still until its time limit. The process list then showed one process outside the run with 10.8 GB of the 12 GiB that this user may hold. |
+| 2 | `4e1487f` | 10 of 14 | The builder stalled and the test browser stood still until its time limit. The process list then showed one process outside the run with 10.3 GiB of the 12 GiB that this user may hold. |
 
 | Shown on the rented server | Result |
 | --- | --- |
