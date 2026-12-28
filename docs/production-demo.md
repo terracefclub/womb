@@ -57,11 +57,13 @@ kernel and the file system take).
 | Memory | 4.2 GiB | 18 GiB | Every service has a ceiling and all ceilings together must leave 25 percent free ([profile](production-profile.md#decisions-waiting-on-the-owner), item 4) |
 | Disk | 22.6 GiB: 5.1 GiB first system, 4.5 GiB container images, the rest the second system, data and logs | 40 GiB | Data grows, and each release kept side by side adds about 1.5 GiB and its container images |
 
-The whole demonstration passed on 2026-12-26 in 95 minutes (32 steps). Its 30 minutes of load were 281,050 requests by 40
-visitors (none failed, 95 percent answered within 0.12 seconds), 1,423 large scripts (all succeeded), 66 rounds of a person at work in
-an application, and four backups. No process was ended for lack of memory and no service used more than 40 percent of its
-ceiling. Largest: Keycloak 0.7 GiB, Documenso 0.6 GiB, PostgreSQL and the Windmill worker 0.4 GiB each. The memory peak leaves out file caches, which the
-system gives up when a program needs the space.
+The whole demonstration last passed on 2026-12-27 at revision `629a080` (32 steps, 108 minutes with the wait for the builder). It
+updated Documenso 2.21.0 to 2.21.1, Windmill 1.914.0 to 1.917.0 and Vaultwarden 1.37.5 to 1.38.0, and went back. Its 30 minutes of
+load were 288,530 requests by 40 visitors (none failed, 95 percent answered within 0.12 seconds), 1,185 large scripts (all
+succeeded), 69 rounds of a person at work in an application, and four backups. No process was ended for lack of memory and no
+service used more than 41 percent of its ceiling. Largest: Keycloak 0.7 GiB, Documenso 0.6 GiB, PostgreSQL and the Windmill worker
+0.4 GiB each. The memory peak leaves out file caches, which the system gives up when a program needs the space. The table shows the
+highest of the runs of 2026-12-26 and 2026-12-27; the last one used 4.0 GiB of memory and 17.7 GiB of disk.
 
 So 18 GiB and 40 GiB hold with room to spare. The memory ceilings could be lowered later, after longer use, to fit a 16 GB server.
 
@@ -106,7 +108,7 @@ The [lease driver](cloud-rehearsal.md#production-lease-driver-lease-6) sets the 
 always deletes the server, address, firewall and key, reads their absence three times and compares the account with the
 baseline. `RUN_DIRECTORY/receipt.json` records the steps, the measurement and that comparison. Keys and generated secrets are deleted with it.
 
-What ran (2026-12-27, on the builder, synthetic data, no provider): `check` passed. All 13 steps ran on the virtual machine in 40
+What ran (2026-12-27, revision `629a080`, on the builder, synthetic data, no provider): `check` passed. All 13 steps ran on the virtual machine in 40
 minutes with 10 minutes of load, through the lease driver's own command line and environment (only its port, load and evidence path
 differ). The machine had 8 GiB and was shown as 18 GiB until adoption. Nothing of the run remained. The rehearsals found three
 faults that would each have failed a paid run: no backup before the applications' first release step, and two in reading results.
