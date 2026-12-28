@@ -60,6 +60,12 @@ MUTANTS = (
     # A demonstration of the full profile (`prepare --device`).
     ("a failed check's message not searched for secrets", DRIVER,
      '            d.redactor.check(message.encode(), "a failed check")\n', ""),
+    ("the update of a demonstration not guarded", DRIVER,
+     '    update_guard(d)\n    with s["step"]("switch', '    with s["step"]("switch'),
+    ("a schema left at the newer release after the way back", DRIVER,
+     'd.expect(s["ledgers"]() == d.old_ledgers,', 'd.expect(True,'),
+    ("a switch taken for finished without its record", DRIVER,
+     'd.expect(record["result"] == "success" and record["to"] == target,', 'd.expect(True,'),
     ("closed applications accepted after their release step", DRIVER,
      "unit in APPLICATION_UNITS and self.device and not self.applications_open", "unit in APPLICATION_UNITS and self.device"),
     ("closed applications accepted on another lease", DRIVER,
@@ -68,7 +74,7 @@ MUTANTS = (
      "        if result.code != 0:\n            raise Failed(f\"exit {result.code}: {command", "        if False:\n            raise Failed(f\"exit {result.code}: {command"),
     ("a server script that goes on after a failure", DRIVER, '"set -euo pipefail; " + command', '"set -o pipefail; " + command'),
     ("the update variants accepted for a demonstration", DRIVER,
-     '("v0",) if inputs.get("device") else VARIANTS', 'VARIANTS'),
+     'APPLICATION_VARIANTS if inputs.get("device") else VARIANTS', 'VARIANTS'),
     # Review round 2 (part B).
     ("a reboot accepted without reaching running", DRIVER, '        self.expect(state == "running",', "        self.expect(True,"),
     ("5.3: the booted initrd not compared", DRIVER, '    d.expect(len(initrd) == 2 and initrd[0] == initrd[1],', "    d.expect(True,"),

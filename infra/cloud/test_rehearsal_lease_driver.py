@@ -521,7 +521,7 @@ class Demonstration(Harness):
         self.prepared(device=self.DEVICE)
         (self.R / "device/documenso-functional").mkdir(parents=True, mode=0o700)
         self.private(self.R / "device/documenso-functional/credentials.json", PLANTED["hostkey"] + "-people")
-        Path(os.path.realpath(self.R / "variants")).write_text(json.dumps({"v0": SYSTEM}))
+        Path(os.path.realpath(self.R / "variants")).write_text(json.dumps({"v0": SYSTEM, "update": VARIANTS["v1"]}))
 
     def prepared(self, **more):
         self.private(self.R / "lease-inputs.json", json.dumps({"wombRevision": REV, "disk": "/dev/sda", **more}), 0o644)
@@ -552,10 +552,10 @@ class Demonstration(Harness):
         self.assertIn(["list", "--applications"], [argv[-2:] for _, argv in self.tools.calls])
         self.assertIn(self.DEVICE, self.call("plan-store-validity"))
         bounds = {step["id"]: step["boundSeconds"] for step in plan["steps"]}
-        self.assertEqual((bounds["1.6b"], bounds["2.1-6"]), (4500, 9000))
+        self.assertEqual((bounds["1.6b"], bounds["2.1-6"]), (4500, 11700))
         # The step outlasts the longest copy it allows.
         self.assertGreater(bounds["1.6b"], rescue_install.LARGE_COPY_SECONDS + 500)
-        # The host steps still fit when the install took all of its time.
+        # The host steps keep nearly all of their time when the install took all of its own.
         self.assertGreater(18000 - bounds["1.6b"] - driver.TEARDOWN_RESERVE - driver.MARGIN, bounds["2.1-6"])
 
     def test_another_server_type_reaches_every_step_and_the_digest(self):

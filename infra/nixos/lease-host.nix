@@ -37,8 +37,11 @@
   previous ? null,
   identityContract ? null,
   # Documenso, Windmill and Vaultwarden too, for a demonstration of the full profile (docs/production-demo.md): one
-  # system at the pinned release with the rehearsal harness, and no update variants.
+  # system at the pinned release with the rehearsal harness and each application's previous release, and one update to
+  # the current ones.
   applications ? false,
+  # Those releases, for a test: {previous, current} as platform/production/demo/releases.nix gives them.
+  demonstration ? null,
   # The Womb commit being built (`git rev-parse HEAD`), recorded in each system manifest; informational.
   wombRevision ? null,
   # Evaluation checks add modules here to stay free of builds.
@@ -65,6 +68,10 @@
         cmsArchive = previousCmsArchive;
       };
   trust = "${runCa}";
+  demo =
+    if demonstration == null
+    then import ../../platform/production/demo/releases.nix {inherit pkgs;}
+    else demonstration;
   octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
   backupKey = builtins.match "(ssh-ed25519 [A-Za-z0-9+/]{68})" backupHostKey;
   hardwareModule = {
@@ -103,9 +110,18 @@
         "terrace-demo-fill.py".source = ../../platform/production/demo/fill.py;
         "documenso-signing-proof.py".source = ../../platform/documenso/signing-proof.py;
       };
-    terrace.documenso = lib.optionalAttrs applications {identityCaFile = "/etc/terrace-rehearsal-ca.pem";};
-    terrace.windmill = lib.optionalAttrs applications {identityCaFile = "/etc/terrace-rehearsal-ca.pem";};
-    terrace.vaultwarden = lib.optionalAttrs applications {identityCaFile = "/etc/terrace-rehearsal-ca.pem";};
+    terrace.documenso = lib.optionalAttrs applications {
+      identityCaFile = "/etc/terrace-rehearsal-ca.pem";
+      sourceImage = lib.mkDefault demo.previous.documenso.sourceImage;
+    };
+    terrace.windmill = lib.optionalAttrs applications {
+      identityCaFile = "/etc/terrace-rehearsal-ca.pem";
+      sourceBuild = lib.mapAttrs (_: lib.mkDefault) demo.previous.windmill.sourceBuild;
+    };
+    terrace.vaultwarden = lib.optionalAttrs applications {
+      identityCaFile = "/etc/terrace-rehearsal-ca.pem";
+      release = lib.mkDefault demo.previous.vaultwarden.release;
+    };
     sops.secrets = lib.optionalAttrs paired {"rehearsal/users-json".mode = "0400";};
     terrace.production = {
       instance = "rehearsal";
@@ -155,7 +171,15 @@
   extend = system: modules: system.extendModules {inherit modules;};
   marker = text: {environment.etc."terrace-lease-variant".text = text + "\n";};
   # Each variant extends the one the lease runs before it, so it differs from the running system only by its change.
-  systems = rec {
+  systems =
+    if applications
+    then {
+      inherit v0;
+      # A demonstration's one update: the current release of each application.
+      update = extend v0 [{terrace = demo.current;}];
+    }
+    else variantSystems;
+  variantSystems = rec {
     inherit v0;
     # V1: a plain switch (an /etc file), at the installed release.
     v1 = extend v0 [(marker "v1")];
@@ -233,10 +257,5 @@ in
     // lib.optionalAttrs paired {evaluated = v0;}
     // lib.optionalAttrs (!paired) {
       inherit systems;
-      variants = pkgs.writeText "terrace-lease-app-variants.json" (builtins.toJSON (lib.mapAttrs (_: system: (built system).toplevel) (
-          if applications
-          then {inherit (systems) v0;}
-          else systems
-        ))
-        + "\n");
+      variants = pkgs.writeText "terrace-lease-app-variants.json" (builtins.toJSON (lib.mapAttrs (_: system: (built system).toplevel) systems) + "\n");
     }

@@ -70,7 +70,7 @@ So 18 GiB and 40 GiB hold with room to spare. The memory ceilings could be lower
 ## What it does not show
 
 - Real mail, payments, DNS, public certificates or members. Mail goes to a local mailbox.
-- A real provider's network, disks or firewall, or many days of use.
+- Many days of use. The provider's network, disk and firewall are only in the runs [on a rented server](#on-a-rented-server).
 - Alerts. Monitoring stays off until the club chooses where alerts go.
 
 ## On a rented server
@@ -92,7 +92,8 @@ platform/production-demo-server run RUN_DIRECTORY PLAN_DIGEST
 platform/production-demo-server discard RUN_DIRECTORY
 ```
 
-`check` keeps the server busy for 10 minutes instead of 30 (`LOAD_MINUTES`) and tells the size check that its smaller machine is the declared
+`check` puts its machine 160 ms per round trip away during the steps (`ROUND_TRIP_MS`), as far as Nuremberg was on 2026-12-28:
+the signing page ignored the first click there, which never happened nearby. It keeps the server busy for 10 minutes instead of 30 (`LOAD_MINUTES`) and tells the size check that its smaller machine is the declared
 size, which only the test's own machine can be told; the demonstration above proves the real size and the load.
 
 `ADDRESS` is the builder's public IPv4 and the last argument of `plan` is what the provider account holds before the run; a
@@ -103,19 +104,40 @@ type's size, but keeps 8 GiB of memory and 8 threads. `plan` works
 only while a run may start, and also prints the system's size and the upload speed that copying it needs.
 
 After the installation (steps 2.1 to 3.5 of the [host steps](cloud-rehearsal.md#host-steps-driver)) the run enrols the made-up
-people and opens the applications, uses each in a browser, fills and loads the server for 30 minutes, restores the
-applications' data in place, restarts the server and uses everything again. The browsers run on the builder, in a box without network
+people and opens the applications at their previous releases, uses each in a browser and fills the server. It then takes a backup,
+updates to the current releases with a signed deployment, loads the server for 30 minutes, goes back to the previous releases with
+the data of that backup, restarts the server and uses everything again. The browsers run on the builder, in a box without network
 whose only way out is the SSH connection to the server; the provider's firewall admits SSH from the builder alone.
 
 The [lease driver](cloud-rehearsal.md#production-lease-driver-lease-6) sets the independent deletion timer before it creates anything. It
 always deletes the server, address, firewall and key, reads their absence three times and compares the account with the
 baseline. `RUN_DIRECTORY/receipt.json` records the steps, the measurement and that comparison. Keys and generated secrets are deleted with it.
 
-What ran (2026-12-27, revision `629a080`, on the builder, synthetic data, no provider): `check` passed. All 13 steps ran on the virtual machine in 40
-minutes with 10 minutes of load, through the lease driver's own command line and environment (only its port, load and evidence path
-differ). The machine had 8 GiB and was shown as 18 GiB until adoption. Nothing of the run remained. The rehearsals found three
-faults that would each have failed a paid run: no backup before the applications' first release step, and two in reading results.
+### What ran
 
-Not covered there: the update between releases, the destroyed server and the disk search for secrets, which the run on virtual
-machines covers. **Not run on a real provider yet.** The CX class has never been used here, so whether it starts the way the installer needs
-(UEFI, one disk at `/dev/sda`) is unknown; the run checks that before it installs and otherwise deletes the server and stops.
+On 2026-12-28, on a CPX62 (16 threads, 32 GB of memory, 640 GB disk) in Nuremberg, with synthetic data. **No run has passed all 14
+steps on a rented server yet.** Both runs below stopped early; after each, the server was deleted and the account equalled its
+baseline. Together they cost about $1.
+
+| Run | Revision | Passed | Why it stopped |
+| --- | --- | --- | --- |
+| 1 | `f335838` | 7 of 14 | The Documenso signing page, 163 ms per round trip away, ignored the test's first click (run 2 recorded that too). The test now repeats it until it works. |
+| 2 | `4e1487f` | 10 of 14 | The builder stalled and the test browser stood still until its time limit. The process list then showed one process outside the run with 10.3 GiB of the 12 GiB that this user may hold. |
+
+| Shown on the rented server | Result |
+| --- | --- |
+| Installation | Real UEFI boot, the whole 640 GB disk used, 5.6 GB copied and installed in 14 minutes (about 54 Mbit/s) |
+| Sign-in and use | Website and CMS by sign-in and protocol checks; Documenso (a document signed and sealed), Windmill (scripts run) and Vaultwarden in a browser |
+| Backup | First backup, checked in full from its copy off the server |
+| Update | Signed; the switch took 42 seconds; all three databases migrated, no checked record changed, every application used again |
+| 30 minutes of load | 95,780 requests by 40 visitors, 858 large scripts, 88 rounds of a person at work, four backups; none failed. 95 percent answered within 0.79 seconds. Memory 4.6 GiB, disk 18.3 GiB, no service above 44 percent of its ceiling |
+| Way back | The older releases refused the newer databases; the backup from before the update was restored, with every checked record and all three schemas as before it; the website and its sign-in passed |
+
+Not shown on a rented server: the applications used after the way back, the restart, and use after it. All 14 steps, those
+included, passed on the virtual machine on the same day (`4e1487f`, 160 ms away). The destroyed server and the disk search for secrets are covered
+only by the run on virtual machines. The CX class has never been used here.
+
+In run 2 the first clean-up failed too: the server was gone, its firewall and SSH key were not, and the builder's SFTP endpoint was not
+verified stopped. `resume-teardown` ([how](cloud-rehearsal.md)) finished it six minutes later. Its `driver-resume-*/final-audit.json`
+holds the passing comparison; that run's `receipt.json` still shows the failed one. The cause was not found.
+**Before a run, make sure nothing else on the builder is using this user's memory:** `platform/heavy-room` looks once and cannot keep it free.

@@ -132,7 +132,7 @@ if [[ $action == plan ]]; then
   "${command[0]}" "${command[@]:1:4}" plan "${command[@]:5}" | tee "$directory-plan.txt"
   size=$("$system/nix" path-info --closure-size "$(jq -r .system "$directory/lease")" | awk '{print $2}')
   seconds=$("$python" -B -c 'import sys; sys.path[:0] = sys.argv[1:]; import rescue_install; print(rescue_install.LARGE_COPY_SECONDS)' "$stage/infra/nixos" "$stage/infra/cloud")
-  printf '\nThe system is %d MB. Its copy to the server must finish in %d minutes: this connection must upload at least %d Mbit/s.\n' \
+  printf '\nThe system is %d MB. Its copy to the server must finish in %d minutes: this connection must upload at least %d Mbit/s. The update is copied later.\n' \
     $((size / 1000000)) $((seconds / 60)) $((size * 8 / seconds / 1000000 + 1))
   trap - EXIT
   printf '\nAfter the owner approved this one lease, run:\n  LEASE_ROOT=%q %q run %q %s\n' "$root" "$(realpath "$0")" "$directory" "$(sha256sum "$directory/lease-plan.json" | cut -d' ' -f1)"

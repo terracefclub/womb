@@ -331,6 +331,7 @@ def main():
                 global stage
                 stage='native web vault encrypts item'
                 creator=page.locator('#newItemButton:visible').first
+                page.locator('#newItemButton:visible, #newItemDropdown:visible').first.wait_for()
                 if creator.is_visible():
                     creator.click()
                     page.locator('vault-add-item-dialog vault-add-item-grid').get_by_role('button',name=re.compile(r'^Login(?:\s|$)')).click()

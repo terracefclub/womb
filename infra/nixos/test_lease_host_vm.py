@@ -18,7 +18,7 @@ provider's server does. The fixture then takes the lease's own path, with the sa
 Only the provider binding, the bootstrap review and the store copy's address are substituted (as in
 test_stock_kexec_native.py). The guest is stopped when the fixture ends, also after a failure, and verified gone.
 With --device (infra/nixos/lease-device.nix) it rehearses a demonstration of the full profile instead
-(docs/production-demo.md, "On a rented server"): the applications' steps, no update variants.
+(docs/production-demo.md, "On a rented server"): the applications' steps, and their update as the only one.
 
 The host steps run with the command and the whole environment the lease driver gives them.
 docs/cloud-rehearsal.md, "VM rehearsal of the host steps", says how to rerun it and what it cannot show.
@@ -33,6 +33,7 @@ from pathlib import Path
 import secrets
 import shlex
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -45,6 +46,7 @@ import lease_host_steps as steps
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cloud"))
 import rehearsal_lease_driver as lease_driver
 import lease_install_plan as plan
+import loopback_distance
 import rescue_install as install
 import stock_kexec
 import test_stock_kexec_native as native
@@ -206,6 +208,12 @@ def run_driver(args, run, variants, evidence, facts):
     return code
 
 
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
 def exercise(args, run, evidence, facts):
     stage = Stage(facts)
     stage("prepare-build")
@@ -217,7 +225,7 @@ def exercise(args, run, evidence, facts):
     # Checked before the builds too (lease-host-vm-run.sh); they take minutes.
     # A few looks: the builds that just ended still count in the one-minute memory pressure.
     room = [str(args.checkout / "platform/heavy-room"), "--once", "10", "session",
-            str(65 + args.load_minutes) if args.device else "135"]
+            str(85 + args.load_minutes) if args.device else "135"]
     for look in range(6):
         time.sleep(60 if look else 0)
         code = subprocess.run(room, stdin=subprocess.DEVNULL, check=False).returncode
@@ -244,7 +252,9 @@ def exercise(args, run, evidence, facts):
     monitor = tempfile.mkdtemp(prefix="terrace-lease-qmp-", dir="/tmp")
     qmp = Path(monitor) / "qmp.sock"
     try:
-        with native.guest(args, overlay, seed, serial, facts, qmp, run / "efi-vars.fd",
+        near = argparse.Namespace(**vars(args) | {"port": free_port()})
+        with loopback_distance.forward(args.port, near.port) as distance, \
+                native.guest(near, overlay, seed, serial, facts, qmp, run / "efi-vars.fd",
                           memory_mib=args.memory_mib, cpus=args.cpus,
                           extra=["-device", "virtio-balloon-pci,free-page-reporting=on"]) as process, \
                 patch.object(install, "bootstrap_authority", side_effect=lambda *_a: (stock_binding, public, options, ssh)), \
@@ -297,6 +307,8 @@ def exercise(args, run, evidence, facts):
             steps.remove_file(run / f"{PREFIX}-installed-ed25519")
             stage("installed-boot")
             boot_installed(args, run, process, qmp, facts)
+            # From here on the guest is as far away as a rented server; its installation was not, to save time.
+            distance.round_trip = args.round_trip_ms / 1000
             stage("host-steps")
             facts["declaredMiBShownUntilAdoption"] = steps.DECLARED_MIB if args.device else 15360
             with caches_returned(operator_ssh(args, run), facts["declaredMiBShownUntilAdoption"]):
@@ -331,6 +343,8 @@ def main():
     parser.add_argument("--memory-mib", type=int, default=8192, help="less than the rented server has (caches_returned)")
     parser.add_argument("--cpus", type=int, default=8, help="the CPX42's 8 vCPUs")
     parser.add_argument("--disk-gb", type=int, default=native.FIXTURE_DISK_GB, help="the rented server type's disk (sparse here)")
+    parser.add_argument("--round-trip-ms", type=int, default=0,
+                        help="hold back what the host steps and the guest say to each other, as the way to a rented server does")
     parser.add_argument("--steps", help="development: pass a step selection to the driver")
     for tool in ("qemu", "qemu-img", "mkfs-vfat", "mcopy", "ovmf-code", "ovmf-vars", "openssl", "ssh-keygen",
                  "terrace-secrets", "rclone", "restic", "sops", "web-archive", "cms-archive", "tfc-source"):
@@ -343,7 +357,8 @@ def main():
     parser.add_argument("--child-path", default="/run/wrappers/bin:/run/current-system/sw/bin",
                         help="the whole PATH of the host steps, as the lease driver's option of this name")
     args = parser.parse_args()
-    facts = {"stage": "inputs", "memoryMiB": args.memory_mib, "cpus": args.cpus, "diskGb": args.disk_gb}
+    facts = {"stage": "inputs", "memoryMiB": args.memory_mib, "cpus": args.cpus, "diskGb": args.disk_gb,
+             "roundTripMs": args.round_trip_ms}
     code = 1
     try:
         args.evidence.mkdir(mode=0o700)
