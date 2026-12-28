@@ -137,7 +137,7 @@ APPLICATIONS_TYPE = "cx53"
 def applications_shape(name):
     """Time for a larger system over a home connection and half an hour of load."""
     server, hours = DEMONSTRATION_TYPES[name], 5
-    return Shape(name, LOCATION, hours * 3600, 4500, 9000, ("v0",), {
+    return Shape(name, LOCATION, hours * 3600, 4500, 11700, ("v0", "update"), {
         "serverType": name, "listMonthlyUsd": server.list_monthly_usd, "ipv4MonthlyUsd": 0.60,
         "hourlyUsdInferred": server.hourly_usd, "expectedUsd": round(hours * server.hourly_usd * 1.19 + 0.01, 2), "capUsd": 5.0,
         "basis": f"the provider's price listing (2026-12-28), billed hourly up to the monthly price; "

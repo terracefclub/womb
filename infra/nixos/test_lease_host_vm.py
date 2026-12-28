@@ -18,7 +18,7 @@ provider's server does. The fixture then takes the lease's own path, with the sa
 Only the provider binding, the bootstrap review and the store copy's address are substituted (as in
 test_stock_kexec_native.py). The guest is stopped when the fixture ends, also after a failure, and verified gone.
 With --device (infra/nixos/lease-device.nix) it rehearses a demonstration of the full profile instead
-(docs/production-demo.md, "On a rented server"): the applications' steps, no update variants.
+(docs/production-demo.md, "On a rented server"): the applications' steps, and their update as the only one.
 
 The host steps run with the command and the whole environment the lease driver gives them.
 docs/cloud-rehearsal.md, "VM rehearsal of the host steps", says how to rerun it and what it cannot show.
@@ -217,7 +217,7 @@ def exercise(args, run, evidence, facts):
     # Checked before the builds too (lease-host-vm-run.sh); they take minutes.
     # A few looks: the builds that just ended still count in the one-minute memory pressure.
     room = [str(args.checkout / "platform/heavy-room"), "--once", "10", "session",
-            str(65 + args.load_minutes) if args.device else "135"]
+            str(85 + args.load_minutes) if args.device else "135"]
     for look in range(6):
         time.sleep(60 if look else 0)
         code = subprocess.run(room, stdin=subprocess.DEVNULL, check=False).returncode

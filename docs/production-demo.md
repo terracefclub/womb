@@ -103,8 +103,9 @@ type's size, but keeps 8 GiB of memory and 8 threads. `plan` works
 only while a run may start, and also prints the system's size and the upload speed that copying it needs.
 
 After the installation (steps 2.1 to 3.5 of the [host steps](cloud-rehearsal.md#host-steps-driver)) the run enrols the made-up
-people and opens the applications, uses each in a browser, fills and loads the server for 30 minutes, restores the
-applications' data in place, restarts the server and uses everything again. The browsers run on the builder, in a box without network
+people and opens the applications at their previous releases, uses each in a browser and fills the server. It then takes a backup,
+updates to the current releases with a signed deployment, loads the server for 30 minutes, goes back to the previous releases with
+the data of that backup, restarts the server and uses everything again. The browsers run on the builder, in a box without network
 whose only way out is the SSH connection to the server; the provider's firewall admits SSH from the builder alone.
 
 The [lease driver](cloud-rehearsal.md#production-lease-driver-lease-6) sets the independent deletion timer before it creates anything. It
@@ -116,6 +117,6 @@ minutes with 10 minutes of load, through the lease driver's own command line and
 differ). The machine had 8 GiB and was shown as 18 GiB until adoption. Nothing of the run remained. The rehearsals found three
 faults that would each have failed a paid run: no backup before the applications' first release step, and two in reading results.
 
-Not covered there: the update between releases, the destroyed server and the disk search for secrets, which the run on virtual
-machines covers. **Not run on a real provider yet.** The CX class has never been used here, so whether it starts the way the installer needs
+That check ran before the update was added to the rented server's run. Not covered there: the destroyed server and the disk search for
+secrets, which the run on virtual machines covers. **Not run on a real provider yet.** The CX class has never been used here, so whether it starts the way the installer needs
 (UEFI, one disk at `/dev/sda`) is unknown; the run checks that before it installs and otherwise deletes the server and stops.
