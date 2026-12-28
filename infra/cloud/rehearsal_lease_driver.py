@@ -863,6 +863,8 @@ def display(cfg, step):
 
 def check_inputs(cfg, runner, *, at_run=False):
     """Every refusal raises Refused. Returns (inputs, checks) for the plan. Contacts nothing outside this machine."""
+    if cfg.server_type != APPLICATIONS_TYPE and not cfg.applications:
+        raise Refused("--server-type is for a demonstration only (--applications)")
     checks = []
 
     def ok(name, detail):

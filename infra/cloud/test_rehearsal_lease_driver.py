@@ -570,6 +570,11 @@ class Demonstration(Harness):
         self.assertEqual(self.call("1.5d")[-2:], ["--inspect-target", "640"])
         self.assertEqual(json.loads((self.R / "original-input.json").read_text())["appType"], "cpx62")
 
+    def test_the_profile_lease_refuses_another_type(self):
+        self.prepared()
+        with self.assertRaisesRegex(driver.Refused, "demonstration only"):
+            driver.make_plan(self.config(applications=False, server_type="cpx62"), self.tools, FIXED)
+
     def test_every_allowed_type_meets_the_profile_and_stays_cheap(self):
         budget = (Path(driver.__file__).parent / "budget.ts").read_text()
         for name, server in driver.DEMONSTRATION_TYPES.items():

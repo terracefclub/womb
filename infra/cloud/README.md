@@ -48,8 +48,8 @@ must still pass the budget gate):
 
 | Config key | Default | Meaning |
 | --- | --- | --- |
-| `relayServerType` | `cx23` | One of `cx23`, `cx33`, `cx43`, `cx53`, `cpx12`, `cpx22`, `cpx32`, `cpx42` |
-| `appServerType` | `cx43` | Same allowlist (x86_64 shared vCPU only; Arm is untested for the NixOS profile) |
+| `relayServerType` | `cx23` | One of `cx23`, `cx33`, `cx43`, `cx53`, `cpx12`, `cpx22`, `cpx32`, `cpx42`, `cpx62`, `ccx33` |
+| `appServerType` | `cx43` | Same allowlist (x86_64 only; Arm is untested for the NixOS profile) |
 | `relayLocation` | `hel1` | `fsn1`, `nbg1`, or `hel1`; a different site from the application host |
 | `location` | `nbg1` | Application host location; same allowlist |
 | `relayProviderBackups` | `true` | Hetzner image backups for the relay |

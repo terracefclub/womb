@@ -74,6 +74,7 @@ else
   [[ $# -ge 5 && $# -le 7 ]] || usage
   address=$4 baseline=$5 location=${6:-nbg1} type=${7:-cx53}
 fi
+[[ $location =~ ^(nbg1|hel1|fsn1)$ && $type =~ ^(cx53|cpx62|ccx33)$ ]] || usage
 revision=$(git -C "$repository" rev-parse HEAD)
 run=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 directory=$root/$run stage=$root/$run-source tools=$root/$run-tools
