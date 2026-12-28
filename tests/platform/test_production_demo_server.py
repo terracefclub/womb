@@ -47,6 +47,7 @@ class Server(unittest.TestCase):
         for path in [directory, Path(f"{directory}-source"), Path(f"{directory}-tools")]:
             path.mkdir()
         (directory / "provider-token").write_text("placeholder")
+        (directory / "lease-plan.json").write_text(json.dumps({"inputs": {"serverType": "cpx62", "location": "nbg1"}}))
         Path(f"{directory}.arguments").write_text("\n".join([sys.executable, "-E", "-s", "-B", str(self.root / "driver.py"), ending, str(directory)]) + "\n")
         return directory
 
@@ -60,6 +61,7 @@ class Server(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         receipt = json.loads((directory / "receipt.json").read_text())
         self.assertEqual((receipt["passed"], receipt["teardown"], receipt["measured"]), (True, {"closed": True, "inventoryEqual": True, "absent": True}, {"A3": {"usedMiB": 7}}))
+        self.assertEqual((receipt["serverType"], receipt["location"]), ("cpx62", "nbg1"))
         for arguments in [("run", directory, "d" * 64), ("discard", directory)]:
             self.assertEqual(self.call(*arguments).returncode, 1)
         self.assertEqual(json.loads((directory / "receipt.json").read_text()), receipt)

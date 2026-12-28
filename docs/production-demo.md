@@ -96,7 +96,9 @@ platform/production-demo-server discard RUN_DIRECTORY
 size, which only the test's own machine can be told; the demonstration above proves the real size and the load.
 
 `ADDRESS` is the builder's public IPv4 and the last argument of `plan` is what the provider account holds before the run; a
-difference stops the run before it rents anything. If Nuremberg has no stock, add `hel1` or `fsn1` to `plan`. `plan` works
+difference stops the run before it rents anything. If Nuremberg has no stock, add `hel1` or `fsn1` to `plan`. If the CX53 is sold out
+everywhere, add the location and `cpx62` or `ccx33` (32 GB each, about $0.25 an hour, so under $2): the approval must name that type,
+and the plan's digest and the receipt record it. Repeat `check` with the type as its last argument first. `plan` works
 only while a run may start, and also prints the system's size and the upload speed that copying it needs.
 
 After the installation (steps 2.1 to 3.5 of the [host steps](cloud-rehearsal.md#host-steps-driver)) the run enrols the made-up

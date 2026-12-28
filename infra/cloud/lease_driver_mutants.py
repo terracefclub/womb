@@ -17,6 +17,9 @@ DRIVER = "infra/cloud/rehearsal_lease_driver.py"
 LEASE = "infra/cloud/rehearsal_lease.py"
 
 MUTANTS = (
+    ("the plan's digest leaves out the server's disk", DRIVER, "              \"serverDiskGb\": cfg.shape.disk_gb,\n", ""),
+    ("the chosen server type is ignored", DRIVER, "applications_shape(self.server_type)", "applications_shape(APPLICATIONS_TYPE)"),
+    ("the disk check keeps the usual size", DRIVER, "\"--inspect-target\", str(shape.disk_gb)", "\"--inspect-target\", str(DISK_GB)"),
     ("G7 window refusal removed from the plan", DRIVER,
      "    if conflicts:\n        raise Refused(\"G7: the planned lease", "    if False:\n        raise Refused(\"G7: the planned lease"),
     ("G7 window not rechecked at arming", DRIVER,

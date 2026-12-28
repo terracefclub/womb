@@ -105,6 +105,7 @@ class Shape:
     host_bound: int
     variants: tuple
     cost: dict
+    disk_gb: int = DISK_GB
 
     @property
     def worst_case_seconds(self):
@@ -112,16 +113,40 @@ class Shape:
 
 
 PROFILE_SHAPE = Shape(SERVER_TYPE, LOCATION, LEASE_SECONDS, 2700, HOST_BOUND, HOST_VARIANTS, COST)
-# A demonstration of the full profile (docs/production-demo.md): the smallest class above the 18 GiB it asserts, and
-# time for a larger system over a home connection and half an hour of load.
-APPLICATIONS_SHAPE = Shape("cx53", LOCATION, 18000, 4500, 9000, ("v0",), {
-    "serverType": "cx53", "listMonthlyUsd": 34.99, "ipv4MonthlyUsd": 0.60, "hourlyUsdInferred": 0.049,
-    "expectedUsd": 0.30, "capUsd": 5.0,
-    "basis": "list prices in infra/cloud/budget.ts and docs/access-relay.md (2026-10-31), billed hourly up to the "
-             "monthly price; 5 h x 0.049 + 19% VAT ~ 0.30 USD",
-    "worstCase": "if the driver and the expiry timer both fail, the server bills up to ~35.59 USD/month plus VAT "
-                 "until a person deletes it",
-})
+
+
+@dataclass(frozen=True)
+class ServerType:
+    memory_gb: int
+    disk_gb: int
+    list_monthly_usd: float
+    hourly_usd: float
+
+
+# What a demonstration of the full profile (docs/production-demo.md) may rent, the first by default: x86-64, at least the
+# 18 GiB and 40 GiB that the profile asserts. Facts and net prices from the provider's listing of 2026-12-28. Every run
+# needs the owner's approval of its type.
+DEMONSTRATION_TYPES = {
+    "cx53": ServerType(32, 320, 34.99, 0.0561),
+    "cpx62": ServerType(32, 640, 152.99, 0.2452),
+    "ccx33": ServerType(32, 240, 162.99, 0.2612),
+}
+APPLICATIONS_TYPE = "cx53"
+
+
+def applications_shape(name):
+    """Time for a larger system over a home connection and half an hour of load."""
+    server, hours = DEMONSTRATION_TYPES[name], 5
+    return Shape(name, LOCATION, hours * 3600, 4500, 9000, ("v0",), {
+        "serverType": name, "listMonthlyUsd": server.list_monthly_usd, "ipv4MonthlyUsd": 0.60,
+        "hourlyUsdInferred": server.hourly_usd, "expectedUsd": round(hours * server.hourly_usd * 1.19 + 0.01, 2), "capUsd": 5.0,
+        "basis": f"the provider's price listing (2026-12-28), billed hourly up to the monthly price; "
+                 f"{hours} h x {server.hourly_usd} + 19% VAT and one IPv4",
+        "worstCase": f"if the driver and the expiry timer both fail, the server bills up to ~{server.list_monthly_usd + 0.60:.2f} "
+                     "USD/month plus VAT until a person deletes it",
+    }, server.disk_gb)
+
+
 LOCATIONS = ("nbg1", "hel1", "fsn1")
 SYSTEMD = Path("/run/current-system/sw/bin")
 SYSTEMCTL = str(SYSTEMD / "systemctl")
@@ -367,6 +392,7 @@ class Config:
     refresh_seconds: float = REFRESH_SECONDS
     applications: bool = False  # a demonstration of the full profile (docs/production-demo.md)
     location: str = LOCATION
+    server_type: str = APPLICATIONS_TYPE  # a demonstration only
     bound_scale: float = 1.0  # tests shrink every bound; the plan records the real ones
 
     def __post_init__(self):
@@ -388,7 +414,7 @@ class Config:
 
     @property
     def shape(self):
-        return replace(APPLICATIONS_SHAPE if self.applications else PROFILE_SHAPE, location=self.location)
+        return replace(applications_shape(self.server_type) if self.applications else PROFILE_SHAPE, location=self.location)
 
     def tool(self, *parts):
         return str(self.source.joinpath(*parts))
@@ -765,7 +791,7 @@ def run_steps(cfg):
         Step("1.5c", "verify the RAM installer", tuple(kexec_tool + ["--verify-ram"]),
              guard="same pin, new boot", expected="ready", evidence="original-app-ram-ready.json",
              refresh=True, bound=240),
-        Step("1.5d", "install target and whole-disk receipt", tuple(kexec_tool + ["--inspect-target", str(DISK_GB)]),
+        Step("1.5d", "install target and whole-disk receipt", tuple(kexec_tool + ["--inspect-target", str(shape.disk_gb)]),
              guard="none", expected=f"EFI, {DISK}", evidence="original-app-disk.json", refresh=True, bound=180),
         Step("1.6a", "install plan and installed host key",
              tuple(cfg.py("infra", "nixos", "lease_install_plan.py") + [
@@ -1007,6 +1033,7 @@ def check_inputs(cfg, runner, *, at_run=False):
               "sourceSha256": source_sha, "kexecArchive": str(archive), "kexecSha256": cfg.kexec_sha256,
               "install": {k: outputs[k] for k in ("system", "disko", "installer", "device")}, "variants": variants,
               "sshCidr": cfg.ssh_cidr, "expectBaseline": cfg.expect_baseline, "serverType": cfg.shape.server_type,
+              "serverDiskGb": cfg.shape.disk_gb,
               "location": cfg.shape.location, "image": IMAGE, "leaseSeconds": cfg.shape.lease_seconds, "tools": tools,
               "childEnvironment": {k: v for k, v in env.items()}, "unitPath": cfg.unit_path, "pathDirectories": path_directories,
               "hostSteps": host_steps,
@@ -1970,6 +1997,8 @@ def add_inputs(parser):
     parser.add_argument("--applications", action="store_true",
                         help="a demonstration of the full profile on a larger server (docs/production-demo.md)")
     parser.add_argument("--location", choices=LOCATIONS, default=LOCATION, help="where to rent (stock differs by day)")
+    parser.add_argument("--server-type", choices=tuple(DEMONSTRATION_TYPES), default=APPLICATIONS_TYPE,
+                        help="with --applications: what to rent; the approval must name it")
     parser.add_argument("--min-free-gib", type=int, default=10)
     parser.add_argument("--queue-idle-command", help="optional: an executable that exits 0 when the heavy queue is idle")
 
@@ -1984,7 +2013,8 @@ def config_from(args):
                   child_path=args.child_path, rclone=args.rclone, restic=args.restic, sops=args.sops,
                   terrace_secrets=args.terrace_secrets, curl=args.curl, ssh=args.ssh,
                   expect_baseline=parse_baseline(args.expect_baseline), min_free_bytes=args.min_free_gib * 1024 ** 3,
-                  queue_command=args.queue_idle_command, applications=args.applications, location=args.location)
+                  queue_command=args.queue_idle_command, applications=args.applications, location=args.location,
+                  server_type=args.server_type)
 
 
 def parser():

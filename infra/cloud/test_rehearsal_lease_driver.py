@@ -558,6 +558,27 @@ class Demonstration(Harness):
         # The host steps still fit when the install took all of its time.
         self.assertGreater(18000 - bounds["1.6b"] - driver.TEARDOWN_RESERVE - driver.MARGIN, bounds["2.1-6"])
 
+    def test_another_server_type_reaches_every_step_and_the_digest(self):
+        usual = driver.make_plan(self.config(), self.tools, FIXED)
+        plan = driver.make_plan(self.config(server_type="cpx62"), self.tools, FIXED)
+        self.assertEqual({k for k in plan["inputs"] if plan["inputs"][k] != usual["inputs"][k]}, {"serverType", "serverDiskGb"})
+        self.assertEqual((plan["inputs"]["serverType"], plan["inputs"]["serverDiskGb"], plan["cost"]["serverType"]), ("cpx62", 640, "cpx62"))
+        self.assertIn("Server: cpx62 in hel1", driver.render_plan(plan, "0" * 64))
+        self.assertEqual(self.drive(self.config(server_type="cpx62")), driver.EXIT_PASS, self.err.getvalue())
+        for step in ("0.8a", "1.3b"):
+            self.assertEqual(self.call(step)[-4:], ["--server-type", "cpx62", "--location", "hel1"])
+        self.assertEqual(self.call("1.5d")[-2:], ["--inspect-target", "640"])
+        self.assertEqual(json.loads((self.R / "original-input.json").read_text())["appType"], "cpx62")
+
+    def test_every_allowed_type_meets_the_profile_and_stays_cheap(self):
+        budget = (Path(driver.__file__).parent / "budget.ts").read_text()
+        for name, server in driver.DEMONSTRATION_TYPES.items():
+            self.assertGreaterEqual(server.memory_gb, 18)
+            self.assertGreaterEqual(server.disk_gb, 40)
+            self.assertIn(f"  {name}: {round(server.list_monthly_usd * 100)},", budget)
+            self.assertLess(driver.applications_shape(name).cost["expectedUsd"], 2)
+        self.assertEqual(driver.Config.server_type, "cx53")
+
     def test_the_prepared_material_must_be_for_this_kind_of_lease(self):
         for changes, inputs in (({"applications": False}, {"device": self.DEVICE}), ({}, {})):
             self.prepared(**inputs)

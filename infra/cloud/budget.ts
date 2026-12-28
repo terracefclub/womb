@@ -17,10 +17,10 @@ export const DEFAULT_PLAN = {
 
 export const EU_LOCATIONS = ["fsn1", "nbg1", "hel1"] as const;
 
-// x86_64 shared-vCPU types. Arm (CAX) is excluded because the NixOS disk and
+// x86_64 types; ccx33 has dedicated vCPUs. Arm (CAX) is excluded because the NixOS disk and
 // boot profile is only tested for x86_64. cpx12 has no published USD list price
 // in the repo, so its cost always comes from the operator's account quote.
-export const SERVER_TYPES = ["cx23", "cx33", "cx43", "cx53", "cpx12", "cpx22", "cpx32", "cpx42"] as const;
+export const SERVER_TYPES = ["cx23", "cx33", "cx43", "cx53", "cpx12", "cpx22", "cpx32", "cpx42", "cpx62", "ccx33"] as const;
 
 // Public EU list prices in USD cents, excluding IPv4 and tax, checked 2026-10-31
 // (docs/access-relay.md cites the sources). They are references for tests and
@@ -33,6 +33,9 @@ export const LIST_PRICE_CENTS: Readonly<Record<string, number>> = {
   cpx22: 2299,
   cpx32: 4199,
   cpx42: 8199,
+  // From the provider's own price listing, read 2026-12-28.
+  cpx62: 15299,
+  ccx33: 16299,
 };
 
 export type MonthlyQuote = {
@@ -52,7 +55,7 @@ export type MonthlyQuote = {
 
 export function serverType(role: string, value: string): string {
   if (!(SERVER_TYPES as readonly string[]).includes(value)) {
-    throw new Error(`${role} must be one of the x86_64 shared-vCPU types ${SERVER_TYPES.join(", ")}`);
+    throw new Error(`${role} must be one of the x86_64 types ${SERVER_TYPES.join(", ")}`);
   }
   return value;
 }
