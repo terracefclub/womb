@@ -411,7 +411,7 @@ in
           host.succeed("/run/booted-system/specialisation/rolledback/bin/switch-to-configuration test", timeout=900)
           host.wait_for_unit("container@prod.service", timeout=900)
           refused = host.fail("terrace-environment release prod 2>&1", timeout=300)
-          assert "Refused: the database has 1 migration(s)" in refused, refused
+          assert "Refused: the database has 2 migration(s)" in refused, refused
           release("prod", "--restore-database")
           rolled = status()["prod"]
           assert rolled["released"] == OLD and [rolled["web"], rolled["cms"]] == [before["prod"]["web"], before["prod"]["cms"]], rolled
