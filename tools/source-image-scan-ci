@@ -29,7 +29,7 @@ image=$(build image)
 # accepts that only from the store paths in the audited closure.
 nix eval --impure --json -f "$recipe" libc --apply 'libc: [{
   package = "glibc";
-  inherit (libc) version;
+  version = (builtins.parseDrvName libc.name).version;
   advisories = ["CVE-2026-136270" "CVE-2026-146837" "CVE-2026-146838"];
   paths = map (output: builtins.unsafeDiscardStringContext libc.${output}.outPath) libc.outputs;
 }]' >"$work/patched.json"
