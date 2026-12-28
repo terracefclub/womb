@@ -258,6 +258,9 @@ in {
           proxy_protocol on;
           proxy_connect_timeout 5s;
           proxy_timeout 75s;
+          # Every route names an address, so nothing is looked up. nginx's checker
+          # refuses a variable proxy_pass without a resolver.
+          resolver 127.0.0.1;
           proxy_pass $terrace_environment;
         }
       '';
