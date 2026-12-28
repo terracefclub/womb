@@ -70,8 +70,8 @@ def until_sent(page, action, path, described, attempts=6):
 
 
 def until_shown(action, effect, described, attempts=6):
-    """Click until the click's effect is on the page: a control may be drawn before it works (see until_sent). A click
-    that worked is never repeated, because its effect is looked for first; return the attempt that did."""
+    """Click until the click's effect is on the page: a control may be drawn before it works (see until_sent). Before
+    each repeat the effect is looked for once more; return the attempt that brought it."""
     for attempt in range(1, attempts + 1):
         if attempt == 1 or not effect.is_visible():
             action()
@@ -424,9 +424,11 @@ def main():
                 assert field.count() == 1
 
                 def sign_field():
-                    # The tooltip marks an unsigned field: without it there is nothing to click, and a second click
-                    # on a signed field would clear it.
-                    field.scroll_into_view_if_needed(timeout=10000)
+                    # The tooltip marks an unsigned field. Once it is gone the click worked and only its effect is
+                    # awaited: a second click on a signed field would clear it.
+                    if not field.is_visible():
+                        return
+                    field.scroll_into_view_if_needed()
                     box = field.bounding_box()
                     assert box and 0 < box["width"] < 2048 and 0 < box["height"] < 2048
                     page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
@@ -516,9 +518,9 @@ def main():
                     stage = "native organisation create button"
                     page.get_by_role("button", name="Create organization", exact=True).wait_for()
                     ui_diagnostics["createButton"] = 1
-                    page.get_by_role("button", name="Create organization", exact=True).click()
                     stage = "native organisation dialog"
-                    page.get_by_role("dialog").wait_for()
+                    until_shown(page.get_by_role("button", name="Create organization", exact=True).click,
+                                page.get_by_role("dialog"), "organisation click")
                     ui_diagnostics["dialog"] = 1
                     stage = "native organisation name field"
                     page.get_by_label("Organization Name").fill("Synthetic Rehearsal")
@@ -532,7 +534,8 @@ def main():
                     assert re.fullmatch(r"/o/[a-zA-Z0-9_-]+", href)
                     stage = "native team creation"
                     page.goto(DOC + href + "/settings/teams")
-                    page.get_by_role("button", name="Create team", exact=True).first.click()
+                    until_shown(page.get_by_role("button", name="Create team", exact=True).first.click,
+                                page.get_by_role("dialog"), "team click")
                     page.get_by_label("Team Name").fill("Synthetic Rehearsal Team")
                     page.get_by_label("Team URL").fill("rehearsal-team")
                     stage = "native team form submission"

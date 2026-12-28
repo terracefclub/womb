@@ -92,8 +92,8 @@ platform/production-demo-server run RUN_DIRECTORY PLAN_DIGEST
 platform/production-demo-server discard RUN_DIRECTORY
 ```
 
-`check` puts its machine 160 ms per round trip away during the steps (`ROUND_TRIP_MS`), as far as Nuremberg was on 2026-12-28; a
-browser step that acted before its page was ready failed there and never nearby. It keeps the server busy for 10 minutes instead of 30 (`LOAD_MINUTES`) and tells the size check that its smaller machine is the declared
+`check` puts its machine 160 ms per round trip away during the steps (`ROUND_TRIP_MS`), as far as Nuremberg was on 2026-12-28:
+the signing page ignored the first click there, which never happened nearby. It keeps the server busy for 10 minutes instead of 30 (`LOAD_MINUTES`) and tells the size check that its smaller machine is the declared
 size, which only the test's own machine can be told; the demonstration above proves the real size and the load.
 
 `ADDRESS` is the builder's public IPv4 and the last argument of `plan` is what the provider account holds before the run; a
