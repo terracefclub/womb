@@ -605,6 +605,37 @@ class GateTests(unittest.TestCase):
     def judge(self, *entries, today=TODAY):
         return gate["judge"](self.directory, self.exceptions(*entries), today)
 
+    def test_patched_closure_finding_needs_no_entry_and_makes_one_stale(self):
+        patched = frozenset({("CVE-2026-12345", "nix", "app", "1.0")})
+        indexed = {"closure": {("CVE-2026-12345", "nix", "app", "1.0"): ("HIGH", False)}}
+        verdict = gate["judge_index"](indexed, {}, self.exceptions(), TODAY, patched)
+        self.assertTrue(verdict["passed"])
+        self.assertEqual(len(verdict["scopes"]["closure"]["patched"]), 1)
+        self.assertFalse(gate["judge_index"](indexed, {}, self.exceptions(entry(scopes=["closure"])), TODAY, patched)["passed"])
+        archive = {"archive": indexed["closure"]}
+        self.assertFalse(gate["judge_index"](archive, {}, self.exceptions(), TODAY, patched)["passed"])
+
+    def test_patched_needs_every_path_of_that_version(self):
+        fix = {"package": "glibc", "version": "2.44-94", "advisories": ["CVE-2026-12345"],
+               "paths": [f"/nix/store/{'a' * 32}-glibc-2.44-94", f"/nix/store/{'a' * 32}-glibc-2.44-94-bin"]}
+        old = f"/nix/store/{'b' * 32}-glibc-2.44-94"
+        other = f"/nix/store/{'c' * 32}-glibc-locales-2.44-94"
+        work = self.private / "proof"
+        work.mkdir()
+
+        def proven(paths, rewrite=True):
+            closure = {"rewrite": {}} if rewrite else {}
+            (work / "summary.json").write_text(json.dumps({"closure": closure}))
+            (work / "closure.rewritten.paths.json").write_text(json.dumps(dict.fromkeys(paths, {})))
+            return gate["proven_patched"](work, [fix])
+
+        key = ("CVE-2026-12345", "nix", "glibc", "2.44-94")
+        self.assertEqual(proven([fix["paths"][0], other]), {key})
+        self.assertEqual(proven([*fix["paths"], old]), set())
+        self.assertEqual(proven([old]), set())
+        self.assertEqual(proven([other]), set())
+        self.assertEqual(proven(fix["paths"], rewrite=False), set())
+
     def test_every_scope_needs_its_own_coverage(self):
         self.assertTrue(self.judge(entry())["passed"])
         verdict = self.judge(entry(scopes=["closure"]))

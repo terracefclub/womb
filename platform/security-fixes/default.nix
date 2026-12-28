@@ -108,6 +108,17 @@ in rec {
   # reach the sqlite it names, so it is built against the patched one.
   k3s = pkgs.k3s.override {inherit sqlite;};
   libraries = {inherit glibc speex cjson libsndfile sqlite;};
+  # Advisories that the graft fixes under an unchanged version, which a scanner
+  # cannot see. The closure gate (tools/closure-release-gate.py) drops them only
+  # for a closure whose glibc paths of that version are all among these builds.
+  patched = [
+    {
+      package = "glibc";
+      version = "2.44-94";
+      advisories = ["CVE-2026-136270" "CVE-2026-146837" "CVE-2026-146838"];
+      paths = map (output: builtins.unsafeDiscardStringContext glibc.${output}.outPath) glibc.outputs;
+    }
+  ];
   # Store names the rewrite changes, for the closure audit.
   renamed = let
     name = drv: builtins.substring 33 (-1) (baseNameOf (builtins.unsafeDiscardStringContext (toString drv)));
