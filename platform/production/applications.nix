@@ -46,7 +46,11 @@
       ''
       + builtins.readFile ./applications/terrace-applications.sh;
   };
-  webVault = import ../vaultwarden/web-source.nix;
+  # Only a rehearsal may bring another release with its own vault: the demonstration starts from the previous one.
+  webVault =
+    if cfg.instance == "rehearsal"
+    then config.terrace.vaultwarden.release.webvault
+    else import ../vaultwarden/web-source.nix;
   vaultwardenService = config.systemd.services.vaultwarden.serviceConfig;
 in {
   imports = [../documenso.nix ../windmill.nix ../vaultwarden.nix];

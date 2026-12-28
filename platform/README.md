@@ -147,6 +147,10 @@ Results are not linked by default. `CHECK_OUT_LINK` instead roots the result at 
 new link inside an existing private (0700, caller-owned) directory, for a result
 that runs after the build; the full rehearsal uses it for its driver.
 
+`CHECK_ROOM` ("GIB daemon|session MINUTES", see `heavy-room`) starts the build only when
+the shared builder has that room and time; each look happens right after the lock is
+taken, and between looks other checks get it. `BUILD_LOCK_TIMEOUT` bounds the whole wait.
+
 The lock descriptor is not inherited by the build. Cancellation returns 130/143,
 wall timeout 124, queue timeout 75 and invalid inputs/uncertain cleanup 2. A child
 returning zero after a timeout is still rejected. Completion also stops stray

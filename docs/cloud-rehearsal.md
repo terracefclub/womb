@@ -742,9 +742,10 @@ document says so:
 
 `infra/nixos/test_lease_host_vm.py`, run by `infra/nixos/lease-host-vm-run.sh`, gives
 the driver a host installed the lease's way. One UEFI/KVM guest is shaped like the
-CPX42:
+CPX42 except for its memory:
 - OVMF with a private variable store;
-- 16 GiB and 8 vCPUs;
+- 8 vCPUs and 8 GiB, because the builder is shared (`platform/heavy-room`); until
+  adoption the fixture shows the size check the declared size in `/proc/meminfo`;
 - one 320 GiB sparse qcow2 disk on virtio-SCSI (`/dev/sda`) beside a CD-ROM;
 - a virtio NIC on QEMU's user network, whose built-in DHCP server hands out the
   address.
@@ -764,7 +765,10 @@ It boots the pinned Debian 13 stock image. Then the fixture:
   takes its address by DHCP (`networking.useDHCP`, the Hetzner hardware module's
   path);
 - runs `pin` and `run` against `127.0.0.1:<port>`, a loopback forward to the guest's
-  port 22.
+  port 22. `run` gets the command and the whole environment that the lease driver
+  gives it (`rehearsal_lease_driver.py`, `run_steps` and `child_env`).
+
+`APPLICATIONS=1` rehearses the demonstration of the full profile instead: the host steps of `lease_host_steps.py list --applications`.
 
 The reboots in steps 4.1, 5.3 and 5.5 are real reboots of the guest through the
 firmware and the boot loader. Only the provider binding, the bootstrap review and the
@@ -804,7 +808,7 @@ infra/nixos/lease-host-vm-run.sh RUN_NAME EVIDENCE_DIR TFC_SOURCE NEXT_RELEASE_D
 ```
 
 Before the fixture the runner waits out the hours in which the host steps would meet a writer timer (the backup at 03:15 UTC, the sweep at 03:30, the weekly check on Sunday at 05:30), because the update steps refuse to start within 10 minutes of one. It is heavy (seven system builds per run, because the run's keys are build inputs,
-and a 16 GiB guest for about an hour) and is not a CI job.
+and an 8 GiB guest for about an hour) and is not a CI job.
 
 **What ran (2026-11-27, on the Linux build machine, synthetic data, no provider).**
 Development runs, each failure with its cause:
@@ -983,6 +987,11 @@ pin. [Lease 8](#lease-8-result-2026-12-18) passed this check on Hetzner.
 `now + 14400` and its cleanup timer is armed before anything is created; no build inside the lease; a lease that
 stops early is finished (no second attempt in the same run). The host steps start their own SFTP endpoint and
 forwards; the driver does not.
+
+**A demonstration of the full profile.** `--applications` (with material from `lease_host_steps.py prepare --device`) rents a
+CX53 for `now + 18000`, allows 4500 s for the install (3900 s of them to copy the system) and 9000 s for the host steps, and expects one system instead of the
+seven variants. `--location` chooses nbg1, hel1 or fsn1. `platform/production-demo-server` prepares and runs it
+([how](production-demo.md#on-a-rented-server)).
 
 **One change to an existing tool.** `infra/cloud/rehearsal_lease.py availability --directory D --credential-file F
 --server-type cpx42 --location nbg1` is new. It makes one GET listing (server types by name), writes

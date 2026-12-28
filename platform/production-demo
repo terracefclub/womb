@@ -12,23 +12,9 @@ set -euo pipefail
 : "${BUILD_LOCK:?set the shared build lock path}"
 [[ $# == 4 && -f $1 && -f $2 && -d $3 && ! -e $4 ]] || { sed -n 2,10p "$0" >&2; exit 2; }
 web_archive=$(realpath "$1") cms_archive=$(realpath "$2") tfc_source=$(realpath "$3")
-# On a builder short of memory the machines freeze and one can die in the middle of a run. Looked at between two heavy
-# builds: the lock is given back at once, because run-check below waits for it again.
-exec 9>>"$BUILD_LOCK"
-flock -n 9 || echo "production-demo: waiting for $BUILD_LOCK; no caller may hold it" >&2
-flock -w 28800 9 || { echo 'production-demo: the builder stayed busy for eight hours.' >&2; exit 75; }
-available=$(($(sed -n 's/^MemAvailable: *\([0-9]*\) kB$/\1/p' /proc/meminfo) / 1048576))
-((available >= 16)) || { echo "production-demo: $available GiB of memory is available, 16 GiB is needed; try again when the builder is quieter." >&2; exit 75; }
-# The builder may also limit what all Nix builds hold together, which freezes the machines in the same way.
+# Memory in MiB that all builds hold and cannot give up; empty when it cannot be read.
 builds=/sys/fs/cgroup$(systemctl show nix-daemon.service -p ControlGroup --value 2>/dev/null || true)
-# Memory in MiB that the builds hold and cannot give up; empty when it cannot be read.
 held() { awk '$1 == "anon" || $1 == "shmem" {n += $2} END {if (NR) print int(n / 1048576)}' "$builds/memory.stat" 2>/dev/null || true; }
-limit=$(cat "$builds/memory.high" 2>/dev/null || echo max)
-if [[ $limit =~ ^[0-9]+$ && -n $(held) ]]; then
-  free=$((limit / 1048576 - $(held)))
-  ((free >= 16384)) || { echo "production-demo: other builds leave $free MiB of the memory limit for builds, 16384 MiB is needed; try again later." >&2; exit 75; }
-fi
-exec 9>&-
 install -d -m 0700 "$4"
 receipts=$(realpath "$4")
 cd "$(dirname "$0")"
@@ -51,7 +37,7 @@ machines() {
 watcher=$!
 trap 'kill "$watcher" 2>/dev/null || true' EXIT
 code=0
-BUILD_LOCK_TIMEOUT=${BUILD_LOCK_TIMEOUT:-28800} CHECK_TIMEOUT=${CHECK_TIMEOUT:-14400} CHECK_BUILD_TIMEOUT=${CHECK_BUILD_TIMEOUT:-14400} \
+CHECK_ROOM="9 daemon $((90 + ${LOAD_MINUTES:-30}))" BUILD_LOCK_TIMEOUT=${BUILD_LOCK_TIMEOUT:-28800} CHECK_TIMEOUT=${CHECK_TIMEOUT:-14400} CHECK_BUILD_TIMEOUT=${CHECK_BUILD_TIMEOUT:-14400} \
   ./run-check --impure --file production-demo.nix --argstr runId "$run" --argstr loadMinutes "${LOAD_MINUTES:-30}" --argstr webArchive "$web_archive" --argstr cmsArchive "$cms_archive" \
   --argstr tfcSource "$tfc_source" 2>&1 >"$receipts/out-path" | tee "$receipts/run.log" >&2 || code=$?
 kill "$watcher" 2>/dev/null || true

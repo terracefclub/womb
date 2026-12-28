@@ -22,7 +22,7 @@ MUTANTS = (
     ("G7 window not rechecked at arming", DRIVER,
      "        if conflicts:\n            raise Failed(\"G7: arming now", "        if False:\n            raise Failed(\"G7: arming now"),
     ("G7 at arming ignores the timer's cleanup tail", DRIVER,
-     "utc(now + LEASE_SECONDS + TIMER_CLEANUP_SECONDS)", "utc(now + LEASE_SECONDS)"),
+     "utc(now + self.cfg.shape.lease_seconds + TIMER_CLEANUP_SECONDS)", "utc(now + self.cfg.shape.lease_seconds)"),
     ("two steps reordered: the timer armed after the foundation create", DRIVER,
      "            for current in run_steps(self.cfg):",
      "            for current in sorted(run_steps(self.cfg), key=lambda s: {\"1.1b\": \"1.2c\"}.get(s.id, s.id)):"),

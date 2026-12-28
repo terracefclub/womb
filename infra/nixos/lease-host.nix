@@ -36,7 +36,8 @@
   release ? null,
   previous ? null,
   identityContract ? null,
-  # Documenso, Windmill and Vaultwarden too, for a demonstration of the full profile (docs/production-demo.md).
+  # Documenso, Windmill and Vaultwarden too, for a demonstration of the full profile (docs/production-demo.md): one
+  # system at the pinned release with the rehearsal harness, and no update variants.
   applications ? false,
   # The Womb commit being built (`git rev-parse HEAD`), recorded in each system manifest; informational.
   wombRevision ? null,
@@ -53,7 +54,7 @@
     else import ../../platform/website-release.nix {inherit pkgs webArchive cmsArchive;};
   paired = pairStorageRun != null;
   first =
-    if paired
+    if paired || applications
     then next
     else if previous != null
     then previous
@@ -72,7 +73,18 @@
   };
   # The previous kept release runs on its own Node; the update to the pinned release changes it.
   olderNode = first ? nodePackage && !paired;
+  # What a demonstration adds: the shared checks and their harness, and the local mail sink.
+  runCaDirectory = pkgs.linkFarm "terrace-lease-run-ca" [
+    {
+      name = "ca.pem";
+      path = runCa;
+    }
+  ];
   localModule = {
+    imports = lib.optionals applications [
+      (import ../../platform/production/rehearsal.nix {ca = runCaDirectory;})
+      ../../platform/documenso/mailpit-test.nix
+    ];
     terrace.website = lib.optionalAttrs olderNode {
       inherit (first) nodePackage;
       nodeVersion = first.node;
@@ -84,10 +96,16 @@
       PermitListen = "127.0.0.1:22433";
     };
     environment.systemPackages = lib.optional paired pkgs.python3;
-    environment.etc = lib.optionalAttrs paired {"terrace/pair-app-ca.pem".source = runCa;} // lib.optionalAttrs applications {"terrace/run-ca.pem".source = runCa;};
-    terrace.documenso = lib.optionalAttrs applications {identityCaFile = "/etc/terrace/run-ca.pem";};
-    terrace.windmill = lib.optionalAttrs applications {identityCaFile = "/etc/terrace/run-ca.pem";};
-    terrace.vaultwarden = lib.optionalAttrs applications {identityCaFile = "/etc/terrace/run-ca.pem";};
+    environment.etc =
+      lib.optionalAttrs paired {"terrace/pair-app-ca.pem".source = runCa;}
+      // lib.optionalAttrs applications {
+        "terrace-demo-measure.py".source = ../../platform/production/demo/measure.py;
+        "terrace-demo-fill.py".source = ../../platform/production/demo/fill.py;
+        "documenso-signing-proof.py".source = ../../platform/documenso/signing-proof.py;
+      };
+    terrace.documenso = lib.optionalAttrs applications {identityCaFile = "/etc/terrace-rehearsal-ca.pem";};
+    terrace.windmill = lib.optionalAttrs applications {identityCaFile = "/etc/terrace-rehearsal-ca.pem";};
+    terrace.vaultwarden = lib.optionalAttrs applications {identityCaFile = "/etc/terrace-rehearsal-ca.pem";};
     sops.secrets = lib.optionalAttrs paired {"rehearsal/users-json".mode = "0400";};
     terrace.production = {
       instance = "rehearsal";
@@ -99,7 +117,7 @@
       inherit operatorKeys escrowRecipient;
       deploy.trustedKeys = deployKeys;
       # Manual TLS (the default mode); the expiry check verifies against the run CA.
-      tls.trustAnchorFile = trust;
+      tls = lib.optionalAttrs (!applications) {trustAnchorFile = trust;};
       app = {
         webHostname = "web.terrace.invalid";
         cmsHostname = "cms.terrace.invalid";
@@ -125,7 +143,7 @@
     };
     # Server-to-server calls to the public origins (OIDC discovery and introspection) go to this host's nginx,
     # which serves the run CA's leaf. The rehearsal instance accepts this; production refuses it.
-    systemd.services = lib.genAttrs ["terrace-cms" "terrace-cms-migrate" "terrace-cms-sweep" "terrace-web"] (_: {
+    systemd.services = lib.genAttrs (lib.optionals (!applications) ["terrace-cms" "terrace-cms-migrate" "terrace-cms-sweep" "terrace-web"]) (_: {
       environment.NODE_EXTRA_CA_CERTS = trust;
     });
   };
@@ -215,5 +233,10 @@ in
     // lib.optionalAttrs paired {evaluated = v0;}
     // lib.optionalAttrs (!paired) {
       inherit systems;
-      variants = pkgs.writeText "terrace-lease-app-variants.json" (builtins.toJSON (lib.mapAttrs (_: system: (built system).toplevel) systems) + "\n");
+      variants = pkgs.writeText "terrace-lease-app-variants.json" (builtins.toJSON (lib.mapAttrs (_: system: (built system).toplevel) (
+          if applications
+          then {inherit (systems) v0;}
+          else systems
+        ))
+        + "\n");
     }

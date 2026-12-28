@@ -112,7 +112,10 @@ class Listing(unittest.TestCase):
     def test_the_steps_are_the_run_sheet_order(self):
         self.assertEqual(steps.STEP_IDS, ("2.1", "3.1", "3.2", "3.3", "3.4", "3.5", "4.1", "5.1", "5.2", "5.3", "5.4",
                                           "5.5", "6"))
-        self.assertEqual(set(steps.STEP_FUNCTIONS), set(steps.STEP_IDS))
+        demonstration = [step.id for step in steps.APPLICATION_STEPS]
+        self.assertEqual(demonstration, ["2.1", "3.1", "3.2", "3.3", "3.4", "3.5", "A1", "A2", "A3", "A4", "4.1", "A5", "6"])
+        self.assertEqual(set(steps.STEP_FUNCTIONS), {*steps.STEP_IDS, *demonstration})
+        self.assertIn("A3   years of data", quiet(steps.main, ["list", "--applications"])[1])
 
     def test_run_certificates_outlast_the_hosts_expiry_check(self):
         # The leaf must keep more than the check's 14 days for a run of hours, with a week of margin.
@@ -747,6 +750,147 @@ class StepHarness(unittest.TestCase):
         if text:
             self.assertIn(text, str(caught.exception))
         return caught.exception
+
+
+DEVICE = f"/nix/store/{'v' * 32}-terrace-lease-device"
+
+
+class Demonstration(StepHarness):
+    """The steps of `prepare --device`: the harness services.py gets, and what differs in the steps both runs share."""
+
+    def setUp(self):
+        super().setUp()
+        self.d.inputs["device"] = DEVICE
+        (self.dir.run / steps.DEVICE).mkdir(mode=0o700)
+        (self.dir.run / steps.DEVICE / "documenso-functional").mkdir(mode=0o700)
+
+    def test_services_get_every_name_they_need(self):
+        services = steps.load_services(self.d)
+        for name in ("create_everything", "use_everything", "busy", "measured", "restore_in_place", "discard_replaced",
+                     "public_listeners", "health", "witness", "kept", "open_windmill", "applications", "backup"):
+            self.assertTrue(callable(services[name]), name)
+        self.assertEqual((services["LOAD_MINUTES"], services["DECLARED_MIB"], services["CLOSURE_MIB"]), (30, 18432, 0))
+
+    def test_commands_reach_the_server_by_pinned_ssh_and_the_device_by_its_box(self):
+        fake = self.host([(r"sudo -n bash -c", (0, "server\n", "")), (r"terrace-demo-device", (0, "device\n", ""))])
+        services = steps.load_services(self.d)
+        self.assertEqual(services["app"].succeed("true"), "server\n")
+        self.assertEqual(services["operator"].execute("true"), (0, "device\n"))
+        server, device = (argv for argv, _ in fake.calls)
+        self.assertIn("StrictHostKeyChecking=yes", server)
+        self.assertEqual(server[-1], "sudo -n bash -c 'set -euo pipefail; true'")
+        run = self.dir.run.resolve()
+        self.assertEqual(device, [f"{DEVICE}/bin/terrace-demo-device", str(run / "device"), str(run / "run-ca.pem"),
+                                  str(run / "host-steps/https/sock"), "true"])
+
+    def test_a_failed_command_and_a_false_assertion_fail_the_step(self):
+        self.host([(r"bash -c", (3, "", "no\n"))])
+        services = steps.load_services(self.d)
+        self.fails(services["app"].succeed, "false", text="exit 3")
+        self.assertEqual(services["app"].fail("false"), "")
+
+        @steps.with_services
+        def wrong(_d, _s):
+            raise AssertionError("two of three")
+        self.fails(wrong, self.d, text="two of three")
+
+    def test_an_assertion_that_quotes_a_secret_is_not_repeated(self):
+        self.d.redactor.add_bytes(b"synthetic-secret-value-1234", "a secret")
+
+        @steps.with_services
+        def leaks(_d, _s):
+            raise AssertionError("got synthetic-secret-value-1234")
+        self.assertNotIn("1234", str(self.fails(leaks, self.d)))
+
+    def test_a_handed_over_file_stays_out_of_the_transcript(self):
+        with mock.patch.object(self.d, "pipe", return_value=(0, b'{"token": "signing"}', b"", 0.1)):
+            steps.load_services(self.d)["hand_over"]("/var/lib/x/recipient.json", "/root/documenso-functional/recipient.json")
+        path = self.dir.run / "device/documenso-functional/recipient.json"
+        self.assertEqual((path.read_text(), path.stat().st_mode & 0o777), ('{"token": "signing"}', 0o400))
+        self.d.evidence.close_step()
+        self.assertNotIn("signing\"", (self.dir.evidence / "transcripts/2.1.log").read_text())
+
+    def test_only_applications_that_wait_for_their_release_step_may_be_closed(self):
+        closed = {"ActiveState": "inactive", "Result": "success", "ConditionResult": "no"}
+        units = {"nginx.service": dict(closed, ActiveState="active"), "vaultwarden.service": closed}
+        with mock.patch.object(self.d, "wanted_units", return_value=sorted(units)), \
+                mock.patch.object(self.d, "unit_states", return_value=units), \
+                mock.patch.object(self.d, "failed_units", return_value=[""]):
+            self.d.settled()
+            self.d.applications_open = True
+            self.fails(self.d.settled, text="vaultwarden.service active")
+            self.d.applications_open = False
+            del self.d.inputs["device"]
+            self.fails(self.d.settled, text="vaultwarden.service active")
+
+    def test_inputs_name_the_kind_of_run(self):
+        os.rmdir(self.d.work)
+        variants = json.loads(self.dir.variants.read_text())
+        inputs = self.dir.run / steps.INPUTS_JSON
+        base = json.loads(inputs.read_text())
+        inputs.write_text(json.dumps(base | {"device": DEVICE}))
+        with self.assertRaisesRegex(steps.Refused, "variants"):
+            steps.check_run(self.dir.run, "127.0.0.1", 2222, self.dir.variants)
+        self.dir.variants.write_text(json.dumps({"v0": variants["v0"]}))
+        self.assertEqual(steps.check_run(self.dir.run, "127.0.0.1", 2222, self.dir.variants)[2]["device"], DEVICE)
+        inputs.write_text(json.dumps(base | {"device": "/tmp/device"}))
+        with self.assertRaisesRegex(steps.Refused, "device"):
+            steps.check_run(self.dir.run, "127.0.0.1", 2222, self.dir.variants)
+        inputs.write_text(json.dumps(base))
+        with self.assertRaisesRegex(steps.Refused, "variants"):
+            steps.check_run(self.dir.run, "127.0.0.1", 2222, self.dir.variants)
+
+    def services(self, **changes):
+        """Stand-ins for services.py: every check passes, `app` and `operator` succeed with OUTPUT."""
+        output = changes.pop("output", "closed until terrace-applications apply\n" * 3)
+        machine = mock.Mock()
+        machine.succeed.return_value = output
+        real = steps.load_services(self.d)
+        names = {name: mock.Mock(return_value={}) for name in real if callable(real[name])}
+        self.d.services = real | names | {"app": machine, "operator": machine, "step": real["step"]} | changes
+        return self.d.services
+
+    def forward(self, alive):
+        def start(name, _argv, *_rest):
+            self.d.processes[name] = (mock.Mock(poll=mock.Mock(return_value=None if alive else 255), pid=1), None)
+            if alive:
+                (self.d.work / steps.HTTPS_SOCKET).write_text("")
+        for patch in (mock.patch.object(self.d, "start_background", side_effect=start),
+                      mock.patch.object(self.d, "stop_background", return_value=True),
+                      mock.patch.object(self.d, "settled", return_value={})):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_the_first_step_opens_closed_applications_behind_a_closed_port(self):
+        self.forward(alive=True)
+        self.services()
+        self.d.address = "203.0.113.10"
+        with mock.patch.object(steps.socket, "create_connection", side_effect=OSError):
+            steps.step_a1(self.d)
+        self.assertTrue(self.d.applications_open)
+        with mock.patch.object(steps.socket, "create_connection"):
+            self.fails(steps.step_a1, self.d, text="TCP 443")
+        self.services(output="closed until terrace-applications apply\n" * 2)
+        self.fails(steps.step_a1, self.d, text="every application is closed")
+
+    def test_a_forward_that_dies_fails_the_step(self):
+        self.forward(alive=False)
+        self.fails(steps.open_device_forward, self.d, text="forward came up")
+
+    def test_the_restore_needs_the_backup_before_the_load(self):
+        self.forward(alive=True)
+        services = self.services()
+        self.fails(steps.step_a4, self.d, text="a backup was taken")
+        self.d.snapshot = "abc"
+        steps.step_a4(self.d)
+        services["restore_in_place"].assert_called_once_with("abc")
+
+    def test_the_clean_up_removes_the_forwards_socket(self):
+        socket_path = self.d.work / steps.HTTPS_SOCKET
+        socket_path.parent.mkdir(mode=0o700)
+        socket_path.write_text("")
+        self.assertTrue(self.d.cleanup())
+        self.assertFalse(self.d.work.exists())
 
 
 def first_boot_rules(d, **overrides):
@@ -1515,6 +1659,21 @@ class Steps(StepHarness):
         self.setUp()
         self.final(offhost=steps.Failed("2 snapshot(s) of host app"))
         self.fails(steps.step_6, self.d)
+
+    def test_6_after_a_demonstration_wants_every_backup_off_the_host(self):
+        for kept in (5, 1):
+            self.setUp()
+            self.final()
+            self.d.inputs["device"] = DEVICE
+            self.patch(require_forward=None,
+                       root=table([(r"restic primary snapshots", (0, json.dumps([{}] * kept))),
+                                   (r"^test ! -e \S+/deployments.log$", (0, "")),
+                                   (r"deployments.log", (1, "", "No such file")), (r".", (0, "x\n"))]))
+            if kept == 1:
+                self.fails(steps.step_6, self.d, text="first backup")
+            else:
+                steps.step_6(self.d)
+                self.assertEqual(steps.restic_offhost.call_args.args[1], 5)
 
 
 class ClaimedBehaviours(unittest.TestCase):
