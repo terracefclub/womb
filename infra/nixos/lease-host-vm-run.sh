@@ -17,7 +17,7 @@
 #
 # APPLICATIONS=1 rehearses a demonstration of the full profile (docs/production-demo.md, "On a rented server") on an
 #               8 GiB guest instead: PREVIOUS_RELEASE_DIR is not used (pass -), LOAD_MINUTES (default 10) is its load
-#               and DISK_GB (default 320) its disk
+#               DISK_GB (default 320) its disk, and ROUND_TRIP_MS (default 160) its distance during the host steps
 # SKIP_EVAL_CHECK=1  development only: leave out the half-hour evaluation check when it passed for the same modules
 # BUILD_LOCK    required: the build machine's shared lock file, held for the evaluation, the builds and the VM run
 # Run it from a clean checkout of the revision under test (the script's own repository).
@@ -132,7 +132,7 @@ NEXT=$(jq -r .revision "$REPO/platform/website-release.json")
 PREV=$(jq -r .revision "$REPO/platform/production/deploy-previous-release.json")
 if [[ -n $APPLICATIONS ]]; then
   # shellcheck disable=SC2154 # tools.env sets it
-  kind=(--device "$device") size=(--load-minutes "${LOAD_MINUTES:-10}" --disk-gb "${DISK_GB:-320}")
+  kind=(--device "$device") size=(--load-minutes "${LOAD_MINUTES:-10}" --disk-gb "${DISK_GB:-320}" --round-trip-ms "${ROUND_TRIP_MS:-160}")
 else
   kind=(--previous-web-archive "$(pick "$RP" web "$PREV")" --previous-cms-archive "$(pick "$RP" cms "$PREV")") size=()
 fi
@@ -186,7 +186,7 @@ install -d -m 0700 "$OUT"
 # The guest is a process of this user, whose processes together may use only so much: above memory.high the kernel holds
 # them all back, and steps then fail on time limits (seen 2026-12-26 beside another project's 7 GB build). An 8 GiB guest
 # with its browsers needs about 10 GiB.
-room() { "$REPO/platform/heavy-room" --once 10 session "$([[ -n $APPLICATIONS ]] && echo $((80 + ${LOAD_MINUTES:-10})) || echo 150)"; }
+room() { "$REPO/platform/heavy-room" --once 10 session "$([[ -n $APPLICATIONS ]] && echo $((100 + ${LOAD_MINUTES:-10})) || echo 150)"; }
 wait_for_room() {
   while ! room && (( ! interrupted )); do
     (( room_minutes++ < 480 )) || { echo "gave up: the builder had no room for the guest for eight hours"; return 1; }

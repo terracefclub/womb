@@ -989,8 +989,8 @@ stops early is finished (no second attempt in the same run). The host steps star
 forwards; the driver does not.
 
 **A demonstration of the full profile.** `--applications` (with material from `lease_host_steps.py prepare --device`) rents a
-CX53, or with `--server-type` a CPX62 or CCX33, for `now + 18000`, allows 4500 s for the install (3900 s of them to copy the system) and 9000 s for the host steps, and expects one system instead of the
-seven variants. `--location` chooses nbg1, hel1 or fsn1. `platform/production-demo-server` prepares and runs it
+CX53, or with `--server-type` a CPX62 or CCX33, for `now + 18000`, allows 4500 s for the install (3900 s of them to copy the system) and 11700 s for the host steps, and expects two systems instead of the
+seven variants: the start with each application's previous release, and the update to the current ones. `--location` chooses nbg1, hel1 or fsn1. `platform/production-demo-server` prepares and runs it
 ([how](production-demo.md#on-a-rented-server)).
 
 **One change to an existing tool.** `infra/cloud/rehearsal_lease.py availability --directory D --credential-file F

@@ -117,6 +117,34 @@ def applications(names, status=0):
     return out
 
 
+def expect(units, wanted, label):
+    actual = {unit: app.succeed(f"systemctl show {unit}.service -p ActiveState --value").strip() for unit in units}
+    assert all(value == wanted for value in actual.values()), f"{label}: {actual}"
+
+
+def apply_update(before, old):
+    """After the switch to newer releases: closed until each database is migrated, which keeps all earlier data."""
+    expect(APPLICATIONS, "inactive", "after the update")
+    assert app.succeed("terrace-applications status").count("closed until terrace-applications apply") == 3
+    applications("")
+    expect(APPLICATIONS, "active", "after the update was applied")
+    kept(before, "update")
+    new = ledgers()
+    assert all(new[name] > old[name] for name in old), f"an application did not change its database: {old} to {new}"
+    return new
+
+
+def older_releases_refuse(before, new):
+    """After the switch back: the older releases refuse the newer databases and change nothing."""
+    expect(APPLICATIONS, "inactive", "after the rollback")
+    applications("", status=1)
+    for name in LEDGERS:
+        app.succeed(f"journalctl --namespace='*' -t terrace-{name}-migrate --no-pager | grep -q 'A newer release changed this database'")
+    expect(APPLICATIONS, "inactive", "after the refusal")
+    assert ledgers() == new
+    kept(before, "refusal")
+
+
 def newest_snapshot():
     snapshots = json.loads(app.succeed("terrace-backup restic primary snapshots --json 2>/dev/null"))
     return max(snapshots, key=lambda item: item["time"])["id"]

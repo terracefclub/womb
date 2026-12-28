@@ -113,9 +113,9 @@ class Listing(unittest.TestCase):
         self.assertEqual(steps.STEP_IDS, ("2.1", "3.1", "3.2", "3.3", "3.4", "3.5", "4.1", "5.1", "5.2", "5.3", "5.4",
                                           "5.5", "6"))
         demonstration = [step.id for step in steps.APPLICATION_STEPS]
-        self.assertEqual(demonstration, ["2.1", "3.1", "3.2", "3.3", "3.4", "3.5", "A1", "A2", "A3", "A4", "4.1", "A5", "6"])
+        self.assertEqual(demonstration, ["2.1", "3.1", "3.2", "3.3", "3.4", "3.5", "A1", "A2", "U1", "A3", "A4", "4.1", "A5", "6"])
         self.assertEqual(set(steps.STEP_FUNCTIONS), {*steps.STEP_IDS, *demonstration})
-        self.assertIn("A3   years of data", quiet(steps.main, ["list", "--applications"])[1])
+        self.assertIn("U1   years of data", quiet(steps.main, ["list", "--applications"])[1])
 
     def test_run_certificates_outlast_the_hosts_expiry_check(self):
         # The leaf must keep more than the check's 14 days for a run of hours, with a week of margin.
@@ -767,7 +767,8 @@ class Demonstration(StepHarness):
     def test_services_get_every_name_they_need(self):
         services = steps.load_services(self.d)
         for name in ("create_everything", "use_everything", "busy", "measured", "restore_in_place", "discard_replaced",
-                     "public_listeners", "health", "witness", "kept", "open_windmill", "applications", "backup"):
+                     "public_listeners", "health", "witness", "kept", "open_windmill", "applications", "backup", "ledgers",
+                     "apply_update", "older_releases_refuse"):
             self.assertTrue(callable(services[name]), name)
         self.assertEqual((services["LOAD_MINUTES"], services["DECLARED_MIB"], services["CLOSURE_MIB"]), (30, 18432, 0))
 
@@ -831,7 +832,7 @@ class Demonstration(StepHarness):
         inputs.write_text(json.dumps(base | {"device": DEVICE}))
         with self.assertRaisesRegex(steps.Refused, "variants"):
             steps.check_run(self.dir.run, "127.0.0.1", 2222, self.dir.variants)
-        self.dir.variants.write_text(json.dumps({"v0": variants["v0"]}))
+        self.dir.variants.write_text(json.dumps({"v0": variants["v0"], "update": variants["v1"]}))
         self.assertEqual(steps.check_run(self.dir.run, "127.0.0.1", 2222, self.dir.variants)[2]["device"], DEVICE)
         inputs.write_text(json.dumps(base | {"device": "/tmp/device"}))
         with self.assertRaisesRegex(steps.Refused, "device"):
@@ -877,13 +878,69 @@ class Demonstration(StepHarness):
         self.forward(alive=False)
         self.fails(steps.open_device_forward, self.d, text="forward came up")
 
-    def test_the_restore_needs_the_backup_before_the_load(self):
+    def switch(self, target, runs=None, result="success"):
+        """terrace-production switched to TARGET and recorded RESULT; RUNS is what runs then."""
+        systems = {"current": runs or target, "booted": self.d.variants["v0"]}
+        for name, value in (("activate", mock.Mock(seconds=1.0)), ("systems", systems),
+                            ("records", [{"phase": "finished", "result": result, "to": target}])):
+            patch = mock.patch.object(self.d, name, return_value=value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_the_way_back_refuses_first_and_restores_the_backup_before_the_update(self):
+        self.d.variants = {"v0": "/v0", "update": "/update"}
         self.forward(alive=True)
         services = self.services()
+        self.switch("/v0")
         self.fails(steps.step_a4, self.d, text="a backup was taken")
-        self.d.snapshot = "abc"
+        self.d.snapshot, self.d.ledgers, self.d.old_ledgers = "abc", {"vaultwarden": 61}, {"vaultwarden": 48}
+        order = mock.Mock()
+        for name in ("older_releases_refuse", "restore_in_place", "use_everything"):
+            order.attach_mock(services[name], name)
+        services["ledgers"].return_value = {"vaultwarden": 61}
+        self.fails(steps.step_a4, self.d, text="back at the schema")
+        order.reset_mock()
+        self.d.activate.reset_mock()
+        services["ledgers"].return_value = {"vaultwarden": 48}
         steps.step_a4(self.d)
+        self.d.activate.assert_called_once_with("rollback")
+        self.assertEqual([call[0] for call in order.mock_calls], ["older_releases_refuse", "restore_in_place", "use_everything"])
+        self.assertEqual(services["older_releases_refuse"].call_args.args[1], {"vaultwarden": 61})
         services["restore_in_place"].assert_called_once_with("abc")
+
+    def update(self, signed=(steps.DEPLOY_KEY,), **switch):
+        self.d.variants = {"v0": "/v0", "update": "/update"}
+        self.switch(**({"target": "/update"} | switch))
+        services = self.services(ledgers=mock.Mock(return_value={"vaultwarden": 48}), backup=mock.Mock(return_value="abc"),
+                                 apply_update=mock.Mock(return_value={"vaultwarden": 61}))
+        self.order = mock.Mock()
+        with mock.patch.object(self.d, "deploy", return_value={"signedBy": list(signed)}) as deploy, \
+                mock.patch.object(steps, "update_guard") as guard, \
+                mock.patch.object(self.d, "settled", return_value={}) as settled:
+            for name, call in (("backup", services["backup"]), ("deploy", deploy), ("guard", guard),
+                               ("activate", self.d.activate), ("apply", services["apply_update"]), ("settled", settled)):
+                self.order.attach_mock(call, name)
+            return services, steps.step_u1(self.d)
+
+    def test_the_update_is_signed_and_migrates_every_database(self):
+        services, facts = self.update()
+        self.d.activate.assert_called_once_with("activate", "/update")
+        self.assertEqual([call[0] for call in self.order.mock_calls],
+                         ["backup", "deploy", "guard", "activate", "apply", "settled"])
+        self.assertEqual((facts["schemaChanges"], self.d.snapshot, self.d.ledgers), ({"vaultwarden": 13}, "abc", {"vaultwarden": 61}))
+        services["use_everything"].assert_called_once_with("updated")
+
+    def test_an_update_that_is_unsigned_failed_or_not_running_fails_the_step(self):
+        for changes, text in (({"signed": ()}, "signature"), ({"result": "failed"}, "recorded success"),
+                              ({"runs": "/v0"}, "runs")):
+            with self.subTest(text):
+                self.fails(lambda changes=changes: self.update(**changes), text=text)
+
+    def test_the_load_needs_the_update(self):
+        self.d.variants = {"v0": "/v0", "update": "/update"}
+        self.switch("/v0")
+        self.services()
+        self.fails(steps.step_a3, self.d, text="the update runs")
 
     def test_the_clean_up_removes_the_forwards_socket(self):
         socket_path = self.d.work / steps.HTTPS_SOCKET
@@ -1667,8 +1724,8 @@ class Steps(StepHarness):
             self.d.inputs["device"] = DEVICE
             self.patch(require_forward=None,
                        root=table([(r"restic primary snapshots", (0, json.dumps([{}] * kept))),
-                                   (r"^test ! -e \S+/deployments.log$", (0, "")),
-                                   (r"deployments.log", (1, "", "No such file")), (r".", (0, "x\n"))]))
+                                   (r"deployments.log", (0, json.dumps({"phase": "finished"}) + "\n")),
+                                   (r".", (0, "x\n"))]))
             if kept == 1:
                 self.fails(steps.step_6, self.d, text="first backup")
             else:

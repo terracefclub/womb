@@ -15,7 +15,8 @@ Subcommands:
   run RUN ...              steps 2.1 to 6 (or a selection) against the host; --dry-run validates and lists only
 
 `prepare --device` prepares a demonstration of the full profile instead (docs/production-demo.md, "On a rented server"):
-`run` then follows APPLICATION_STEPS, in which synthetic people use every application, and leaves out the updates.
+`run` then follows APPLICATION_STEPS, in which synthetic people use every application and the one update is that of the
+applications.
 
 Nothing here prints a private key, a secret value or the provider token. SSH is always pinned: StrictHostKeyChecking
 yes, no global known hosts, BatchMode, IdentitiesOnly, ed25519 host keys only, never trust on first use (G3).
@@ -61,6 +62,7 @@ WORK = "host-steps"                       # the driver's own scratch (removed by
 DEVICE = "device"                         # the synthetic people's device: its home directory (prepared by `prepare --device`)
 HOST = "app"
 VARIANTS = ("v0", "v1", "release", "v2", "v3", "v4", "v5")
+APPLICATION_VARIANTS = ("v0", "update")  # a demonstration: the applications' previous releases, then the current ones
 TIMERS = ("terrace-backup.timer", "terrace-backup-check.timer", "terrace-cms-sweep.timer")
 PREVIOUS_RELEASE = ROOT / "platform/production/deploy-previous-release.json"
 NEXT_RELEASE = ROOT / "platform/website-release.json"
@@ -230,15 +232,21 @@ APPLICATION_STEPS = (
          "the HTTPS forward answers",
          "a document sent, signed and sealed; private variable and scripts run; vault items and files stored",
          "seconds of each check"),
-    Step("A3", "years of data, then visitors, large scripts, people and backups together",
-         "every service passes its check on the filled server",
+    Step("U1", "years of data and a backup, then a signed update to the current release of each application",
+         "the deploy path is on and no writer timer is near",
+         "every application is closed until terrace-applications apply; each database changes, the checked records do "
+         "not; people sign in and work again",
+         "copy seconds, deployment record, schema changes, seconds of each check"),
+    Step("A3", "visitors, large scripts, people and backups together",
+         "every service passed its check on the filled, updated server",
          "at most 1 percent of the visitors' requests fail, every script succeeds, no process is ended for memory, at "
          "most three quarters of the declared memory and disk used",
          "memory, disk, response times, jobs, backups"),
-    Step("A4", "the applications' data restored in place from the backup before the load",
-         "the backup finished before the load",
-         "the checked records are those of the backup, and people sign in and work again",
-         "restore seconds and seconds of each check"),
+    Step("A4", "back to the previous releases, with the data of the backup before the update",
+         "a backup was taken before the update",
+         "the previous releases refuse the newer databases and change nothing; after the restore the checked records are "
+         "those of the backup, and people sign in and work again",
+         "deployment record, restore seconds and seconds of each check"),
     STEPS[STEP_IDS.index("4.1")],
     Step("A5", "every application used again after the reboot",
          "the HTTPS forward answers again",
@@ -520,6 +528,8 @@ class Driver:
     load_minutes: int = 30
     snapshot: str = None
     kept_records: dict = None
+    ledgers: dict = None
+    old_ledgers: dict = None
     applications_open: bool = False
     services: dict = None
 
@@ -1444,9 +1454,7 @@ def step_5_5(d):
 def step_6(d):
     o = {}
     o["generations"] = d.root("nix-env --profile /nix/var/nix/profiles/system --list-generations", 60).out
-    # A demonstration makes no signed switch, and the first one writes this file.
-    log = "/var/lib/terrace-production/deployments.log"
-    o["deployments"] = [json.loads(line) for line in d.root(f"test ! -e {log}" if d.device else f"cat {log}", 60)
+    o["deployments"] = [json.loads(line) for line in d.root("cat /var/lib/terrace-production/deployments.log", 60)
                         .out.splitlines() if line.strip()]
     o["bootEntries"] = d.root("bootctl list --no-pager 2>&1 | grep -E '^ *(title|id|version|linux|initrd):' || true",
                               60).out
@@ -1602,32 +1610,62 @@ def step_a2(d, s):
     s["create_everything"]()
 
 
+def switched(d, target, *arguments):
+    """A switch of the running system by terrace-production, recorded as finished without an unexpected unit."""
+    result = d.activate(*arguments)
+    record = d.finished(d.records())
+    d.expect(record["result"] == "success" and record["to"] == target, f"{arguments[0]} recorded success")
+    d.expect(d.systems()["current"] == target, f"the system of the {arguments[0]} runs")
+    return record | {"seconds": round(result.seconds, 1)}
+
+
 @with_services
-def step_a3(d, s):
+def step_u1(d, s):
     with s["step"]("a few years of data"):
         filled = s["app"].succeed("python3 /etc/terrace-demo-fill.py 2>&1", timeout=1800)
-    d.kept_records, d.snapshot = s["witness"](), s["backup"]()
-    s["use_everything"]("filled")
+    d.kept_records, old, d.snapshot = s["witness"](), s["ledgers"](), s["backup"]()
+    d.old_ledgers = old
+    deploy = d.deploy("update", DEPLOY_KEY)
+    d.expect(deploy["signedBy"] == [DEPLOY_KEY], "the update carries the working deploy key's signature")
+    update_guard(d)
+    with s["step"]("switch to the current releases"):
+        record = switched(d, d.variants["update"], "activate", d.variants["update"])
+    with s["step"]("each database migrated"):
+        d.ledgers = s["apply_update"](d.kept_records, old)
+    d.settled()
+    s["use_everything"]("updated")
+    return {"filled": filled.strip()[-2000:], "deploy": deploy, "activate": record,
+            "schemaChanges": {name: d.ledgers[name] - old[name] for name in old}}
+
+
+@with_services
+def step_a3(d, s):
+    d.expect(d.systems()["current"] == d.variants["update"], "the update runs")
     with s["step"](f"{d.load_minutes} minutes of load"):
         load = s["busy"]()
-    return {"filled": filled.strip()[-2000:], "measured": s["measured"]() | {"load": load}}
+    return {"measured": s["measured"]() | {"load": load}}
 
 
 @with_services
 def step_a4(d, s):
-    d.expect(bool(d.snapshot), "a backup was taken before the load")
+    d.expect(bool(d.snapshot), "a backup was taken before the update")
+    after = s["witness"]()
+    with s["step"]("back to the previous releases, which refuse the newer databases"):
+        record = switched(d, d.variants["v0"], "rollback")
+        s["older_releases_refuse"](after, d.ledgers)
     with s["step"]("restore in place"):
         s["restore_in_place"](d.snapshot)
     d.settled()
     s["kept"](d.kept_records, "restore in place")
-    s["use_everything"]("restored", restored=True)
+    d.expect(s["ledgers"]() == d.old_ledgers, "each database is back at the schema from before the update")
+    s["use_everything"]("rolled back", restored=True)
     measured = s["measured"]()
     s["app"].succeed("touch /run/demo-measure-stop")
     s["discard_replaced"]()
     s["health"]("restored")
     d.kept_records = s["witness"]()
     d.stop_background("device-forward")
-    return {"measured": measured}
+    return {"measured": measured, "rollback": record}
 
 
 @with_services
@@ -1641,7 +1679,7 @@ def step_a5(d, s):
 
 STEP_FUNCTIONS = {"2.1": step_2_1, "3.1": step_3_1, "3.2": step_3_2, "3.3": step_3_3, "3.4": step_3_4,
                   "3.5": step_3_5, "4.1": step_4_1, "5.1": step_5_1, "5.2": step_5_2, "5.3": step_5_3,
-                  "5.4": step_5_4, "5.5": step_5_5, "6": step_6, "A1": step_a1, "A2": step_a2, "A3": step_a3,
+                  "5.4": step_5_4, "5.5": step_5_5, "6": step_6, "A1": step_a1, "A2": step_a2, "U1": step_u1, "A3": step_a3,
                   "A4": step_a4, "A5": step_a5}
 
 
@@ -1727,7 +1765,7 @@ def check_run(run, address, port, variants_path, tools=None, sftp_seconds=14400)
     if os.path.lexists(run / WORK):
         raise Refused(f"{WORK} exists in the run directory: an earlier run did not clean up")
     inputs = load_inputs(run)
-    variants = read_variants(variants_path, ("v0",) if inputs.get("device") else VARIANTS)
+    variants = read_variants(variants_path, APPLICATION_VARIANTS if inputs.get("device") else VARIANTS)
     if inputs.get("device"):
         private_directory(run / DEVICE)
     if tools is not None:

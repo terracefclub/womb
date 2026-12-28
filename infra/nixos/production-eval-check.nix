@@ -518,8 +518,24 @@
   fullLease =
     (leaseWith {
       applications = true;
-      extraModules = appModules;
-    }).systems.v0;
+      # Without appModules' images: they come from the stand-ins below.
+      inherit extraModules demonstration;
+    }).systems;
+  # Stand-ins for the images, as in appModules; Vaultwarden's releases are the real ones.
+  demonstration = let
+    releases = import ../../platform/production/demo/releases.nix {inherit pkgs;};
+    standIns = name: {
+      documenso.sourceImage = pkgs.writeText "documenso-${name}" "";
+      windmill.sourceBuild = {
+        image = pkgs.writeText "windmill-${name}" "";
+        migrations = pkgs.writeText "windmill-migrations-${name}" "";
+      };
+      vaultwarden = {inherit (releases.${name}.vaultwarden) release;};
+    };
+  in {
+    previous = standIns "previous";
+    current = standIns "current";
+  };
   pairRun = lib.concatStrings (lib.replicate 32 "b");
   pairedWith = changes:
     import ./lease-host.nix ((removeAttrs leaseInputs ["previous"]) // {pairStorageRun = pairRun;} // changes);
@@ -913,8 +929,17 @@
         && target.sftp.port == leaseInputs.backupPort
         && target.repository == "sftp:tr-app-w-bbbbbbbb@127.0.0.1:repository/app"
         && cfg.environment.etc."terrace/backup/primary-known-hosts".text == "[127.0.0.1]:22433 ${operatorKey}\n") "Paired app install release, backup or safety contract differs")
+    ]
+    [
       # A lease of the full profile, for a demonstration on a rented server.
-      (lib.assertMsg (violations "app" fullLease == [] && fullLease.config.terrace.production.app.applications.enable) "Full lease host violations: ${toString (violations "app" fullLease)}")
+      (lib.assertMsg (violations "app" fullLease.v0 == [] && violations "app" fullLease.update == [] && fullLease.v0.config.terrace.production.app.applications.enable) "Full lease host violations: ${toString (violations "app" fullLease.v0 ++ violations "app" fullLease.update)}")
+      # It starts with the previous release of each application and updates to the current one.
+      (lib.assertMsg (let
+        parts = terrace: map toString [terrace.documenso.sourceImage terrace.windmill.sourceBuild.image terrace.windmill.sourceBuild.migrations terrace.vaultwarden.release.server];
+        inherit (demonstration) previous current;
+      in
+        parts fullLease.v0.config.terrace == parts previous && parts fullLease.update.config.terrace == parts current && lib.mutuallyExclusive (parts previous) (parts current))
+      "The full lease's update is not from the previous to the current releases")
     ]
     [
       # The lease host: V0 to V3 and V5 hold every invariant; V4 breaks exactly one, its failing unit.

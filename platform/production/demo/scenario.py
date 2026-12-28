@@ -47,15 +47,6 @@ def work_ended(name):
     return int(out) if code == 0 and out.strip() else None
 
 
-def state(unit, prop="ActiveState"):
-    return app.succeed(f"systemctl show {unit}.service -p {prop} --value").strip()
-
-
-def expect(units, wanted, label):
-    actual = {unit: state(unit) for unit in units}
-    assert all(value == wanted for value in actual.values()), f"{label}: {actual}"
-
-
 def push(count):
     out = op("terrace-secrets push app --address app --identity /root/.ssh/operator --rehearsal")
     assert f"Installed {count} encrypted secrets." in out, out
@@ -179,13 +170,8 @@ def demonstrate():
         snapshot = backup()
     with step("update: a signed system with the next release of each application, closed until its database is migrated"):
         deploy(NEXT)
-        expect(APPLICATIONS, "inactive", "after the update")
-        assert app.succeed("terrace-applications status").count("closed until terrace-applications apply") == 3
-        applications("")
+        new = apply_update(before, old)
         expect(WRITERS, "active", "after the update was applied")
-        kept(before, "update")
-        new = ledgers()
-        assert all(new[name] > old[name] for name in old), f"an application did not change its database: {old} to {new}"
         receipt["updates"] = {name: VERSIONS[name] | {"schemaChanges": new[name] - old[name]} for name in old}
     use_everything("updated")
 
@@ -198,13 +184,7 @@ def demonstrate():
         after = witness()
         app.succeed("terrace-production rollback 2>&1", timeout=900)
         assert app.succeed("readlink -f /run/current-system").strip() == BASE
-        expect(APPLICATIONS, "inactive", "after the rollback")
-        applications("", status=1)
-        for name in LEDGERS:
-            app.succeed(f"journalctl --namespace='*' -t terrace-{name}-migrate --no-pager | grep -q 'A newer release changed this database'")
-        expect(APPLICATIONS, "inactive", "after the refusal")
-        assert ledgers() == new
-        kept(after, "refusal")
+        older_releases_refuse(after, new)
     with step("the way back on the same server: the applications' data restored from the backup taken before the update"):
         restore_in_place(snapshot)
         expect(WRITERS, "active", "after the restore in place")

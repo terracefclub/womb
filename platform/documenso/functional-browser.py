@@ -69,6 +69,21 @@ def until_sent(page, action, path, described, attempts=6):
             print("Documenso ignored " + described + " " + str(attempt) + "; choosing again.", file=sys.stderr)
 
 
+def until_shown(action, effect, described, attempts=6):
+    """Click until the click's effect is on the page: a control may be drawn before it works (see until_sent). Before
+    each repeat the effect is looked for once more; return the attempt that brought it."""
+    for attempt in range(1, attempts + 1):
+        if attempt == 1 or not effect.is_visible():
+            action()
+        try:
+            effect.wait_for(state="visible", timeout=10000)
+            return attempt
+        except Exception as error:
+            if login_exception_class(error) != "PlaywrightTimeout" or attempt == attempts:
+                raise
+            print("Documenso ignored " + described + " " + str(attempt) + "; clicking again.", file=sys.stderr)
+
+
 def choose_until_sent(page, upload, file):
     def choose():
         upload.set_input_files([])
@@ -396,27 +411,35 @@ def main():
                 page.get_by_role("heading", name=re.compile(r"^Sign Document\b")).wait_for()
                 page.get_by_role("button", name="Next Field", exact=True).wait_for()
                 stage = "native typed signature and recipient field"
-                page.get_by_test_id("signature-pad-dialog-button").click()
-                page.get_by_role("tab", name="Type", exact=True).click()
+                typed = page.get_by_role("tab", name="Type", exact=True)
+                until_shown(page.get_by_test_id("signature-pad-dialog-button").click, typed, "signature click")
+                typed.click()
                 page.get_by_test_id("signature-pad-type-input").fill("Synthetic Signature")
                 page.get_by_role("button", name="Next", exact=True).click()
                 page.get_by_role("dialog").wait_for(state="hidden")
                 # v2 renders fields on Konva, not v1 DOM field buttons. Its
                 # native Next Field action locates the exact unsigned field.
-                page.get_by_role("button", name="Next Field", exact=True).click()
                 field = page.locator("#field-tooltip")
-                field.wait_for(state="visible")
+                until_shown(page.get_by_role("button", name="Next Field", exact=True).click, field, "next field click")
                 assert field.count() == 1
-                field.scroll_into_view_if_needed()
-                box = field.bounding_box()
-                assert box and 0 < box["width"] < 2048 and 0 < box["height"] < 2048
-                page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+
+                def sign_field():
+                    # The tooltip marks an unsigned field. Once it is gone the click worked and only its effect is
+                    # awaited: a second click on a signed field would clear it.
+                    if not field.is_visible():
+                        return
+                    field.scroll_into_view_if_needed()
+                    box = field.bounding_box()
+                    assert box and 0 < box["width"] < 2048 and 0 < box["height"] < 2048
+                    page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
                 # The native completion action appears only after required
                 # fields are inserted; keep that assertion before completion.
-                page.get_by_role("button", name="Complete", exact=True).wait_for()
+                complete = page.get_by_role("button", name="Complete", exact=True)
+                until_shown(sign_field, complete, "signature field click")
                 stage = "native recipient completion and sealing"
-                page.get_by_role("button", name="Complete", exact=True).click()
-                page.get_by_role("dialog").get_by_role("button", name="Sign", exact=True).click()
+                sign = page.get_by_role("dialog").get_by_role("button", name="Sign", exact=True)
+                until_shown(complete.click, sign, "completion click")
+                sign.click()
                 page.wait_for_url(lambda url: urlsplit(url).path == path + "/complete")
                 signer.close()
                 stage = "native sealed document download"
@@ -495,9 +518,9 @@ def main():
                     stage = "native organisation create button"
                     page.get_by_role("button", name="Create organization", exact=True).wait_for()
                     ui_diagnostics["createButton"] = 1
-                    page.get_by_role("button", name="Create organization", exact=True).click()
                     stage = "native organisation dialog"
-                    page.get_by_role("dialog").wait_for()
+                    until_shown(page.get_by_role("button", name="Create organization", exact=True).click,
+                                page.get_by_role("dialog"), "organisation click")
                     ui_diagnostics["dialog"] = 1
                     stage = "native organisation name field"
                     page.get_by_label("Organization Name").fill("Synthetic Rehearsal")
@@ -511,7 +534,8 @@ def main():
                     assert re.fullmatch(r"/o/[a-zA-Z0-9_-]+", href)
                     stage = "native team creation"
                     page.goto(DOC + href + "/settings/teams")
-                    page.get_by_role("button", name="Create team", exact=True).first.click()
+                    until_shown(page.get_by_role("button", name="Create team", exact=True).first.click,
+                                page.get_by_role("dialog"), "team click")
                     page.get_by_label("Team Name").fill("Synthetic Rehearsal Team")
                     page.get_by_label("Team URL").fill("rehearsal-team")
                     stage = "native team form submission"
