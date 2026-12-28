@@ -131,6 +131,11 @@ def boot_installed(args, run, process, qmp, facts):
     facts["installedLoaderImage"] = loader
     install.require(loader is not None and loader.lower() == "\\efi\\boot\\bootx64.efi",
                     "installed system did not boot from the fallback loader")
+    # The layout has no fixed size but the boot partition's: the root file system must fill any disk.
+    disk, root = map(int, install.remote(ssh, 10, f"lsblk -bdno SIZE {native.FIXTURE_DISK}; df -B1 --output=size / | tail -n 1",
+                                         capture=True).split())
+    facts["installedRootBytes"] = root
+    install.require(disk >= args.disk_gb * 10 ** 9 and root >= disk * 0.95, "the root file system does not fill the disk")
 
 
 @contextmanager
@@ -227,7 +232,7 @@ def exercise(args, run, evidence, facts):
     with os.fdopen(os.open(run / "efi-vars.fd", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
         stream.write(template)
     install.checked_process([args.qemu_img, "create", "-f", "qcow2", "-F", "qcow2", "-b", str(args.base.resolve()),
-                             str(overlay), f"{native.FIXTURE_DISK_GB}G"], 10)
+                             str(overlay), f"{args.disk_gb}G"], 10)
     options = [*install.ssh_options(run, PREFIX, "bootstrap"), "-o", "HostKeyAlias=" + ALIAS, "-p", str(args.port)]
     ssh = ["ssh", *options, "root@127.0.0.1"]
     now = int(time.time())
@@ -266,7 +271,7 @@ def exercise(args, run, evidence, facts):
                     patch.object(install, "reviewed_probe_mode", return_value=False), \
                     patch.object(install, "reviewed_bootstrap", return_value=(native.FIXTURE_RUN, "0" * 64)):
                 stage("disk-receipt")
-                _, _, disk, _ = stock_kexec.inspect_ram_target(run, PHASE, ROLE, native.FIXTURE_DISK_GB)
+                _, _, disk, _ = stock_kexec.inspect_ram_target(run, PHASE, ROLE, args.disk_gb)
                 install.require(disk["device"] == native.FIXTURE_DISK, "the receipt names another disk")
                 stage("plan")
                 approved = plan.record_plan(run, PHASE, ROLE, install_out, run / steps.STAGE,
@@ -325,6 +330,7 @@ def main():
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--memory-mib", type=int, default=8192, help="less than the rented server has (caches_returned)")
     parser.add_argument("--cpus", type=int, default=8, help="the CPX42's 8 vCPUs")
+    parser.add_argument("--disk-gb", type=int, default=native.FIXTURE_DISK_GB, help="the rented server type's disk (sparse here)")
     parser.add_argument("--steps", help="development: pass a step selection to the driver")
     for tool in ("qemu", "qemu-img", "mkfs-vfat", "mcopy", "ovmf-code", "ovmf-vars", "openssl", "ssh-keygen",
                  "terrace-secrets", "rclone", "restic", "sops", "web-archive", "cms-archive", "tfc-source"):
@@ -337,7 +343,7 @@ def main():
     parser.add_argument("--child-path", default="/run/wrappers/bin:/run/current-system/sw/bin",
                         help="the whole PATH of the host steps, as the lease driver's option of this name")
     args = parser.parse_args()
-    facts = {"stage": "inputs", "memoryMiB": args.memory_mib, "cpus": args.cpus}
+    facts = {"stage": "inputs", "memoryMiB": args.memory_mib, "cpus": args.cpus, "diskGb": args.disk_gb}
     code = 1
     try:
         args.evidence.mkdir(mode=0o700)
