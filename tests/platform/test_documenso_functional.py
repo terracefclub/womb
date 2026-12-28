@@ -77,6 +77,42 @@ class FunctionalFixtureTests(unittest.TestCase):
         self.assertEqual(self.chosen(6)[:3], ("TimeoutError", 6, 5))
         self.assertEqual(self.chosen(0, ValueError())[:3], ("ValueError", 1, 0))
 
+    def shown(self, lost, error=None):
+        """A control that loses the first `lost` clicks; the clicks made and what until_shown did."""
+        timeout = type("TimeoutError", (Exception,), {"__module__": "playwright._impl._errors"})
+        clicks = []
+
+        class Effect:
+            def is_visible(self):
+                return len(clicks) > lost
+
+            def wait_for(self, state, timeout_error=timeout, timeout=None):
+                if error:
+                    raise error
+                if len(clicks) <= lost:
+                    raise timeout_error()
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                result = fixture.until_shown(lambda: clicks.append(1), Effect(), "click", attempts=3)
+            except Exception as failure:
+                result = failure
+        return len(clicks), result
+
+    def test_a_lost_click_is_repeated_only_until_its_effect_shows(self):
+        self.assertEqual(self.shown(0), (1, 1))
+        self.assertEqual(self.shown(2), (3, 3))
+        self.assertEqual(self.shown(3)[0], 3)
+        self.assertEqual(self.shown(0, ValueError())[0], 1)
+
+    def test_a_late_effect_is_not_clicked_again(self):
+        timeout = type("TimeoutError", (Exception,), {"__module__": "playwright._impl._errors"})
+        effect, clicks = MagicMock(), []
+        effect.wait_for.side_effect = [timeout(), None]
+        effect.is_visible.return_value = True
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(fixture.until_shown(lambda: clicks.append(1), effect, "click"), 2)
+        self.assertEqual(len(clicks), 1)
+
     def test_only_an_upload_request_counts(self):
         matches = self.chosen(0)[3]
         base = "https://documents.terrace.invalid"
