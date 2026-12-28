@@ -104,9 +104,28 @@ in rec {
     ++ replace pkgs.cjson cjson
     ++ replace pkgs.libsndfile libsndfile;
   patch = drv: pkgs.replaceDependencies {inherit drv replacements;};
-  # K3s keeps its server compressed inside its binary, where a rewrite cannot
-  # reach the sqlite it names, so it is built against the patched one.
-  k3s = pkgs.k3s.override {inherit sqlite;};
+  # K3s keeps its server, containerd shim and CNI plugins compressed inside its
+  # binary, where a rewrite cannot reach the paths they name. It is built against
+  # the patched sqlite, and those three parts are rewritten before being packed.
+  k3s = let
+    base = pkgs.k3s.override {inherit sqlite;};
+    packed = [base.k3sBundle base.k3sCNIPlugins base.k3sContainerd];
+    patchedParts = map patch packed;
+    rebuilt = base.overrideAttrs (old: {
+      buildPhase = assert lib.assertMsg
+      (lib.all (part: lib.hasInfix (builtins.unsafeDiscardStringContext (toString part)) (builtins.unsafeDiscardStringContext old.buildPhase)) packed)
+      "Recheck platform/security-fixes: K3s no longer packs the parts this rewrites.";
+        builtins.replaceStrings (map toString packed) (map toString patchedParts) old.buildPhase;
+      propagatedBuildInputs = patchedParts;
+    });
+  in
+    # Lazy: the module system inspects a definition to find its priority, and the
+    # rewrite reads build results, which an evaluation-only check cannot make.
+    lib.lazyDerivation {
+      derivation = patch rebuilt;
+      inherit (base) meta;
+      passthru = base.passthru // {inherit (base) pname version name;};
+    };
   libraries = {inherit glibc speex cjson libsndfile sqlite;};
   # Advisories that the graft fixes under an unchanged version, which a scanner
   # cannot see. The closure gate (tools/closure-release-gate.py) drops them only
