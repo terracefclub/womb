@@ -77,6 +77,14 @@
       };
     };
 
+  # CVE-2026-136270, -146837 and -146838: the whole 2.44 stable series through
+  # -109, which nixpkgs has only in staging. The store name stays 2.44-94.
+  glibc =
+    (import ../glibc-244.nix {
+      inherit pkgs;
+      expected = "glibc-2.44-94";
+    }).libc;
+
   replace = old: new:
     map (output: {
       oldDependency = old.${output};
@@ -88,8 +96,10 @@ in rec {
   inherit updateCurl;
   # For Windmill's image, which takes none of the other fixes.
   sqliteReplacements = replace pkgs.sqlite sqlite;
+  # The website runtime's older pin (platform/website-node.nix) takes no graft.
   replacements =
-    sqliteReplacements
+    lib.optionals (pkgs.glibc.name != "glibc-2.44-79") (replace pkgs.glibc glibc)
+    ++ sqliteReplacements
     ++ replace pkgs.speex speex
     ++ replace pkgs.cjson cjson
     ++ replace pkgs.libsndfile libsndfile;
@@ -97,7 +107,7 @@ in rec {
   # K3s keeps its server compressed inside its binary, where a rewrite cannot
   # reach the sqlite it names, so it is built against the patched one.
   k3s = pkgs.k3s.override {inherit sqlite;};
-  libraries = {inherit speex cjson libsndfile sqlite;};
+  libraries = {inherit glibc speex cjson libsndfile sqlite;};
   # Store names the rewrite changes, for the closure audit.
   renamed = let
     name = drv: builtins.substring 33 (-1) (baseNameOf (builtins.unsafeDiscardStringContext (toString drv)));
