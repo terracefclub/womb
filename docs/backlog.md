@@ -30,10 +30,8 @@ establish a live deployment. Link each small MR to its issue.
 
 [Evidence](evidence/final-integration-2026-12-23.md).
 
-- **By 2027-01-05:** the OpenSSL and glibc exceptions expire on 2027-01-12. The
-  fixes are only on nixpkgs staging branches. Choose a full rebuild with the
-  fixed versions, or a reviewed renewal if they have not reached a channel
-  ([audit](evidence/exceptions-audit-2026-12-23.md)).
+- **By 2027-01-25:** the earliest [vulnerability exceptions](vulnerability-exceptions.md)
+  expire on 2027-02-01. Fix, or have a reviewer renew, each one still needed.
 - Unexplained, each seen once: `windmill-functional-check` on falcon, and the
   local off-site rehearsal stopping at the Documenso sign-in page.
 - The Documenso upload retry has not been seen to act; watch for the upload step

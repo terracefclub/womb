@@ -708,7 +708,13 @@
       options.terrace.demos.enable = lib.mkEnableOption "eval-only";
       config.terrace.demos.enable = true;
     }))
-    (rejects "does not yet enable K3s" (app {services.k3s.enable = true;}))
+    # The patched K3s is rewritten during evaluation, which this check forbids; the refusal does not depend on it.
+    (rejects "does not yet enable K3s" (app {
+      services.k3s = {
+        enable = true;
+        package = lib.mkForce pkgs.k3s;
+      };
+    }))
     (rejects "per-host hardware module" (app {boot.loader.systemd-boot.enable = lib.mkForce false;}))
     # TLS (docs/tls.md): no plain-HTTP application, no test CA or test trust, port 80 only for the challenge and the redirect.
     (rejects "serves every public hostname over HTTPS only" (app {services.nginx.virtualHosts."www.terracefclub.org".onlySSL = lib.mkForce false;}))

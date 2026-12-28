@@ -37,7 +37,7 @@ in {
   openssh = fixed pkgs.openssh;
   restic = fixed pkgs.restic;
   tailscale = fixed pkgs.tailscale;
-  # Deployed K3s is cut off from the rewrite (platform/security-fixes/module.nix).
+  # K3s is rewritten inside (platform/security-fixes), not by the system-wide rewrite.
   k3s =
     if beforeRewrite
     then pkgs.k3s

@@ -14,9 +14,9 @@
     {documentation.doc.enable = lib.mkDefault false;}
     (lib.mkIf config.system.terraceSecurityFixes.enable {
       system.replaceDependencies.replacements = (import ./. {inherit pkgs;}).replacements;
-      # K3s unpacks binaries from a compressed bundle that names the original
-      # store paths, so a rewritten closure would no longer hold them. None of
-      # them is setuid. The initrd is the option's own default.
+      # K3s unpacks binaries from a compressed bundle, so a system rewrite cannot
+      # reach them and would drop the paths they name. The package below is already
+      # rewritten, parts first. The initrd is the option's own default.
       system.replaceDependencies.cutoffPackages =
         lib.optional config.boot.initrd.enable config.system.build.initialRamdisk
         ++ lib.optional config.services.k3s.enable config.services.k3s.package;
