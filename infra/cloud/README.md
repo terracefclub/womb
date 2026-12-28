@@ -2,7 +2,7 @@
 
 This Pulumi project declares exactly four resources in the **dedicated
 Terrace Hetzner Cloud project**: one SSH public key, one inbound-SSH-only
-firewall, and two protected EU x86_64 shared-vCPU servers, each with a primary
+firewall, and two protected EU x86_64 servers, each with a primary
 IPv4 and Hetzner image backups by default: a small Headscale/DERP **relay**
 (`cx23`, `hel1`) and a heavier single-node **application** host (`cx43`,
 `nbg1`). The reviewed plan, its arithmetic and the sources are in
@@ -48,8 +48,8 @@ must still pass the budget gate):
 
 | Config key | Default | Meaning |
 | --- | --- | --- |
-| `relayServerType` | `cx23` | One of `cx23`, `cx33`, `cx43`, `cx53`, `cpx12`, `cpx22`, `cpx32`, `cpx42` |
-| `appServerType` | `cx43` | Same allowlist (x86_64 shared vCPU only; Arm is untested for the NixOS profile) |
+| `relayServerType` | `cx23` | One of `cx23`, `cx33`, `cx43`, `cx53`, `cpx12`, `cpx22`, `cpx32`, `cpx42`, `cpx62`, `ccx33` |
+| `appServerType` | `cx43` | Same allowlist (x86_64 only; Arm is untested for the NixOS profile) |
 | `relayLocation` | `hel1` | `fsn1`, `nbg1`, or `hel1`; a different site from the application host |
 | `location` | `nbg1` | Application host location; same allowlist |
 | `relayProviderBackups` | `true` | Hetzner image backups for the relay |
