@@ -50,6 +50,10 @@ server name to the right container and never decrypts them.
 
 ## Isolation
 
+- Each sandbox runs in a user namespace of its own: root inside it is an unused, unprivileged account range on the
+  host, different for each sandbox. Production and staging containers, which run only reviewed code, do not. The host's
+  kernel and Nix store are still shared, so this is not a virtual machine boundary. A sandbox made before this keeps
+  running without one until it is updated or destroyed. A sandbox that stops or reboots is not restarted; the timer removes it.
 - Nothing is shared: no database server, realm, secret, upload directory or
   backup repository. Containers cannot open connections to each other or to the
   host.
