@@ -151,6 +151,13 @@ that runs after the build; the full rehearsal uses it for its driver.
 the shared builder has that room and time; each look happens right after the lock is
 taken, and between looks other checks get it. `BUILD_LOCK_TIMEOUT` bounds the whole wait.
 
+Builds outside `run-check` ask too: `tools/build-farm` waits before it runs its command, and
+`heavy-room NEED_GIB daemon|session MINUTES -- COMMAND...` wraps one command in the lock and
+the check (the rented-server demonstration's and the lease's tool builds, the migration
+pre-warm). `tools/website-sandbox up` and the two scan scripts refuse when there is no room,
+except on a GitHub runner. Not covered: a `check` script run without `CHECK_ROOM`, and `nix`
+typed by hand.
+
 The lock descriptor is not inherited by the build. Cancellation returns 130/143,
 wall timeout 124, queue timeout 75 and invalid inputs/uncertain cleanup 2. A child
 returning zero after a timeout is still rejected. Completion also stops stray

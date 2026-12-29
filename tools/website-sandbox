@@ -46,6 +46,15 @@ def started(pid):
     return None if fields[0] == "Z" else fields[19]
 
 
+def room(memory, hours):
+    """The builder's free-memory check before the host is built and started here; a hosted CI runner is the run's own."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return
+    need, minutes = min(99, -(-memory // 1024) + 2), max(1, min(999, int(hours * 60)))
+    if subprocess.run([PLATFORM / "heavy-room", "--once", str(need), "session", str(minutes)], stdin=subprocess.DEVNULL).returncode:
+        raise Failure("Not started: no room on this builder for the sandbox host (platform/heavy-room says why above; a shorter --hours may clear the reserved window).")
+
+
 class Machine:
     """The disposable sandbox host."""
 
@@ -81,6 +90,7 @@ class Machine:
         self.down()
         if not os.access("/dev/kvm", os.R_OK | os.W_OK):
             raise Failure("This machine has no usable /dev/kvm.")
+        room(memory, hours)
         machine = nix_build(PLATFORM, "website-sandbox-host.nix", max=maximum, memory=memory, cores=cores, sandboxDomain=SANDBOX_DOMAIN, hosted=json.dumps(hosted))
         self.directory.mkdir(parents=True, mode=0o700)
         self.marker.touch()

@@ -314,7 +314,10 @@ class BuildFarmTest(unittest.TestCase):
         self.env["PATH"] = f"{stand_ins}{os.pathsep}{self.env['PATH']}"
         (self.source / "check").write_text('#!/bin/sh\necho "arg=$1 lock=$BUILD_LOCK extra=$EXTRA"\nexit "${2:-0}"\n')
         (self.source / "check").chmod(0o755)
-        for command in (["init", "-q"], ["add", "check"], ["commit", "-qm", "x"]):
+        (self.source / "platform").mkdir()
+        (self.source / "platform/heavy-room").write_text('#!/bin/sh\necho "room=$*" >&2\nexit "${ROOM_EXIT:-0}"\n')
+        (self.source / "platform/heavy-room").chmod(0o755)
+        for command in (["init", "-q"], ["add", "check", "platform"], ["commit", "-qm", "x"]):
             subprocess.run(["git", *command], cwd=self.source, env=self.env, check=True)
 
     def farm(self, *arguments):
@@ -351,6 +354,21 @@ class BuildFarmTest(unittest.TestCase):
 
         self.assertEqual(git(checkout, "rev-parse", "HEAD"), git(self.source, "rev-parse", "HEAD"))
         self.assertEqual(git(checkout, "status", "--porcelain"), "")
+
+    def test_no_command_starts_without_room(self):
+        result = self.farm("builder", "--", "./check", "x")
+        self.assertIn("room=8 daemon 30", result.stderr)
+        result = self.farm("--room", "10 session 90", "--env", "ROOM_EXIT=75", "builder", "--", "./check", "x")
+        self.assertEqual(result.returncode, 75, result.stderr)
+        self.assertIn("room=10 session 90", result.stderr)
+        self.assertNotIn("arg=", result.stdout)
+        self.assertEqual(self.farm("--room", "8 other 1", "builder", "--", "./check").returncode, 2)
+        subprocess.run(["git", "rm", "-q", "platform/heavy-room"], cwd=self.source, env=self.env, check=True)
+        subprocess.run(["git", "commit", "-qm", "y"], cwd=self.source, env=self.env, check=True)
+        result = self.farm("builder", "--", "./check", "x")
+        self.assertEqual(result.returncode, 69, result.stderr)
+        self.assertIn("free memory cannot be checked", result.stderr)
+        self.assertNotIn("arg=", result.stdout)
 
     def test_keeps_the_exit_status_and_honours_keep_and_lock(self):
         result = self.farm("--keep", "--lock", "/shared/lock", "builder", "--", "./check", "x", "7")

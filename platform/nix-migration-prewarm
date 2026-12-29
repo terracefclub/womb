@@ -7,12 +7,11 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 roots=$1 tfc=$2
 mkdir -p "$roots"
-exec 9<>"$BUILD_LOCK"
-flock 9
 build() {
   local name=$1
   shift
-  nix --extra-experimental-features 'nix-command flakes' build --builders '' --impure -j 2 --cores 10 -o "$roots/$name" "$@" 9>&-
+  # Each build waits for the shared lock and for room on the builder.
+  "$here/heavy-room" 12 daemon 240 -- nix --extra-experimental-features 'nix-command flakes' build --builders '' --impure -j 2 --cores 10 -o "$roots/$name" "$@"
 }
 build webvault -f "$here/vaultwarden/web-source.nix"
 build windmill -f "$here/windmill/source" image

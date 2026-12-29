@@ -1,6 +1,7 @@
 """platform/heavy-room: the builder's free memory decides whether a heavy run may start."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -69,6 +70,31 @@ class HeavyRoom(unittest.TestCase):
             with self.subTest(now=now, minutes=minutes):
                 self.assertEqual(self.run_tool(now=now, minutes=minutes).returncode, code)
         self.refused("03:15 to 04:45 UTC is reserved", now="0300")
+
+    def command(self, *options, lock=None):
+        environment = {**os.environ, "HEAVY_ROOM_CGROUPS": str(self.root), "HEAVY_ROOM_NOW": "1200", "HEAVY_ROOM_MEMINFO": str(self.root / "meminfo")}
+        environment.pop("BUILD_LOCK", None)
+        if lock:
+            environment["BUILD_LOCK"] = str(lock)
+        return subprocess.run([TOOL, *options, "8", "session", "5", "--", "sh", "-c", 'echo ran "$1"; exit 3', "_", "a b"],
+                              capture_output=True, text=True, check=False, env=environment, timeout=30)
+
+    def test_a_command_runs_only_with_room(self):
+        result = self.command("--once")
+        self.assertEqual((result.returncode, result.stdout), (3, "ran a b\n"), result.stderr)
+        self.machine(16)
+        result = self.command("--once")
+        self.assertEqual((result.returncode, result.stdout), (75, ""), result.stderr)
+
+    @unittest.skipUnless(shutil.which("flock"), "needs flock")
+    def test_a_command_runs_under_the_build_lock(self):
+        lock = self.root / "lock"
+        result = subprocess.run([TOOL, "--once", "8", "session", "5", "--", "flock", "-n", str(lock), "true"], check=False,
+                                env={**os.environ, "BUILD_LOCK": str(lock), "HEAVY_ROOM_CGROUPS": str(self.root),
+                                     "HEAVY_ROOM_NOW": "1200", "HEAVY_ROOM_MEMINFO": str(self.root / "meminfo")}, timeout=30)
+        self.assertEqual(result.returncode, 1)
+        self.machine(16)
+        self.assertEqual(self.command("--once", lock=lock).returncode, 75)
 
     def test_arguments(self):
         self.assertEqual(self.run_tool(minutes="").returncode, 2)

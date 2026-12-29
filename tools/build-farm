@@ -4,7 +4,7 @@ set -euo pipefail
 
 usage() {
   cat >&2 <<'USAGE'
-usage: tools/build-farm [--lock PATH] [--min-free-gb N] [--keep] [--eval-only] [--env NAME=VALUE]... USER@HOST -- COMMAND...
+usage: tools/build-farm [--lock PATH] [--min-free-gb N] [--room 'GIB daemon|session MINUTES'] [--keep] [--eval-only] [--env NAME=VALUE]... USER@HOST -- COMMAND...
        tools/build-farm [--lock PATH] --status USER@HOST...
 BUILD_FARM_SSH sets the ssh program and options (default: ssh).
 USAGE
@@ -12,12 +12,13 @@ USAGE
 }
 
 read -r -a remote_ssh <<<"${BUILD_FARM_SSH:-ssh}"
-lock="" min_free=100 keep=0 status=0 eval_only=0
+lock="" room="8 daemon 30" min_free=100 keep=0 status=0 eval_only=0
 assignments=()
 while (($#)); do
   case $1 in
     --lock) lock=${2:-}; shift 2 || usage ;;
     --min-free-gb) min_free=${2:-}; shift 2 || usage ;;
+    --room) room=${2:-}; shift 2 || usage ;;
     --env) [[ ${2:-} =~ ^[A-Z][A-Z0-9_]*= ]] || usage; assignments+=("$2"); shift 2 ;;
     --keep) keep=1; shift ;;
     --eval-only) eval_only=1; shift ;;
@@ -28,6 +29,7 @@ while (($#)); do
   esac
 done
 [[ $min_free =~ ^[0-9]+$ ]] || usage
+[[ $room =~ ^[1-9][0-9]?\ (daemon|session)\ [1-9][0-9]{0,2}$ ]] || usage
 [[ -z $lock || $lock == /* ]] || usage
 host_pattern='^[A-Za-z0-9_][A-Za-z0-9._@-]*$'
 
@@ -132,12 +134,19 @@ REMOTE
   else
     printf 'export BUILD_LOCK="$HOME/.terrace-build.lock"\n'
   fi
+  # run-check asks platform/heavy-room again, under the lock, with what CHECK_ROOM says.
+  ((eval_only)) || printf 'export CHECK_ROOM=%q\n' "$room"
   for assignment in "${assignments[@]+"${assignments[@]}"}"; do
     printf 'export %q\n' "$assignment"
   done
   # Evaluation only: nothing may be built here or elsewhere, and the run ends within 30 minutes.
   ((eval_only)) && printf 'export NIX_CONFIG=%q\n' $'max-jobs = 0\nbuilders ='
   printf 'echo "build-farm: $(hostname) running %s" >&2\n' "${sha:0:12}"
+  # The command may build without run-check: wait for the builder's free memory first, or do not start.
+  if ((!eval_only)); then
+    printf '[[ -x platform/heavy-room ]] || { echo "build-farm: this commit has no platform/heavy-room, so free memory cannot be checked; nothing was run." >&2; exit 69; }\n'
+    printf 'platform/heavy-room $CHECK_ROOM </dev/null\n'
+  fi
   # Server builders may have no python3 (run-check needs it): borrow the one from the pinned nixpkgs.
   if ((eval_only)); then
     printf 'run=()\n'
