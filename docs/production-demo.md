@@ -152,3 +152,8 @@ passed) and keeps what it said before under `teardownHistory`; `driver-resume-*/
 resume compares the inventory once and makes no absence reads: the receipt says so (`verifiedBy`, `absent: false`).
 
 **Before a run, make sure nothing else on the builder is using this user's memory:** `platform/heavy-room` looks once and cannot keep it free.
+The host steps (`check`, `run` and a lease alike) therefore keep looking, before each step and, while they wait on a command,
+a browser or a reboot, about every 15 seconds (`infra/nixos/user_memory.py`, reading only). When this user's processes wait
+for memory or its limit is all but reached, twice in a row, and processes that are not the run's hold 2 GiB or more, the step
+fails and names the largest of them: PID, program name and memory, not its arguments. Nothing is stopped. The virtual-machine run also looks before it starts its guest and before it
+installs; the installation itself, and a lease's steps before the host steps, are not watched.

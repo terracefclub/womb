@@ -550,6 +550,37 @@ class StopAtFirstFailure(unittest.TestCase):
         self.assertNotIn("AAAAprivatekeybodyline", (self.dir.evidence / "receipts" / "2.1.json").read_text())
 
 
+class ShortMemory(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        self.d = driver(RunDirectory(tmp))
+        self.d.evidence.open_step(steps.STEPS[0])
+        self.answers = []
+        self.d.memory = steps.user_memory.Watch(os.getpid(), [], interval=0.1,
+                                                probe=lambda *_: self.answers.pop(0) if self.answers else None)
+
+    def test_a_long_command_fails_at_once_naming_the_reason_and_is_stopped(self):
+        sleep = [sys.executable, "-c", "import time; time.sleep(60)"]
+        for call in (self.d.command, self.d.pipe):
+            self.d.memory.fired, self.d.memory.short = False, 0
+            self.answers[:] = [None, "PID 7 (nix) holds it", "PID 7 (nix) holds it"]
+            started = time.monotonic()
+            with mock.patch.object(steps, "stop_group", wraps=steps.stop_group) as stopped, \
+                    self.assertRaisesRegex(steps.Failed, "PID 7"):
+                call(sleep, 50)
+            self.assertLess(time.monotonic() - started, 20)
+            self.assertIsNotNone(stopped.call_args.args[0].poll())
+        self.assertIn("memory: PID 7", (self.d.evidence.directory / "steps.log").read_text())
+
+    def test_a_time_limit_is_still_a_time_limit_and_the_clean_up_runs(self):
+        self.assertEqual(self.d.execute([sys.executable, "-c", "import time; time.sleep(60)"], 0.3)[0], 124)
+        self.d.memory.short = 0
+        self.answers[:] = ["short"] * 5
+        self.d.work.mkdir(mode=0o700)
+        self.assertTrue(self.d.cleanup())
+
+
 class Cleanup(unittest.TestCase):
     def test_stops_only_its_own_processes_and_removes_its_scratch(self):
         tmp = tempfile.mkdtemp()

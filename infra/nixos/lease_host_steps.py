@@ -42,6 +42,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import user_memory  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 
 # ---- The run directory (docs/cloud-rehearsal.md, "Host steps driver") ----------------------------------------------
@@ -530,6 +533,7 @@ class Driver:
     kept_records: dict = None
     ledgers: dict = None
     old_ledgers: dict = None
+    memory: user_memory.Watch = None
     applications_open: bool = False
     services: dict = None
 
@@ -556,9 +560,32 @@ class Driver:
         env.update(extra or {})
         return env
 
+    def room(self, before=False):
+        """Fail now, naming who holds the memory, rather than at a step's time limit (user_memory)."""
+        message = self.memory.look(before) if self.memory else None
+        if message:
+            self.evidence.log(f"memory: {message}")
+            self.expect(False, message)
+
+    def waited(self, wait, timeout):
+        """`wait(seconds)` for at most `timeout`, watching this user's memory meanwhile."""
+        self.room()
+        if not self.memory:
+            return wait(timeout)
+        end = time.monotonic() + timeout
+        while True:
+            left = end - time.monotonic()
+            try:
+                return wait(max(0, min(left, self.memory.interval)))
+            except subprocess.TimeoutExpired:
+                if left <= self.memory.interval:
+                    raise
+                self.room()
+
     def execute(self, argv, timeout, *, stdin=None, env=None):
         """Run one local command, bounded in time and output; returns (code, stdout, stderr) as bytes."""
         start = time.monotonic()
+        self.room()  # before anything starts
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
             process = subprocess.Popen(argv, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                                        stdout=out, stderr=err, env=env or self.env(), start_new_session=True)
@@ -566,7 +593,7 @@ class Driver:
                 if stdin is not None:
                     process.stdin.write(stdin)
                     process.stdin.close()
-                code = process.wait(timeout=timeout)
+                code = self.waited(lambda seconds: process.wait(timeout=seconds), timeout)
             except subprocess.TimeoutExpired:
                 code = 124
             finally:
@@ -602,10 +629,11 @@ class Driver:
     def pipe(self, argv, timeout, *, env=None):
         """Like execute, but standard output and error through pipes into memory (no temporary file)."""
         start = time.monotonic()
+        self.room()
         process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                    env=env or self.env(), start_new_session=True)
         try:
-            out, err = process.communicate(timeout=timeout)
+            out, err = self.waited(lambda seconds: process.communicate(timeout=seconds), timeout)
             code = process.returncode
         except subprocess.TimeoutExpired:
             out, err, code = b"", b"", 124
@@ -842,6 +870,7 @@ class Driver:
         while True:
             self.expect(time.monotonic() < deadline, f"{label}: the host came back within 900 s")
             time.sleep(5)
+            self.room()
             try:
                 with socket.create_connection((self.address, self.port), timeout=3) as conn:
                     conn.settimeout(5)
@@ -983,6 +1012,7 @@ class Driver:
     def cleanup(self):
         """Every action runs whatever the others did; each failure is recorded; any unverified item means exit 3."""
         failures = self.cleanup_failures
+        self.memory = None  # short memory must never keep the clean-up from running
 
         def attempt(label, action):
             try:
@@ -1551,7 +1581,8 @@ def load_services(d):
         "operator": Machine(lambda command, timeout: d.command(device_argv(d, command), timeout, ok=None,
                                                                shown=f"device: {command[:400]}")),
         "step": step, "hand_over": hand_over, "start_work": start_work,
-        "work_ended": lambda name: d.processes["work-" + name][0].poll(),
+        # services.py polls this while its browsers work, so the memory is watched there too.
+        "work_ended": lambda name: d.room() or d.processes["work-" + name][0].poll(),
         "CA": SERVER_CA, "LOAD_MINUTES": d.load_minutes, "DECLARED_MIB": DECLARED_MIB, "DISK_GIB": DISK_GIB,
         "CLOSURE_MIB": 0,  # on this host the system is on the measured disk
     }
@@ -1813,6 +1844,7 @@ def run_steps(driver, steps):
         start, started = time.monotonic(), time.time()
         status, observations, error = "passed", {}, None
         try:
+            driver.room(before=True)
             observations = STEP_FUNCTIONS[step.id](driver) or {}
         except Leak as leak:
             status, error = "failed", str(leak)
@@ -1870,6 +1902,8 @@ def cmd_run(args):
         return EXIT_INPUTS
     driver = Driver(run=run, address=address, port=args.port, evidence=evidence, tools=tools, variants=variants,
                     inputs=inputs, sftp_seconds=args.sftp_seconds, load_minutes=args.load_minutes)
+    # The guest of a virtual-machine run is not the driver's child; its command line names the run directory.
+    driver.memory = user_memory.Watch(os.getpid(), {str(run), os.path.abspath(args.run)})
     signals = SIGNALS
     previous = {sig: signal.signal(sig, interrupt_once) for sig in signals}
     failed = redactor = None
