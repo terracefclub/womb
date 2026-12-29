@@ -147,12 +147,12 @@ Results are not linked by default. `CHECK_OUT_LINK` instead roots the result at 
 new link inside an existing private (0700, caller-owned) directory, for a result
 that runs after the build; the full rehearsal uses it for its driver.
 
-`CHECK_ROOM` ("GIB daemon|session MINUTES", see `heavy-room`) starts the build only when
+`CHECK_ROOM` ("GIB daemon|session|system MINUTES", see `heavy-room`) starts the build only when
 the shared builder has that room and time; each look happens right after the lock is
 taken, and between looks other checks get it. `BUILD_LOCK_TIMEOUT` bounds the whole wait.
 
 Builds outside `run-check` ask too: `tools/build-farm` waits before it runs its command, and
-`heavy-room NEED_GIB daemon|session MINUTES -- COMMAND...` wraps one command in the lock and
+`heavy-room NEED_GIB daemon|session|system MINUTES -- COMMAND...` wraps one command in the lock and
 the check (the rented-server demonstration's and the lease's tool builds, the migration
 pre-warm). `tools/website-sandbox up` and the two scan scripts refuse when there is no room,
 except on a GitHub runner. Not covered: a `check` script or rehearsal driver run without

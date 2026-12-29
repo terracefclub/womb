@@ -39,12 +39,14 @@ export PATH="/run/wrappers/bin:$PATH" BUILD_LOCK=$HOME/.falcon-heavy.lock
 direnv exec . ./platform/nix-migration-prewarm $HOME/terrace-work/nix-migration-roots $HOME/terrace-work/website-bundle-d3a7ba3
 
 install -d -m 0700 $HOME/work/terrace-rehearsal/nix-migration
-direnv exec . ./platform/nix-migration-rehearsal \
+./platform/heavy-room 17 system 200 && direnv exec . ./platform/nix-migration-rehearsal \
   --output $HOME/work/terrace-rehearsal/nix-migration \
   --tfcSource $HOME/terrace-work/website-bundle-d3a7ba3
 ```
 
 Both commands take the shared lock themselves, so do not wrap them in it.
+The rehearsal does not ask for free memory itself: `heavy-room` waits for room before it, without the lock, so start it when nothing
+else is waiting for the lock.
 The rehearsal refuses to start with less
 than 100 GB free. When the run ends, pass or fail, it purges the guest disks
 once every guest is off. If a guest survives, or the controller is killed, use
