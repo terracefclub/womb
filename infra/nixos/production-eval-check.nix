@@ -708,6 +708,9 @@
     (rejects "never an upstream image" (app {terrace.documenso.runtime = lib.mkForce "upstream";}))
     (rejects "never an upstream image" (app {terrace.windmill.sourceBuild.enable = lib.mkForce false;}))
     (rejects "never an upstream image" (app ({pkgs, ...}: {services.vaultwarden.webVaultPackage = lib.mkOverride 10 pkgs.hello;})))
+    (rejects "never an upstream image" (app ({pkgs, ...}: {services.vaultwarden.package = lib.mkOverride 10 pkgs.vaultwarden;})))
+    # A replaced release carries its own server to the package, the migrations and the start guard.
+    (rejects "never an upstream image" (app ({pkgs, ...}: {terrace.vaultwarden.release = import ../../platform/vaultwarden/release.nix {inherit pkgs;} // {migrations = 61;} // {server = pkgs.vaultwarden;};})))
     (rejects "composed in memory" (app {terrace.windmill.inputsDirectory = lib.mkForce "/var/lib/terrace-windmill-inputs";}))
     (rejects "keeps container configuration in memory" (app {virtualisation.containers.storage.settings.storage.transient_store = lib.mkForce false;}))
     (rejects "exactly the Documenso and Windmill containers" (app {virtualisation.oci-containers.containers.rogue.image = "rogue";}))

@@ -51,6 +51,11 @@
     if cfg.instance == "rehearsal"
     then config.terrace.vaultwarden.release.webvault
     else import ../vaultwarden/web-source.nix;
+  # The same for the server: the pinned PostgreSQL build, whatever a module sets the package or the release to.
+  vaultServer =
+    if cfg.instance == "rehearsal"
+    then config.terrace.vaultwarden.release.server
+    else (import ../vaultwarden/release.nix {inherit pkgs;}).server;
   vaultwardenService = config.systemd.services.vaultwarden.serviceConfig;
 in {
   imports = [../documenso.nix ../windmill.nix ../vaultwarden.nix];
@@ -98,7 +103,7 @@ in {
     (lib.mkIf apps.enable {
       assertions = [
         {
-          assertion = config.terrace.documenso.runtime == "source" && config.terrace.documenso.enableSigning && config.terrace.windmill.sourceBuild.enable && config.services.vaultwarden.webVaultPackage == webVault;
+          assertion = config.terrace.documenso.runtime == "source" && config.terrace.documenso.enableSigning && config.terrace.windmill.sourceBuild.enable && config.services.vaultwarden.webVaultPackage == webVault && config.services.vaultwarden.package == vaultServer && config.terrace.vaultwarden.release.server == vaultServer;
           message = "Terrace production runs the Nix builds of Documenso (with signing), Windmill and Vaultwarden, never an upstream image or bundle.";
         }
         {
