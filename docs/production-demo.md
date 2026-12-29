@@ -162,5 +162,5 @@ fails and names the largest of them: PID, program name and memory, not its argum
 installs; the installation itself, and a lease's steps before the host steps, are not watched.
 
 In the run of 2026-12-29 the watch raised no alarm. Sampled every 15 seconds while the host steps ran, this user's processes held at most 8.4 of 12 GiB, the
-wait for memory (one-minute average) peaked at 4 percent against a threshold of 20, and processes outside the run held 0.3 GiB against 2 GiB. The builder was quiet, so
+wait for memory (one-minute average) peaked at 4 percent against a threshold of 20, and processes outside the run held 0.3 GiB against 2 GiB. This user's other processes were nearly idle, so
 this shows no false alarm in a normal run, not that a real shortage is caught.
