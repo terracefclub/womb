@@ -57,6 +57,11 @@ class HeavyRoom(unittest.TestCase):
         self.group(self.own, 13, 5, high=12)
         self.refused("own limit has 7168 MiB free, 8192 needed")
 
+        builds = self.pool / "user-builds.slice"
+        builds.mkdir()
+        self.group(builds / "nix-daemon.service", 24, 17)
+        self.refused("own limit has 7168 MiB free, 8192 needed", kind="daemon")
+
     def test_pressure(self):
         self.group(self.pool, 26, 4, pressure=10)
         self.refused("memory pressure 10 percent")
@@ -73,6 +78,9 @@ class HeavyRoom(unittest.TestCase):
         self.refused("machine has 25600 MiB free, 26624 needed", need="17", kind="system")
         self.machine(40)
         self.refused("03:15 to 04:45 UTC is reserved", need="17", kind="system", now="0300")
+        self.group(self.pool, 25, 1, pressure=10)
+        self.refused("memory pressure 10 percent", need="17", kind="system")
+        self.group(self.pool, 25, 1)
         self.group(self.root / "system.slice", None, 4, pressure=10)
         self.refused("memory pressure 10 percent", need="17", kind="system")
 
