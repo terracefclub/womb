@@ -202,10 +202,11 @@ Synthetic data only. Builder-run commits are from before the squash.
 | Run | Recovery store | Commit | Outcome |
 | --- | --- | --- | --- |
 | Cloud leg, 2026-12-26 | Disposable Hetzner host in Helsinki | `e6e5443` | 46 of 46 steps passed, 09:02 to 09:59 UTC, 2 snapshots read back |
+| `7bb95f4e`, 2026-12-29 | Second test guest | `d26775e` (trunk `3ef77c4` and a `heavy-room` change) | 46 steps passed in 1,538 s |
 | `eb6034b5`, 2026-12-23 | Second test guest | `ddf9f1f`, on the 2026-12-16 nixpkgs revision | 46 steps passed in 2,235 s |
 | `965995af`, 2026-12-22 | Separate stock Debian host on the builder | `8b022f2`, on the previous nixpkgs revision and without the planted code on the replacement guest | 46 steps passed in 2,346 s, 2 snapshots read back |
 
-Both builder runs purged every guest disk. The second also purged its accounts,
+Every builder run purged its guest disks. `965995af` also purged its accounts,
 keys and repository.
 
 In the cloud leg the backups went to Hetzner while the application guests stayed
