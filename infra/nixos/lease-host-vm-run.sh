@@ -110,7 +110,7 @@ tools() {
 }
 gate
 install -d -m 0700 "$OUT-tools"
-stage tools flock -w 28800 "$LOCK" env REPO="$REPO" E="$E" T="$T" OUT="$OUT" APPLICATIONS="$APPLICATIONS" bash -c "$(declare -f pin tools); tools" || { log "stopped: tools"; finish 1; }
+stage tools env BUILD_LOCK="$LOCK" "$REPO/platform/heavy-room" 8 daemon 45 -- env REPO="$REPO" E="$E" T="$T" OUT="$OUT" APPLICATIONS="$APPLICATIONS" bash -c "$(declare -f pin tools); tools" || { log "stopped: tools"; finish 1; }
 # shellcheck disable=SC1091
 source "$E/tools.env"
 # Seconds, not hours: every tool is one executable file, and `prepare` works in a scratch run directory.

@@ -6,6 +6,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$1
 shift
+# On a shared builder, the same free-memory check as every heavy run; a hosted CI runner is the run's own.
+[[ ${GITHUB_ACTIONS:-} == true ]] || "$root/platform/heavy-room" --once 8 daemon 180 || { echo "$0: not started: no room on this builder (platform/heavy-room)." >&2; exit 75; }
 umask 077
 mkdir "$work"
 base=https://grype.anchore.io/databases/v6
