@@ -9,7 +9,7 @@ import fcntl
 import json
 import os
 import re
-import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -47,7 +47,10 @@ class Sandboxes:
 
     @staticmethod
     def _run(*command, check=True, timeout=1200):
-        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout)
+        # Some run inside a sandbox: no terminal, input or environment of the caller's goes with them, and their output may be
+        # anything at all.
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                                env={"PATH": os.environ["PATH"]}, start_new_session=True, timeout=timeout)
         if check and result.returncode:
             raise RuntimeError(f"{Path(command[0]).name} {' '.join(command[1:3])} failed: {result.stdout.strip()[-400:]}")
         return result
@@ -69,6 +72,7 @@ class Sandboxes:
         return {
             "container": self.containers / name,
             "configuration": self.path(f"etc/nixos-containers/{name}.conf"),
+            "unit settings": self.path(f"run/systemd/system/container@{name}.service.d"),
             "route": self.routes / f"{name}.conf",
             "activity route": self.routes / f"{name}.activity",
             "activity": self.path(f"var/log/nginx/sandbox-{name}.log"),
@@ -92,9 +96,8 @@ class Sandboxes:
     def known(self):
         """Names with any trace on this host, so an interrupted create or destroy is still found."""
         found = set()
-        for kind, path in self.files("pr-1").items():
-            suffix = path.name[len("pr-1"):] if not path.name.startswith("sandbox-") else ".log"
-            prefix = "sandbox-" if path.name.startswith("sandbox-") else ""
+        for path in self.files("pr-1").values():
+            prefix, suffix = path.name.split("pr-1")
             for entry in path.parent.glob(f"{prefix}pr-*{suffix}"):
                 name = entry.name[len(prefix):len(entry.name) - len(suffix)]
                 if NAME.match(name):
@@ -178,6 +181,8 @@ class Sandboxes:
     def copy_certificate(self, name):
         """Every step is relative to an open directory and follows no link: a sandbox's root may have planted one."""
         directory = os.open(self.files(name)["container"], os.O_RDONLY | os.O_DIRECTORY)
+        # The sandbox's root on disk: nspawn may have shifted its tree to the sandbox's own range.
+        owner = os.fstat(directory)
         try:
             for part in ("var", "lib", "terrace-environment", "tls"):
                 with contextlib.suppress(FileExistsError):
@@ -191,6 +196,7 @@ class Sandboxes:
                     os.unlink(temporary, dir_fd=directory)
                 descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o400, dir_fd=directory)
                 with os.fdopen(descriptor, "wb") as target:
+                    os.fchown(target.fileno(), owner.st_uid, owner.st_gid)
                     target.write(source.read_bytes())
                 os.replace(temporary, source.name, src_dir_fd=directory, dst_dir_fd=directory)
         finally:
@@ -222,7 +228,15 @@ class Sandboxes:
         files["configuration"].parent.mkdir(parents=True, exist_ok=True)
         files["configuration"].write_text(
             f"SYSTEM_PATH={system}\nPRIVATE_NETWORK=1\nHOST_ADDRESS={network}.1\nLOCAL_ADDRESS={network}.2\n"
-            "EXTRA_NSPAWN_FLAGS=--inaccessible=/nix/var/nix/daemon-socket/socket\n")
+            # A user namespace of its own, so that root in the sandbox is nobody on this host. Passed to nspawn here, not as
+            # PRIVATE_USERS: that also asks for idmapped store mounts, which a shared or overlaid store does not support.
+            # Its files are shifted on disk too, so it can leave no file that is root's on this host.
+            "EXTRA_NSPAWN_FLAGS='--private-users=pick --private-users-ownership=chown --inaccessible=/nix/var/nix/daemon-socket/socket'\n")
+        # A restart would run the host's preparation, as root, over a tree this sandbox's root has had. One that stops, a
+        # reboot from inside included, stays stopped and the reaper removes it.
+        files["unit settings"].mkdir(parents=True, exist_ok=True)
+        (files["unit settings"] / "sandbox.conf").write_text("[Service]\nRestart=no\nRestartForceExitStatus=\n")
+        self.run("systemctl", "daemon-reload")
         self.run("systemctl", "start", f"container@{name}.service")
         self.run("nixos-container", "run", name, "--", RUN + "terrace-environment-release")
         self.routes.mkdir(parents=True, exist_ok=True)
@@ -255,17 +269,18 @@ class Sandboxes:
         self.run("systemctl", "reset-failed", f"container@{name}.service", check=False)
         container = files["container"]
         if container.exists():
-            with contextlib.suppress(FileNotFoundError, IsADirectoryError):
-                machine = (container / "etc/machine-id").read_text().strip()
+            machine = self.machine_id(container)
+            if machine:
                 journal = self.path(f"var/log/journal/{machine}")
-                if re.fullmatch(r"[0-9a-f]{32}", machine) and journal.is_symlink():
+                if journal.is_symlink():
                     journal.unlink()
             # systemd marks this directory immutable.
             self.run("chattr", "-i", str(container / "var/empty"), check=False)
         # State goes last, so an interrupted removal is still seen and retried.
         for path in files.values():
             if path.is_dir() and not path.is_symlink():
-                shutil.rmtree(path)
+                # Not shutil.rmtree: the sandbox's root may have nested directories deeper than it can walk.
+                self.run("rm", "-rf", "--one-file-system", "--", str(path))
             else:
                 path.unlink(missing_ok=True)
         for rotated in self.rotated(name):
@@ -273,6 +288,26 @@ class Sandboxes:
         left = self.residue(name)
         if left:
             raise RuntimeError(f"{name} was not fully removed: {', '.join(left)}.")
+
+    @staticmethod
+    def machine_id(container):
+        """The sandbox's machine ID, or None. Its root may have left anything there: a link, a pipe, an endless file."""
+        descriptor = None
+        try:
+            descriptor = os.open(container, os.O_RDONLY | os.O_DIRECTORY)
+            for part in ("etc", "machine-id"):
+                child = os.open(part, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=descriptor)
+                os.close(descriptor)
+                descriptor = child
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                return None
+            machine = os.read(descriptor, 64).strip()
+        except OSError:
+            return None
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
+        return machine.decode() if re.fullmatch(rb"[0-9a-f]{32}", machine) else None
 
     def active(self, unit):
         # A unit that is still stopping counts as running.
