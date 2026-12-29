@@ -1605,7 +1605,7 @@ Nothing below runs against production yet because no production host exists. The
     - Who: Claude can do this for you
     - Status: PROVEN IN VM REHEARSAL (synthetic)
     - Worked if: reconciliation passes before traffic moves.
-- [ ] **9.19 A Hetzner lease for testing.** Never idle compute. Say the exact yes ("Yes, run lease N") only after Claude states the budget (the internal planning cap is under $5 per run) and the stop conditions. Confirm afterwards: zero servers, IPs, keys or firewalls from the run and the baseline unchanged.
+- [ ] **9.19 A Hetzner lease for testing.** Never idle compute. Say the exact yes ("Yes, run lease N") only after Claude states the budget (the internal planning cap is under $5 per run) and the stop conditions. Confirm afterwards: zero servers, IPs, keys or firewalls from the run and the baseline unchanged. If Hetzner goes on listing the run's deleted server on its firewall, the clean-up [detaches it by itself](cloud-rehearsal.md#a-firewall-that-still-lists-a-deleted-server) (tested with a stand-in provider only); you are needed only when it refuses and says why.
     - Who: Needs your decision
     - Status: PROVEN ON HETZNER (every probe and lease 1 to 5 tore down with three absence reads; lease 5 completed the services, backup, retire and restore stages for the rehearsal profile, 6.2 to 6.5)
     - Worked if: Claude's teardown report shows absence in three reads.

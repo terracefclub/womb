@@ -548,7 +548,7 @@ class Demonstration(Harness):
         text = driver.render_plan(plan, "0" * 64)
         self.assertIn("Server: cx53 in hel1", text)
         self.assertIn("(now+18000 at arming)", text)
-        self.assertEqual((plan["cost"]["serverType"], plan["window"]["worstCaseSeconds"]), ("cx53", 19800))
+        self.assertEqual((plan["cost"]["serverType"], plan["window"]["worstCaseSeconds"]), ("cx53", 20400))
         self.assertIn(["list", "--applications"], [argv[-2:] for _, argv in self.tools.calls])
         self.assertIn(self.DEVICE, self.call("plan-store-validity"))
         bounds = {step["id"]: step["boundSeconds"] for step in plan["steps"]}
@@ -1127,10 +1127,10 @@ class Refusals(Harness):
         return datetime.strptime(text, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp()
 
     def test_window_boundaries(self):
-        for start in ("2026-12-01 03:45:00", "2026-12-01 17:55:00", "2026-12-01 12:00:00"):
+        for start in ("2026-12-01 03:45:00", "2026-12-01 17:45:00", "2026-12-01 12:00:00"):
             with self.subTest(start=start):
                 driver.make_plan(self.config(), self.tools, self.at(start))
-        for start in ("2026-12-01 03:44:59", "2026-12-01 17:55:01", "2026-12-01 23:00:00", "2026-12-01 02:00:00",
+        for start in ("2026-12-01 03:44:59", "2026-12-01 17:45:01", "2026-12-01 23:00:00", "2026-12-01 02:00:00",
                       "2026-12-31 22:30:00", "2026-12-01 03:12:00", "2026-11-30 20:00:00"):
             with self.subTest(start=start):
                 self.refused("G7", start=self.at(start))
@@ -1155,9 +1155,9 @@ class Refusals(Harness):
         return d.run(digest)
 
     def test_window_rechecked_at_arming_including_the_timer_cleanup_tail(self):
-        # Lease plus the timer's own cleanup: 15300 s. 18:10:00 + 15300 s = 22:25:00 (touches the block: allowed).
-        self.assertEqual(self.arm_at("2026-12-01 18:10:00"), driver.EXIT_PASS)
-        self.assertEqual(self.arm_at("2026-12-01 18:10:01"), driver.EXIT_STEP_FAILED)
+        # Lease plus the timer's own cleanup: 15900 s. 18:00:00 + 15900 s = 22:25:00 (touches the block: allowed).
+        self.assertEqual(self.arm_at("2026-12-01 18:00:00"), driver.EXIT_PASS)
+        self.assertEqual(self.arm_at("2026-12-01 18:00:01"), driver.EXIT_STEP_FAILED)
         self.assertNotIn("1.1a", self.labels())
         self.assertNotIn("7.3", self.labels())
 

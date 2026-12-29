@@ -41,10 +41,10 @@ provider inventory identities before creating the storage host. The pair's
 baseline will additionally include the four storage resources.
 
 The storage window must fit the full acquisition budget of 1,500 seconds,
-the main pair's minimum lease time, the pair's 900-second independent expiry
-cleanup allowance and the storage's 600-second cleanup allowance. The
+the main pair's minimum lease time and the pair's 1,500-second independent expiry
+cleanup allowance. The
 storage expiry remains within the existing 21,600-second maximum. Window
-checks also include the storage's own 900-second expiry cleanup. Check the
+checks also include the storage's own 1,500-second expiry cleanup. Check the
 planned pair run, site and expiry against the main pair's approved plan
 before starting it.
 

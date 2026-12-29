@@ -180,7 +180,7 @@ and contacts no provider. With it, the command:
    equal the baseline.
 
 The lease contract names an application pair. Here that window only bounds the
-rehearsal. A lease must end before 22:25 UTC, so start between 03:45 and 16:10
+rehearsal. A lease must end before 22:25 UTC, so start between 03:45 and 16:00
 UTC. Keep the Mac awake and online for the whole run, for example with
 `caffeinate -i`. The builder ends the run and deletes the host after 60 seconds
 without contact, which wastes the lease.

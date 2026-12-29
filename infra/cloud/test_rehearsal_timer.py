@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import rehearsal_lease as lease
+import rehearsal_lease_driver as driver
 import rehearsal_timer as timer
 
 
@@ -60,6 +61,22 @@ class TimerTest(unittest.TestCase):
         self.script.write_text("changed\n")
         with self.assertRaises(lease.Rejected):
             self.ready()
+
+    def test_the_driver_allows_for_the_expiry_services_worst_case(self):
+        # Every start runs to its limit and is then given its stop time, with a restart pause between starts.
+        with (patch.object(timer.time, "time", return_value=1000),
+              patch.object(timer, "timer_settings", return_value=(self.unit, "operator", self.argv)),
+              patch.object(timer, "read_property", return_value="not-found"),
+              patch.object(timer, "check_ready"), patch.object(timer, "system") as system):
+            timer.arm(self.directory, self.manifest, self.credential)
+        given = dict(word.split("=", 2)[1:] for word in map(str, system.call_args_list[0].args)
+                     if word.startswith(("--property=", "--timer-property=")) and word.count("=") >= 2)
+        starts = int(given["StartLimitBurst"])
+        seconds = lambda name: int(given[name].removesuffix("s"))
+        worst = (seconds("AccuracySec") + starts * (seconds("RuntimeMaxSec") + seconds("TimeoutStopSec"))
+                 + (starts - 1) * seconds("RestartSec"))
+        self.assertEqual(worst, timer.expiry_worst_case_seconds())
+        self.assertGreater(driver.TIMER_CLEANUP_SECONDS, worst)
 
     def test_closed_lease_never_reopens_create_window(self):
         self.arm_receipt()

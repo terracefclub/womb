@@ -119,6 +119,9 @@ class TestTransport(unittest.TestCase):
             def action_status(self, aid):
                 return "success" if aid == 20 else "error"
 
+            def detach(self, firewall_id, server_ids):
+                return {"firewall": firewall_id, "servers": server_ids, "httpStatus": 201}
+
         with patch.object(transport.lease, "Api", FakeApi):
             adapter = self.adapter()
             self.assertEqual(adapter.credential_sha256, TOKEN_SHA)
@@ -126,6 +129,7 @@ class TestTransport(unittest.TestCase):
             self.assertEqual(adapter.get("servers", 7), {"kind": "servers", "id": 7})
             self.assertEqual(adapter.delete("servers", 7), 20)
             self.assertEqual(adapter.action_status(20), "success")
+            self.assertEqual(adapter.detach(8, [7]), {"firewall": 8, "servers": [7], "httpStatus": 201})
             with self.assertRaises(transport.lease.Rejected):
                 adapter.delete("images", 7)
             self.assertIsNone(adapter._api_pid)
@@ -177,6 +181,17 @@ class TestTransport(unittest.TestCase):
                     self.assertIsNone(adapter._api_pid)
                     with self.assertRaises(ProcessLookupError):
                         os.kill(int(marker.read_text()), 0)
+
+    def test_a_detach_that_times_out_counts_as_asked(self):
+        class HangingApi:
+            def __init__(self, _token):
+                pass
+
+            def detach(self, *_args):
+                time.sleep(8)
+
+        with patch.object(transport.lease, "Api", HangingApi), patch.object(transport, "REQUEST_SECONDS", 0.45):
+            self.assertEqual(self.adapter().detach(8, [7]), {"httpStatus": None, "response": "", "actions": []})
 
     def bound(self, action, cancelled=lambda: False):
         adapter = self.adapter(cancelled, seconds=480)

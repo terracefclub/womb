@@ -19,9 +19,20 @@ import rehearsal_lease as lease
 SYSTEMD = Path("/run/current-system/sw/bin")
 SUDO = "/run/wrappers/bin/sudo"
 TRANSIENT = Path("/run/systemd/transient")
-SERVICE_DEADLINE = "420s"
+# The expiry service's limits. A clean-up that hangs is stopped and started again, so the timer's worst case is
+# every start running to its limit (expiry_worst_case_seconds).
+SERVICE_SECONDS = 420
+STOP_SECONDS = 10
+RESTART_SECONDS = 20
+START_BURST = 3
+ACCURACY_SECONDS = 1
+SERVICE_DEADLINE = f"{SERVICE_SECONDS}s"
 CREATE_RESERVE = 300
 CGROUP = Path("/sys/fs/cgroup/system.slice")
+
+
+def expiry_worst_case_seconds():
+    return ACCURACY_SECONDS + START_BURST * (SERVICE_SECONDS + STOP_SECONDS) + (START_BURST - 1) * RESTART_SECONDS
 
 
 def safe_path(path):
@@ -82,9 +93,9 @@ def check_ready(directory, manifest, credential, *, now=None):
     expected_timer = {"ActiveState": "active", "SubState": "waiting", "Unit": service,
                       "AccuracyUSec": "1s", "RemainAfterElapse": "no"}
     expected_service = {"ActiveState": "inactive", "User": user, "KillMode": "control-group",
-                        "Type": "exec", "RuntimeMaxUSec": "7min", "TimeoutStopUSec": "10s",
-                        "Restart": "on-failure", "RestartUSec": "20s", "StartLimitIntervalUSec": "2h",
-                        "StartLimitBurst": "3", "UMask": "0077", "NoNewPrivileges": "yes", "PrivateTmp": "yes",
+                        "Type": "exec", "RuntimeMaxUSec": "7min", "TimeoutStopUSec": f"{STOP_SECONDS}s",
+                        "Restart": "on-failure", "RestartUSec": f"{RESTART_SECONDS}s", "StartLimitIntervalUSec": "2h",
+                        "StartLimitBurst": str(START_BURST), "UMask": "0077", "NoNewPrivileges": "yes", "PrivateTmp": "yes",
                         "ProtectSystem": "strict", "ReadWritePaths": safe_path(directory)}
     timer_status = read_properties(timer, (*expected_timer, "NextElapseUSecRealtime"))
     service_status = read_properties(service, (*expected_service, "ExecStart"))
@@ -109,11 +120,11 @@ def arm(directory, manifest, credential):
     script_sha = hashlib.sha256(lease.read_private(directory / "rehearsal_lease.py", 65536)).hexdigest()
     try:
         system(SUDO, "-n", SYSTEMD / "systemd-run", "--quiet", "--collect", "--unit=" + unit,
-               "--on-calendar=" + calendar(manifest["expires"]), "--timer-property=AccuracySec=1s",
+               "--on-calendar=" + calendar(manifest["expires"]), f"--timer-property=AccuracySec={ACCURACY_SECONDS}s",
                "--timer-property=RemainAfterElapse=no", "--property=Type=exec", "--property=User=" + user,
-               "--property=RuntimeMaxSec=" + SERVICE_DEADLINE, "--property=TimeoutStopSec=10s",
-               "--property=Restart=on-failure", "--property=RestartSec=20s", "--property=StartLimitIntervalSec=7200s",
-               "--property=StartLimitBurst=3", "--property=KillMode=control-group", "--property=UMask=0077",
+               "--property=RuntimeMaxSec=" + SERVICE_DEADLINE, f"--property=TimeoutStopSec={STOP_SECONDS}s",
+               "--property=Restart=on-failure", f"--property=RestartSec={RESTART_SECONDS}s", "--property=StartLimitIntervalSec=7200s",
+               f"--property=StartLimitBurst={START_BURST}", "--property=KillMode=control-group", "--property=UMask=0077",
                "--property=NoNewPrivileges=yes", "--property=PrivateTmp=yes", "--property=ProtectSystem=strict",
                "--property=ReadWritePaths=" + safe_path(directory), *argv)
         lease.write_private(proof, {"run": manifest["run"], "expires": manifest["expires"], "scriptSha256": script_sha})

@@ -73,7 +73,7 @@ DISK = "/dev/sda"
 DISK_GB = 320
 LEASE_SECONDS = 14400       # expiry = now + 14400, the timer armed before any create
 PRE_ARM_SECONDS = 900       # run start to arming, worst case (checks, availability, read-only inventory)
-TIMER_CLEANUP_SECONDS = 900  # the timer's own cleanup after expiry, worst case
+TIMER_CLEANUP_SECONDS = 1500  # the timer's own cleanup after expiry: above rehearsal_timer.expiry_worst_case_seconds()
 SSH_INTERVAL = 7             # seconds between SSH attempts: OpenSSH's per-source penalties dropped a fifth quick probe
 TEARDOWN_RESERVE = 900      # a step may start only if its bound plus this reserve plus the margin remain
 MARGIN = 600

@@ -78,7 +78,9 @@ class StoragePlan:
         require(all(pair.is_digest(getattr(self, key)) for key in (
                     "baseline_sha256", "creator_sha256", "adapter_sha256", "nonce_sha256"))
                 and type(self.pair_expires_at) is int and type(self.expires_at) is int
-                and self.expires_at >= self.pair_expires_at + driver.TIMER_CLEANUP_SECONDS + CLEANUP_BUDGET,
+                # The pair's expiry cleanup ends before the storage expires, even at the timer's worst case. The
+                # storage's own expiry timer then has all of the same time (check_window).
+                and self.expires_at >= self.pair_expires_at + driver.TIMER_CLEANUP_SECONDS,
                 "storage approval digests or cleanup reserve rejected")
         approval_key(self.operator_public_key)
 
