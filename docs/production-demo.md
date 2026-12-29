@@ -86,7 +86,7 @@ export BUILD_LOCK=$HOME/.falcon-heavy.lock
 platform/production-demo-server check RELEASE_DIRECTORY TFC_SOURCE DEBIAN_IMAGE EVIDENCE_DIRECTORY
 # 2. Rents nothing: builds everything and prints the plan, its cost and the exact command of step 3.
 platform/production-demo-server plan RELEASE_DIRECTORY TFC_SOURCE TOKEN_FILE ADDRESS servers=1,primary_ips=2,ssh_keys=1
-# 3. After the approval, between 03:45 and 16:55 UTC:
+# 3. After the approval, between 03:45 and 16:45 UTC:
 platform/production-demo-server run RUN_DIRECTORY PLAN_DIGEST
 # Without an approval: delete the plan with its keys and its copy of the token.
 platform/production-demo-server discard RUN_DIRECTORY
@@ -144,8 +144,9 @@ alone) cleared it within seconds; the firewall and the key were then deleted by 
 its baseline and the timer was off. Run 2 probably had the same cause; there `resume-teardown` finished it six minutes later. That run's
 builder also could not verify at first that its SFTP endpoint had stopped.
 
-Since run 3 the clean-up retries for up to six minutes, which no rented run has tried yet; it has no detach. If a run ends with exit 3 for this reason, run the printed
-`resume-teardown`; if it keeps failing, detach the server from the firewall named after the run in Hetzner's console, then run it again. Afterwards
+Since run 3 the clean-up waits and then [detaches the run's own deleted server](cloud-rehearsal.md#a-firewall-that-still-lists-a-deleted-server)
+itself; neither has run against Hetzner yet. If a run still ends with exit 3, the reason is in `driver/transcripts/7.3.log` and
+`final-detach-*.json` in the run directory; run the printed `resume-teardown`, which tries again. Afterwards
 `driver-resume-*/final-audit.json` holds the passing comparison; `receipt.json` still shows the failed one.
 
 **Before a run, make sure nothing else on the builder is using this user's memory:** `platform/heavy-room` looks once and cannot keep it free.

@@ -218,6 +218,10 @@ class ProviderTransport:
         require(kind in lease.DELETION_ORDER, "provider resource kind rejected")
         return self._api("delete", (kind, lease.positive_id(rid)), REQUEST_SECONDS)
 
+    def detach(self, firewall_id, server_ids):
+        return self._api("detach", (lease.positive_id(firewall_id), [lease.positive_id(sid) for sid in server_ids]),
+                         REQUEST_SECONDS)
+
     def action_status(self, aid):
         return self._api("action_status", (lease.positive_id(aid),), REQUEST_SECONDS)
 

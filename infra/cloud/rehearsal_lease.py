@@ -28,6 +28,9 @@ PRODUCTION_PAIR_STARTED = "production-pair-started.json"
 PRODUCTION_PAIR_PROOF = "production-pair-recovery-verified.json"
 ERROR_BODY_LIMIT = 8 * 1024
 ERROR_BODY_SECONDS = 3.0
+ANSWER_LIMIT = 4 * 1024  # what a detach record keeps of the provider's answer
+# How long a firewall may list only deleted servers before the clean-up detaches them itself (inside its 370 s).
+DETACH_AFTER_SECONDS = 180
 LOCATION_PATTERN = r"[a-z]{3}[0-9]{0,2}"
 
 
@@ -37,6 +40,14 @@ class Rejected(ValueError):
 
 class Retryable(OSError):
     pass
+
+
+class StaleFirewall(Retryable):
+    """The firewall lists nothing but servers that are no longer in the server list."""
+
+    def __init__(self, firewall):
+        super().__init__("firewall still lists a deleted server")
+        self.firewall = firewall
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -300,6 +311,58 @@ class Api:
             raise Rejected("provider response exceeds limit")
         return json.loads(data) if data else None
 
+    def error_body(self, error):
+        """A rejection's body, within ERROR_BODY_SECONDS and ERROR_BODY_LIMIT; raises when it cannot be read whole."""
+        deadline = time.monotonic() + ERROR_BODY_SECONDS
+        chunks, size = [], 0
+        while True:
+            if time.monotonic() >= deadline:
+                raise TimeoutError
+            chunk = error.read1(min(1024, ERROR_BODY_LIMIT + 1 - size))
+            if not chunk:
+                return b"".join(chunks)
+            size += len(chunk)
+            if size > ERROR_BODY_LIMIT:
+                raise ValueError("body exceeds limit")
+            chunks.append(chunk)
+
+    def answer_text(self, body):
+        """The answer as a detach record keeps it. Withheld whole when any 12 characters of the token are in it."""
+        text = body.decode("utf-8", errors="replace")
+        lowered, token = text.lower(), self.token.lower()
+        if any(token[i:i + 12] in lowered for i in range(max(1, len(token) - 11))):
+            return "(withheld: it repeats token text)"
+        return text[:ANSWER_LIMIT]
+
+    def detach(self, firewall_id, server_ids):
+        """Take these servers off one firewall. Returns what the provider answered; never raises for a refusal."""
+        route = f"firewalls/{positive_id(firewall_id)}/actions/remove_from_resources"
+        data = json.dumps({"remove_from": [{"type": "server", "server": {"id": positive_id(sid)}}
+                                           for sid in server_ids]}).encode()
+        req = Request("https://api.hetzner.cloud/v1/" + route, data=data, method="POST",
+                      headers={"Authorization": "Bearer " + self.token, "Accept": "application/json",
+                               "Content-Type": "application/json"})
+        status, body, actions = None, b"", []
+        try:
+            with self.opener.open(req, timeout=8) as response:
+                status = response.status
+                body = response.read(64 * 1024)
+        except HTTPError as error:
+            status = int(error.code)
+            with error:
+                try:
+                    body = self.error_body(error)
+                except (OSError, ValueError, AttributeError, http.client.HTTPException):
+                    body = b""
+        except (OSError, http.client.HTTPException):
+            pass  # No answer, or a cut one: the record says so and the clean-up keeps reading the firewall.
+        if status is not None and 200 <= status < 300:
+            try:
+                actions = [positive_id(action["id"]) for action in json.loads(body)["actions"]]
+            except (ValueError, KeyError, TypeError, RecursionError):
+                actions = []
+        return {"httpStatus": status, "response": self.answer_text(body), "actions": actions}
+
     def failure(self, error):
         """Rejection text: the HTTP status and a well-formed error code only; nothing else of the response.
 
@@ -311,20 +374,8 @@ class Api:
         carries the status only. The code must also be neither contained in nor containing the token.
         """
         text = f"provider request failed (HTTP {int(error.code)}"
-        deadline = time.monotonic() + ERROR_BODY_SECONDS
         try:
-            chunks, size = [], 0
-            while True:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError
-                chunk = error.read1(min(1024, ERROR_BODY_LIMIT + 1 - size))
-                if not chunk:
-                    break
-                size += len(chunk)
-                if size > ERROR_BODY_LIMIT:
-                    raise ValueError
-                chunks.append(chunk)
-            code = json.loads(b"".join(chunks))["error"]["code"]
+            code = json.loads(self.error_body(error))["error"]["code"]
         except (OSError, ValueError, KeyError, TypeError, RecursionError, AttributeError, http.client.HTTPException):
             code = None
         token = self.token.lower()
@@ -402,17 +453,37 @@ def delete_owned(api, kind, row, all_owned, inventory, *, cancelled=None):
         live = {server["id"] for server in inventory["servers"]}
         if any(entry["type"] != "server" or entry["server"]["id"] in live for entry in fresh["applied_to"]):
             raise Rejected("firewall is still applied")
-        raise Retryable("firewall still lists a deleted server")
+        raise StaleFirewall(fresh)
     if cancelled is not None and cancelled():
         raise InterruptedError
     return api.delete(kind, fresh["id"])
 
 
+def detach_deleted(api, run, firewall, created, *, cancelled=None):
+    """Detach the run's own deleted servers from the run's own firewall, or refuse; returns the provider's answer."""
+    if firewall.get("labels", {}).get(LABEL) != run:
+        raise Rejected("firewall is still applied and lacks this run's lease label")
+    servers = [positive_id(entry["server"]["id"]) for entry in firewall["applied_to"]]
+    foreign = sorted(set(servers) - created)
+    if foreign:
+        raise Rejected("firewall still lists deleted server(s) that this run did not record as its own: "
+                       + ", ".join(map(str, foreign)) + "; detach them by hand after checking whose they were")
+    # The list alone is not proof: each one must also be unknown to the provider by its ID.
+    if any(api.get("servers", sid) is not None for sid in servers):
+        raise Retryable("a server left the list but still answers by its ID")
+    if cancelled is not None and cancelled():
+        raise InterruptedError
+    answer = api.detach(firewall["id"], servers)
+    return {"firewall": firewall["id"], "servers": servers, **answer}
+
+
 def clean(api, manifest, phase, known, *, deadline, delay, pending=(),
-          record_action=lambda _: None, record_owned=lambda _kind, _rid: None, quiet_after=0, now=time.time, cancelled=None):
+          record_action=lambda _: None, record_owned=lambda _kind, _rid: None, record_detach=lambda _: None,
+          detach_after=None, quiet_after=0, now=time.time, cancelled=None):
     observed = {kind: set(known.get(kind, ())) for kind in DELETION_ORDER}
     actions = dict.fromkeys(pending, "running")
     stable = 0
+    stale_since, detached, last = {}, {}, ""
     while time.monotonic() < deadline:
         if cancelled is not None and cancelled():
             raise InterruptedError
@@ -447,7 +518,20 @@ def clean(api, manifest, phase, known, *, deadline, delay, pending=(),
             if active:
                 stable = 0
                 for row in owned[active]:
-                    aid = delete_owned(api, active, row, all_owned, inventory, cancelled=cancelled)
+                    try:
+                        aid = delete_owned(api, active, row, all_owned, inventory, cancelled=cancelled)
+                    except StaleFirewall as stale:
+                        # One detach per clean-up; the next one (timer restart, resume-teardown) may try again.
+                        since = stale_since.setdefault(row["id"], time.monotonic())
+                        if row["id"] not in detached and time.monotonic() - since >= (
+                                DETACH_AFTER_SECONDS if detach_after is None else detach_after):
+                            detached[row["id"]] = result = detach_deleted(
+                                api, manifest["run"], stale.firewall, observed["servers"], cancelled=cancelled)
+                            for new in result["actions"]:
+                                actions[new] = "running"
+                                record_action(new)
+                            record_detach(result)
+                        raise
                     if aid is not None:
                         actions[aid] = "running"
                         record_action(aid)
@@ -466,10 +550,14 @@ def clean(api, manifest, phase, known, *, deadline, delay, pending=(),
                 if stable == 3:
                     return {"phase": phase, "verifiedAbsent": {k: sorted(v) for k, v in observed.items()},
                             "baselinePreserved": True, "absenceReads": stable, "actions": actions}
-        except Retryable:
+        except Retryable as again:
             stable = 0
+            last = str(again)
         time.sleep(delay)
-    raise Rejected("cleanup deadline elapsed")
+    for result in detached.values():
+        status = result["httpStatus"]
+        last += "; its detach request " + ("got no answer" if status is None else f"was answered HTTP {int(status)}")
+    raise Rejected("cleanup deadline elapsed" + (f" ({last})" if last else ""))
 
 
 def availability(api, server_type, location):
@@ -614,10 +702,15 @@ def cleanup_locked(api, manifest, directory, phase, *, retiring=None, delay=10, 
     def record_owned(kind, rid):
         write_private(directory / f"{phase}-owned-{kind}-{rid}.json", {"kind": kind, "id": rid})
 
+    def record_detach(result):
+        write_private(directory / f"{phase}-detach-{now_ns()}.json", result)
+        print(f"Asked the provider to detach deleted server(s) {', '.join(map(str, result['servers']))} from firewall "
+              f"{result['firewall']}: HTTP {result['httpStatus']}.", flush=True)
+
     pending = {positive_id(json.loads(read_private(path, 1024))["id"])
                for journal_phase in journal_phases for path in directory.glob(f"{journal_phase}-action-*.json")}
     receipt = clean(api, manifest, phase, known, deadline=time.monotonic() + 370, delay=delay,
-                    pending=pending, record_action=record_action, record_owned=record_owned,
+                    pending=pending, record_action=record_action, record_owned=record_owned, record_detach=record_detach,
                     quiet_after=quiet_after, now=now, cancelled=cancelled)
     receipt["run"] = manifest["run"]
     receipt["unresolvedDispatches"] = unresolved
@@ -684,8 +777,10 @@ def main():
             retiring = require_retirement_scope(directory, manifest) if phase == "original" else None
             cleanup_locked(api, manifest, directory, phase, retiring=retiring)
             print("Cloud rehearsal cleanup verified.")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        print("Cloud rehearsal lease or cleanup failed. Inspect the protected run state.", file=sys.stderr)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as problem:
+        # Only this tool's own refusal texts are shown; anything else may carry input or provider data.
+        reason = f" Refused: {problem}." if isinstance(problem, (Rejected, Retryable)) else ""
+        print(f"Cloud rehearsal lease or cleanup failed.{reason} Inspect the protected run state.", file=sys.stderr)
         return 1
     return 0
 

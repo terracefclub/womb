@@ -12,6 +12,7 @@ from pathlib import Path
 import tempfile
 import time
 import unittest
+from unittest import mock
 from urllib.error import HTTPError
 
 import rehearsal_lease as lease
@@ -274,6 +275,94 @@ class SingleHostCohortTest(unittest.TestCase):
         with self.assertRaisesRegex(lease.Rejected, "deadline"):
             lease.clean(self.api, self.manifest, "final", {}, deadline=time.monotonic() + 0.2, delay=0.01)
         self.assertNotIn(("firewalls", 8), self.api.deleted)
+
+    def stale(self, server_id=4, status=201, clears=True):
+        """The provider keeps listing a server on the firewall after it left the server list."""
+        firewall = self.data["firewalls"][0]
+        firewall["applied_to"] = [{"type": "server", "server": {"id": server_id}}]
+        calls, records = [], []
+
+        def detach(firewall_id, server_ids):
+            self.assertNotIn(server_id, [row["id"] for row in self.data["servers"]])
+            calls.append((firewall_id, server_ids))
+            if status != 201:
+                return {"httpStatus": status, "response": "refused", "actions": []}
+            if clears:
+                firewall["applied_to"] = []
+            return {"httpStatus": 201, "response": "{}", "actions": [77]}
+
+        self.api.detach = detach
+        self.api.action_status = lambda aid: "success"
+        return calls, records
+
+    def clean_stale(self, records, detach_after=0, seconds=2, **extra):
+        return lease.clean(self.api, self.manifest, "final", {}, deadline=time.monotonic() + seconds, delay=0.01,
+                           detach_after=detach_after, record_detach=records.append, **extra)
+
+    def test_detaches_the_runs_own_deleted_server_then_deletes_the_firewall(self):
+        calls, records = self.stale()
+        actions = []
+        receipt = self.clean_stale(records, record_action=actions.append)
+        self.assertTrue(receipt["baselinePreserved"])
+        self.assertEqual(calls, [(8, [4])])
+        self.assertEqual(records, [{"firewall": 8, "servers": [4], "httpStatus": 201, "response": "{}", "actions": [77]}])
+        self.assertEqual(actions, [77])
+        self.assertIn(("firewalls", 8), self.api.deleted)
+        self.assertIn(("ssh_keys", 9), self.api.deleted)
+
+    def test_does_not_detach_before_the_retry_period(self):
+        calls, records = self.stale()
+        with self.assertRaisesRegex(lease.Rejected, "deadline elapsed .*still lists a deleted server"):
+            self.clean_stale(records, detach_after=30, seconds=0.3)
+        self.assertEqual((calls, records), ([], []))
+        self.assertNotIn(("firewalls", 8), self.api.deleted)
+
+    def test_refuses_to_detach_a_server_this_run_did_not_record(self):
+        calls, records = self.stale(server_id=99)
+        with self.assertRaisesRegex(lease.Rejected, "did not record as its own: 99"):
+            self.clean_stale(records)
+        self.assertEqual(calls, [])
+        self.assertNotIn(("firewalls", 8), self.api.deleted)
+
+    def test_does_not_detach_a_server_that_still_answers_by_its_id(self):
+        calls, records = self.stale()
+        ghost = next(row for row in self.data["servers"] if row["id"] == 4)
+        self.api.get = lambda kind, rid: copy.deepcopy(ghost) if kind == "servers" and not any(
+            row["id"] == rid for row in self.data["servers"]) else FakeApi.get(self.api, kind, rid)
+        with self.assertRaisesRegex(lease.Rejected, "still answers by its ID"):
+            self.clean_stale(records, seconds=0.3)
+        self.assertEqual(calls, [])
+
+    def test_a_refused_detach_is_recorded_asked_once_and_reported(self):
+        calls, records = self.stale(status=422)
+        with self.assertRaisesRegex(lease.Rejected, "detach request was answered HTTP 422"):
+            self.clean_stale(records, seconds=0.3)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(records[0]["httpStatus"], 422)
+        self.assertNotIn(("firewalls", 8), self.api.deleted)
+
+    def test_the_detach_requires_the_runs_label_on_the_firewall(self):
+        for labels in ({}, {lease.LABEL: "b" * 32}):
+            firewall = {"id": 8, "labels": labels, "applied_to": [{"type": "server", "server": {"id": 4}}]}
+            with self.assertRaisesRegex(lease.Rejected, "lease label"):
+                lease.detach_deleted(None, RUN, firewall, {4})
+
+    def test_a_resumed_cleanup_detaches_from_the_journal_and_records_the_answer(self):
+        # As after the failed run: the server is long gone, only the run's own journal names it.
+        self.data["servers"] = self.data["servers"][:1]
+        self.data["primary_ips"] = self.data["primary_ips"][:1]
+        calls, _ = self.stale()
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            lease.write_private(root / "final-owned-servers-4.json", {"kind": "servers", "id": 4})
+            output = io.StringIO()
+            with mock.patch.object(lease, "DETACH_AFTER_SECONDS", 0), contextlib.redirect_stdout(output):
+                lease.cleanup_locked(self.api, self.manifest, root, "final", delay=0)
+            (record,) = [json.loads(path.read_text()) for path in root.glob("final-detach-*.json")]
+            self.assertEqual((record["firewall"], record["servers"], record["httpStatus"]), (8, [4], 201))
+            self.assertTrue((root / "final-action-77.json").exists())
+            self.assertIn("HTTP 201", output.getvalue())
+        self.assertEqual(calls, [(8, [4])])
 
     def test_shape_is_exact_and_original_only(self):
         self.assertEqual(lease.cohort_roles(self.CONFIG, "original"), ("app",))
@@ -726,6 +815,49 @@ class RequestFailureTest(unittest.TestCase):
         # 404 on a missing-allowed read does not excuse another status.
         error, _ = self.fail(403, missing=True)
         self.assertEqual(str(error), "provider request failed (HTTP 403)")
+
+    def detach(self, status, body, token=None):
+        api = lease.Api(token or self.TOKEN)
+        seen = []
+
+        class Answer(io.BytesIO):
+            pass
+
+        def open_(request, timeout):
+            seen.append((request.get_method(), request.full_url, json.loads(request.data)))
+            if status is None:
+                raise OSError("boom " + api.token)
+            if status >= 300:
+                raise HTTPError(request.full_url, status, "x", {}, io.BytesIO(body))
+            answer = Answer(body)
+            answer.status = status
+            return answer
+
+        api.opener = type("Opener", (), {"open": staticmethod(open_)})()
+        return api.detach(8, [4]), seen
+
+    def test_detach_posts_the_servers_and_returns_status_text_and_actions(self):
+        body = json.dumps({"actions": [{"id": 6, "status": "running"}]}).encode()
+        answer, seen = self.detach(201, body)
+        self.assertEqual(seen, [("POST", "https://api.hetzner.cloud/v1/firewalls/8/actions/remove_from_resources",
+                                 {"remove_from": [{"type": "server", "server": {"id": 4}}]})])
+        self.assertEqual(answer, {"httpStatus": 201, "response": body.decode(), "actions": [6]})
+
+    def test_detach_reports_refusals_and_silence_without_raising(self):
+        body = b'{"error": {"code": "firewall_already_removed", "message": "nothing to remove"}}'
+        for status in (404, 409, 422, 500):
+            answer, _ = self.detach(status, body)
+            self.assertEqual(answer, {"httpStatus": status, "response": body.decode(), "actions": []})
+        self.assertEqual(self.detach(None, b"")[0], {"httpStatus": None, "response": "", "actions": []})
+        big = self.detach(422, b"m" * (lease.ERROR_BODY_LIMIT + 1))[0]
+        self.assertEqual((big["httpStatus"], big["response"]), (422, ""))
+
+    def test_detach_never_keeps_token_text(self):
+        token = "q" * 8 + "r" * 8 + "s" * 8
+        for echo in (token, token.upper(), "Bearer " + token[5:19]):
+            for status in (201, 422):
+                answer, _ = self.detach(status, json.dumps({"message": echo, "actions": []}).encode(), token)
+                self.assertEqual(answer["response"], "(withheld: it repeats token text)")
 
     def test_connection_errors_stay_retryable(self):
         class Broken:

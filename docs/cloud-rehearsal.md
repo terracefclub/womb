@@ -1086,8 +1086,8 @@ resolves; the staged creator equals the tree's (0.4); the kexec archive is exact
 (`sudo`, `ssh`, `ssh-keygen`, `nix`, `bash`, `curl`) resolves on `--child-path` and the run directory is its own real path (each
 refusal names the cause: these would otherwise fail after a server exists); the install and the seven variants are valid store paths, rooted by `RUN/lease` and `RUN/variants`, so nothing
 is built inside the lease (G6; a refusal names each missing path and what it is); free space suffices; no `terrace-cloud-*` or `terrace-lease-sftp-*` unit is loaded;
-and the planned lease, from start to the timer's own cleanup after expiry (4.5 h worst case), does not overlap 03:30
-UTC +-15 min or 22:25 to 03:10 UTC (G7). The latest start is therefore 17:55 UTC and the earliest 03:45 UTC; the
+and the planned lease, from start to the timer's own cleanup after expiry (4 h 40 min worst case), does not overlap 03:30
+UTC +-15 min or 22:25 to 03:10 UTC (G7). The latest start is therefore 17:45 UTC and the earliest 03:45 UTC; the
 window is checked again just before arming, over the lease plus the timer's cleanup. Any unexpected error while
 checking also exits 2 with nothing started. The plan prints the expected baseline counts, every prestaged store path,
 the kexec archive, each resolved tool, the children's environment, who runs what as root, the exit codes, the cost
@@ -1146,7 +1146,8 @@ arming dispatched; every sub-step is guarded on its own and receipts are best ef
    unexpected fails the step and the run exits
    3; wait for any child the driver could not verify gone (if one stays, the run exits 3);
 2. stop the SFTP endpoint if its receipt shows it still started;
-3. `rehearsal_lease.py cleanup` (three absence reads);
+3. `rehearsal_lease.py cleanup` (three absence reads; a firewall that goes on listing the run's deleted server is
+   [detached](#a-firewall-that-still-lists-a-deleted-server));
 4. an independent read-only inventory (`rehearsal_lease.py prepare` in a fresh `RUN/audit-*` directory under a new
    run id) that must equal the lease's baseline;
 5. the final audit: `closed.json`, the newest absence receipt (this run, three reads, baseline preserved, no
@@ -1192,6 +1193,19 @@ absence has been confirmed twice.
 | Driver killed hard (SIGKILL, lost machine) after 1.1b | Nothing runs; the transient timer fires at expiry and runs cleanup. A reboot of the build machine loses the transient timer | timer-clean, unverified by the driver | The `<run>.open` pointer stays, so no new plan passes; a person runs `resume-teardown` |
 | Teardown: a writer unit not read inactive, cleanup fails, inventory differs, final audit fails | No disarm; token and recovery files kept; secrets deleted; recovery commands printed | **exit 3**; the timer is read and stated as found: ARMED, NOT armed (for example a baseline mismatch at 1.1a, before arming) or UNKNOWN | `resume-teardown` |
 | Teardown: disarm fails, or the timer is not read inactive after it | Token and recovery files kept | exit 3, the timer stated as read | Check the timer by hand, then `resume-teardown` |
+
+### A firewall that still lists a deleted server
+
+The provider can go on listing a server on the run's firewall long after the server is gone, and refuses to delete the
+firewall meanwhile (almost three hours on 2026-12-29). Every clean-up (the driver's, the expiry timer's and
+`resume-teardown`'s) first waits 180 s. It then takes the listed servers off the firewall (`remove_from_resources`)
+and deletes it, only when all of this holds: the firewall carries the run's lease label; every entry is a server that
+this run recorded as its own; none is in the server list or answers by its ID. It asks once per clean-up and writes the
+provider's HTTP status and answer (never the token) to `RUN/final-detach-*.json`. In every other case it deletes
+nothing further and names the reason in its output: detach by hand only after establishing whose the listed servers were.
+
+The expiry timer's own worst case is 1331 s (three starts of 420 s, each with 10 s to stop, 20 s apart); the driver
+allows 1500 s for it after expiry.
 
 ### Recovery for a lost runner
 
