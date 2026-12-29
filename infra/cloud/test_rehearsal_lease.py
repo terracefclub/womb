@@ -292,7 +292,7 @@ class SingleHostCohortTest(unittest.TestCase):
             return {"httpStatus": 201, "response": "{}", "actions": [77]}
 
         self.api.detach = detach
-        self.api.action_status = lambda aid: "success"
+        self.api.action_status = lambda aid: "running" if aid == 77 else "success"  # never finishes
         return calls, records
 
     def clean_stale(self, records, detach_after=0, seconds=2, **extra):
@@ -302,11 +302,11 @@ class SingleHostCohortTest(unittest.TestCase):
     def test_detaches_the_runs_own_deleted_server_then_deletes_the_firewall(self):
         calls, records = self.stale()
         actions = []
-        receipt = self.clean_stale(records, record_action=actions.append)
+        receipt = self.clean_stale(records, record_action=actions.append)  # detach action 77 is never waited for
         self.assertTrue(receipt["baselinePreserved"])
         self.assertEqual(calls, [(8, [4])])
         self.assertEqual(records, [{"firewall": 8, "servers": [4], "httpStatus": 201, "response": "{}", "actions": [77]}])
-        self.assertEqual(actions, [77])
+        self.assertNotIn(77, actions)
         self.assertIn(("firewalls", 8), self.api.deleted)
         self.assertIn(("ssh_keys", 9), self.api.deleted)
 
@@ -357,12 +357,26 @@ class SingleHostCohortTest(unittest.TestCase):
             lease.write_private(root / "final-owned-servers-4.json", {"kind": "servers", "id": 4})
             output = io.StringIO()
             with mock.patch.object(lease, "DETACH_AFTER_SECONDS", 0), contextlib.redirect_stdout(output):
-                lease.cleanup_locked(self.api, self.manifest, root, "final", delay=0)
+                lines = []
+                lease.cleanup_locked(self.api, self.manifest, root, "final", delay=0, note=lines.append)
             (record,) = [json.loads(path.read_text()) for path in root.glob("final-detach-*.json")]
             self.assertEqual((record["firewall"], record["servers"], record["httpStatus"]), (8, [4], 201))
-            self.assertTrue((root / "final-action-77.json").exists())
-            self.assertIn("HTTP 201", output.getvalue())
+            self.assertEqual((record["actions"], list(root.glob("final-action-77.json"))), ([77], []))
+            self.assertEqual(output.getvalue(), "")  # stdout can be a protocol channel
+            self.assertIn("HTTP 201", lines[0])
         self.assertEqual(calls, [(8, [4])])
+
+    def test_the_retry_period_leaves_the_cleanup_time_to_finish(self):
+        # After the wait there must be room to detach, delete the firewall and key, and read absence three times.
+        self.assertLessEqual(lease.DETACH_AFTER_SECONDS + 120, lease.CLEANUP_SECONDS)
+
+    def test_a_reader_that_is_gone_does_not_stop_the_cleanup(self):
+        class Gone(io.StringIO):
+            def write(self, _text):
+                raise BrokenPipeError
+
+        with contextlib.redirect_stdout(Gone()):
+            lease.report("line")
 
     def test_shape_is_exact_and_original_only(self):
         self.assertEqual(lease.cohort_roles(self.CONFIG, "original"), ("app",))
@@ -1039,6 +1053,23 @@ class AvailabilityTest(unittest.TestCase):
                 with contextlib.redirect_stderr(io.StringIO()) as err:
                     self.assertEqual(lease.main(), 1)
                 self.assertIn("Availability check refused: server type not offered in location.", err.getvalue())
+                # A clean-up shows this tool's own refusal text, and nothing of any other error.
+                sys.argv = ["rehearsal_lease.py", "cleanup", "--directory", str(root), "--credential-file", str(token)]
+                lease.write_private(root / "lease.json", {"schema": 1, "credentialSha256": hashlib.sha256(
+                    token.read_bytes().strip()).hexdigest()})
+                locked = lease.cleanup_locked
+                for error, shown in ((lease.Rejected("firewall is still applied"), True),
+                                     (ValueError("private words"), False)):
+                    lease.cleanup_locked = mock.Mock(side_effect=error)
+                    try:
+                        with contextlib.redirect_stderr(io.StringIO()) as err:
+                            self.assertEqual(lease.main(), 1)
+                    finally:
+                        lease.cleanup_locked = locked
+                    self.assertEqual("Refused: firewall is still applied." in err.getvalue(), shown)
+                    self.assertNotIn("private words", err.getvalue())
+                (root / "lease.json").unlink()
+                (root / "lock").unlink()
             finally:
                 lease.availability = original
                 sys.argv = argv

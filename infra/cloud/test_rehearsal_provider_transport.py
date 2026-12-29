@@ -182,6 +182,17 @@ class TestTransport(unittest.TestCase):
                     with self.assertRaises(ProcessLookupError):
                         os.kill(int(marker.read_text()), 0)
 
+    def test_a_detach_that_times_out_counts_as_asked(self):
+        class HangingApi:
+            def __init__(self, _token):
+                pass
+
+            def detach(self, *_args):
+                time.sleep(8)
+
+        with patch.object(transport.lease, "Api", HangingApi), patch.object(transport, "REQUEST_SECONDS", 0.45):
+            self.assertEqual(self.adapter().detach(8, [7]), {"httpStatus": None, "response": "", "actions": []})
+
     def bound(self, action, cancelled=lambda: False):
         adapter = self.adapter(cancelled, seconds=480)
         with patch.object(transport.guard, "verify_writer_identity", return_value="fixture.service"), \

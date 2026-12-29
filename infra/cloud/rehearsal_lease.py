@@ -31,6 +31,7 @@ ERROR_BODY_SECONDS = 3.0
 ANSWER_LIMIT = 4 * 1024  # what a detach record keeps of the provider's answer
 # How long a firewall may list only deleted servers before the clean-up detaches them itself (inside its 370 s).
 DETACH_AFTER_SECONDS = 180
+CLEANUP_SECONDS = 370
 LOCATION_PATTERN = r"[a-z]{3}[0-9]{0,2}"
 
 
@@ -527,9 +528,8 @@ def clean(api, manifest, phase, known, *, deadline, delay, pending=(),
                                 DETACH_AFTER_SECONDS if detach_after is None else detach_after):
                             detached[row["id"]] = result = detach_deleted(
                                 api, manifest["run"], stale.firewall, observed["servers"], cancelled=cancelled)
-                            for new in result["actions"]:
-                                actions[new] = "running"
-                                record_action(new)
+                            # Its actions are only recorded, never waited for: the next read of the firewall is
+                            # the check, and an action that hangs must not hold up this or a later clean-up.
                             record_detach(result)
                         raise
                     if aid is not None:
@@ -661,7 +661,7 @@ def require_retirement_scope(directory, manifest):
 
 
 def cleanup_locked(api, manifest, directory, phase, *, retiring=None, delay=10, now=time.time, now_ns=time.time_ns,
-                   cancelled=None):
+                   cancelled=None, note=None):
     """Consume approved original IDs or clean the entire lease, with its lock held."""
     if phase not in ("original", "final") or (phase == "original") != (retiring is not None):
         raise Rejected("cleanup phase and retirement scope disagree")
@@ -704,12 +704,14 @@ def cleanup_locked(api, manifest, directory, phase, *, retiring=None, delay=10, 
 
     def record_detach(result):
         write_private(directory / f"{phase}-detach-{now_ns()}.json", result)
-        print(f"Asked the provider to detach deleted server(s) {', '.join(map(str, result['servers']))} from firewall "
-              f"{result['firewall']}: HTTP {result['httpStatus']}.", flush=True)
+        # Printing is the caller's: in the production pair this process's stdout is a protocol channel.
+        if note is not None:
+            note(f"Asked the provider to detach deleted server(s) {', '.join(map(str, result['servers']))} from "
+                 f"firewall {result['firewall']}: HTTP {result['httpStatus']}.")
 
     pending = {positive_id(json.loads(read_private(path, 1024))["id"])
                for journal_phase in journal_phases for path in directory.glob(f"{journal_phase}-action-*.json")}
-    receipt = clean(api, manifest, phase, known, deadline=time.monotonic() + 370, delay=delay,
+    receipt = clean(api, manifest, phase, known, deadline=time.monotonic() + CLEANUP_SECONDS, delay=delay,
                     pending=pending, record_action=record_action, record_owned=record_owned, record_detach=record_detach,
                     quiet_after=quiet_after, now=now, cancelled=cancelled)
     receipt["run"] = manifest["run"]
@@ -718,6 +720,14 @@ def cleanup_locked(api, manifest, directory, phase, *, retiring=None, delay=10, 
     if unresolved:
         raise Rejected("provider dispatch remains unresolved")
     return receipt
+
+
+def report(line):
+    """A line for the transcript or journal; a reader that has gone must not stop the clean-up."""
+    try:
+        print(line, flush=True)
+    except OSError:
+        pass
 
 
 def build_parser():
@@ -775,7 +785,7 @@ def main():
                 raise Rejected("credential does not match the lease")
             phase = "original" if args.action == "retire-original" else "final"
             retiring = require_retirement_scope(directory, manifest) if phase == "original" else None
-            cleanup_locked(api, manifest, directory, phase, retiring=retiring)
+            cleanup_locked(api, manifest, directory, phase, retiring=retiring, note=report)
             print("Cloud rehearsal cleanup verified.")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as problem:
         # Only this tool's own refusal texts are shown; anything else may carry input or provider data.
