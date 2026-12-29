@@ -155,8 +155,9 @@ Builds outside `run-check` ask too: `tools/build-farm` waits before it runs its 
 `heavy-room NEED_GIB daemon|session MINUTES -- COMMAND...` wraps one command in the lock and
 the check (the rented-server demonstration's and the lease's tool builds, the migration
 pre-warm). `tools/website-sandbox up` and the two scan scripts refuse when there is no room,
-except on a GitHub runner. Not covered: a `check` script run without `CHECK_ROOM`, and `nix`
-typed by hand.
+except on a GitHub runner. Not covered: a `check` script or rehearsal driver run without
+`CHECK_ROOM`, the builds in `infra/cloud/rehearsal_pair_stage.py` and
+`infra/nixos/test_stock_kexec_native.py`, and `nix` typed by hand.
 
 The lock descriptor is not inherited by the build. Cancellation returns 130/143,
 wall timeout 124, queue timeout 75 and invalid inputs/uncertain cleanup 2. A child

@@ -66,7 +66,8 @@ class HeavyRoom(unittest.TestCase):
 
     def test_the_reserved_hours(self):
         for now, minutes, code in (("0130", "105", 0), ("0131", "105", 75), ("0315", "1", 75), ("0444", "1", 75),
-                                   ("0445", "105", 0), ("2359", "105", 0), ("2359", "240", 75), ("0230", "45", 0)):
+                                   ("0445", "105", 0), ("2359", "105", 0), ("2359", "240", 75), ("0230", "45", 0),
+                                   ("0500", "1440", 75)):
             with self.subTest(now=now, minutes=minutes):
                 self.assertEqual(self.run_tool(now=now, minutes=minutes).returncode, code)
         self.refused("03:15 to 04:45 UTC is reserved", now="0300")

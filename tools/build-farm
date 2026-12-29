@@ -29,7 +29,7 @@ while (($#)); do
   esac
 done
 [[ $min_free =~ ^[0-9]+$ ]] || usage
-[[ $room =~ ^[1-9][0-9]?\ (daemon|session)\ [1-9][0-9]{0,2}$ ]] || usage
+[[ $room =~ ^[1-9][0-9]?\ (daemon|session)\ [1-9][0-9]{0,3}$ ]] || usage
 [[ -z $lock || $lock == /* ]] || usage
 host_pattern='^[A-Za-z0-9_][A-Za-z0-9._@-]*$'
 

@@ -50,7 +50,9 @@ def room(memory, hours):
     """The builder's free-memory check before the host is built and started here; a hosted CI runner is the run's own."""
     if os.environ.get("GITHUB_ACTIONS") == "true":
         return
-    need, minutes = min(99, -(-memory // 1024) + 2), max(1, min(999, int(hours * 60)))
+    # A guest touches less than it is given: ask for no more than 10 GiB, or the default 12 GiB host could never
+    # start under the builder's 12 GiB limit for one user. No peak has been measured.
+    need, minutes = min(10, -(-memory // 1024) + 2), max(1, int(hours * 60))
     if subprocess.run([PLATFORM / "heavy-room", "--once", str(need), "session", str(minutes)], stdin=subprocess.DEVNULL).returncode:
         raise Failure("Not started: no room on this builder for the sandbox host (platform/heavy-room says why above; a shorter --hours may clear the reserved window).")
 
