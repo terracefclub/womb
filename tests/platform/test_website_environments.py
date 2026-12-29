@@ -3,10 +3,12 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 PLATFORM = Path(__file__).resolve().parents[2] / "platform"
@@ -70,6 +72,8 @@ class FakeHost:
             self.running.discard(unit)
         elif command[:2] == ("systemctl", "is-active"):
             code = 0 if unit in self.running else 3
+        elif command[0] == "rm":
+            shutil.rmtree(command[-1])
         elif command[0] == "ip":
             code = 0 if f"container@{unit[3:]}.service" in self.running else 1
         if self.fail and self.fail in command:
@@ -128,6 +132,58 @@ class Sandboxes(unittest.TestCase):
         self.assertEqual(result["revision"], "b" * 40)
         self.assertFalse(old.exists())
         self.assertEqual(self.names(), ["pr-7"])
+
+    def test_two_pull_requests_of_one_branch_keep_their_own_sandboxes(self):
+        # Same head, so the same revision can be offered for both: only the number keys a sandbox.
+        self.sandboxes.create(7, self.system(7))
+        self.sandboxes.create(8, self.system(8))
+        self.assertEqual(self.names(), ["pr-7", "pr-8"])
+        kept = self.sandboxes.containers / "pr-7/var/lib/postgresql"
+        kept.mkdir()
+        self.sandboxes.create(8, self.system(8, "b" * 40, fill="1"))
+        self.assertTrue(kept.exists())
+        self.assertEqual([self.sandboxes.read(name)["revision"] for name in self.names()], ["a" * 40, "b" * 40])
+        self.sandboxes.destroy(8)
+        self.assertGone("pr-8")
+        self.assertEqual(self.sandboxes.read("pr-7")["status"], "ready")
+        self.assertIn(f"pr-7.{DOMAIN} ", (self.sandboxes.routes / "pr-7.conf").read_text())
+
+    def test_every_sandbox_runs_in_a_user_namespace_of_its_own(self):
+        self.sandboxes.create(7, self.system(7))
+        configuration = (self.root / "etc/nixos-containers/pr-7.conf").read_text()
+        self.assertIn("EXTRA_NSPAWN_FLAGS='--private-users=pick --private-users-ownership=chown --inaccessible=", configuration)
+        settings = self.root / "run/systemd/system/container@pr-7.service.d"
+        self.assertEqual((settings / "sandbox.conf").read_text(), "[Service]\nRestart=no\nRestartForceExitStatus=\n")
+        # What an interrupted removal may leave is still found.
+        for name, path in self.sandboxes.files("pr-7").items():
+            if name != "unit settings":
+                if path.is_dir():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink(missing_ok=True)
+        self.assertEqual(self.names(), ["pr-7"])
+        self.sandboxes.destroy(7)
+        self.assertGone("pr-7")
+
+    def test_a_hostile_machine_id_cannot_block_removal(self):
+        plants = {"a pipe": os.mkfifo, "a link to an endless file": lambda path: path.symlink_to("/dev/zero"), "not text": lambda path: path.write_bytes(b"\xff" * 32),
+                  "a directory": Path.mkdir}
+        for number, (what, plant) in enumerate(plants.items(), 1):
+            with self.subTest(what):
+                self.sandboxes.create(number, self.system(number))
+                directory = self.sandboxes.containers / f"pr-{number}/etc"
+                directory.mkdir()
+                plant(directory / "machine-id")
+                self.assertTrue(self.sandboxes.destroy(number))
+                self.assertGone(f"pr-{number}")
+                # Whatever it nested there is left to rm, which walks any depth.
+                self.assertIn(("rm", "-rf", "--one-file-system", "--", str(self.sandboxes.containers / f"pr-{number}")), self.host.commands)
+
+    def test_commands_get_no_input_or_environment_of_the_caller(self):
+        script = 'import os, sys; sys.stdout.buffer.write(repr((sys.stdin.read(), "TERRACE_CALLER" in os.environ, os.getsid(0) == os.getpid())).encode() + b"\\xff")'
+        with unittest.mock.patch.dict(os.environ, {"TERRACE_CALLER": "private"}):
+            output = terrace_sandbox.Sandboxes._run(sys.executable, "-c", script).stdout
+        self.assertEqual(output, "('', False, True)\ufffd")
 
     def test_the_cap_refuses_and_evicts_nothing(self):
         self.sandboxes.create(7, self.system(7))

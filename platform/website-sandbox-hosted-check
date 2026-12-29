@@ -10,6 +10,7 @@ help. Synthetic data only.
 """
 import json
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -161,6 +162,50 @@ def main(archives):
             system = admin("readlink /nix/var/nix/gcroots/terrace-sandboxes/pr-7")
             assert json.loads(admin(f"cat {system}/terrace-sandbox.json"))["pullRequest"] == 7
 
+            step("root in the sandbox is an unprivileged, unused account range on the host")
+
+            def inside(command):
+                return ssh(state / "client_key", f"nixos-container run pr-7 -- /run/current-system/sw/bin/bash -c {shlex.quote(command)}")
+
+            leader = admin("machinectl show pr-7 --property=Leader --value")
+            start, first, count = (int(word) for word in admin(f"cat /proc/{leader}/uid_map").split())
+            assert start == 0 and first >= 65536 and count == 65536, (start, first, count)
+            assert admin(f"cat /proc/{leader}/gid_map").split() == ["0", str(first), str(count)]
+            assert admin(f"awk -F: '$3 >= {first} && $3 < {first + count}' /etc/passwd") == ""
+            # Every process of the sandbox's own system, not only its first.
+            processes = admin("cat $(find '/sys/fs/cgroup/machine.slice/container@pr-7.service/payload' -name cgroup.procs)").split()
+            owners = {int(user) for user in admin(f"ps -o uid= -p {','.join(processes)}").split()}
+            assert len(owners) > 3 and all(first <= user < first + count for user in owners), owners
+            assert inside("cat /proc/self/uid_map").stdout.split() == ["0", str(first), str(count)]
+            # The helper the host runs its commands with is inside the namespace too (the uid_map above). Nor are the sandbox's
+            # files root's on this host.
+            tree = "/var/lib/nixos-containers/pr-7"
+            assert admin(f"stat -c %u:%g {tree}") == f"{first}:{first}"
+            assert admin(f"find {tree} -xdev \\( -uid -{first} -o -gid -{first} \\) -print") == ""
+            # A renewed certificate still belongs to the sandbox's root, and no service of the sandbox is worse off.
+            admin("terrace-sandbox certificates")
+            assert inside("stat -c %u:%g /var/lib/terrace-environment/tls/key.pem").stdout.split() == ["0:0"]
+            assert inside("test -r /var/lib/terrace-environment/tls/key.pem").returncode == 0
+            assert inside("systemctl start logrotate-checkconf.service logrotate.service; systemctl --failed --no-legend --plain").stdout.strip() == ""
+            # Whether the namespace or the container's own limits stop each, the sandbox's root must not do these to the host
+            # it shares a store and a kernel with.
+            for command in ("mount -o remount,rw,bind /nix/store", "touch /nix/store/terrace-escape",
+                            "echo x >/proc/sys/kernel/core_pattern", "mknod /tmp/disk b 8 0 && head -c1 /tmp/disk"):
+                result = inside(command)
+                # The command itself was refused, inside the sandbox.
+                assert result.returncode not in (0, 126, 127, 255), (command, result.returncode, result.stdout)
+            admin("test ! -e /nix/store/terrace-escape")
+
+            step("a reboot from inside stops the sandbox instead of restarting it")
+            inside("systemctl reboot")
+            deadline = time.monotonic() + 300
+            while admin("systemctl is-active container@pr-7.service || true") not in ("inactive", "failed"):
+                assert time.monotonic() < deadline, "the sandbox did not stop"
+                time.sleep(2)
+            time.sleep(10)
+            assert admin("systemctl is-active container@pr-7.service || true") in ("inactive", "failed")
+            tool("create", "7", *archives, environment=hosted)
+
             step("a second pull request finds no slot and evicts nothing; CI's own check needs no host")
             tool("create", "8", *archives, environment=hosted, code=4)
             assert listed() == ["pr-7"]
@@ -231,7 +276,7 @@ def main(archives):
         finally:
             for where in (base / "runner", state):
                 tool("down", where=where)
-    print("Hosted sandbox checks passed: 10 steps.")
+    print("Hosted sandbox checks passed: 12 steps.")
 
 
 if __name__ == "__main__":
