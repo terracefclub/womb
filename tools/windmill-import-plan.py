@@ -9,6 +9,7 @@ listed for a person to enter again. Code and sentences are searched too: a scrip
 credential is withheld and listed by line, never quoted; `--accept` plans it once a person has read it. Schedules arrive
 switched off, and anything that receives events from outside is left out.
 """
+import base64
 import json
 import math
 import os
@@ -36,7 +37,13 @@ WORDS = r"(?:pass(?:word|wd|code|phrase)?|pwd|secret|token|api[ _-]?key|access[ 
 NAMED = "value given to a credential's name"
 RULES = [
     ("private key", re.compile(r"PRIVATE KEY-----")),
-    ("known token format", re.compile(r"\b(?:xox[a-z]-|gh[pousr]_|github_pat_|glpat-|sk[-_]|AKIA|AIza|eyJ)[\w-]{8}|hooks\.slack\.com/services/\w")),
+    ("known token format", re.compile(r"\b(?:xox[a-z]-|gh[pousr]_|github_pat_|glpat-|sk[-_]|rk_(?:live|test)_|whsec_|AKIA|AIza|eyJ)[\w-]{8}|hooks\.slack\.com/services/\w")),
+    ("known token format", re.compile(r"\bSG\.[\w-]{16,80}\.[\w-]{16,80}|\b[0-9a-f]{32}-us\d{1,2}\b")),
+    # WordPress: the keys and salts of wp-config.php and whatever constant is named like a credential.
+    ("wp-config constant", re.compile(r"\bdefine\s{0,9}\(\s{0,9}[\"'](?:\w{0,60}(?:_KEY|_SALT|SECRET|TOKEN|PASS|PASSWORD|_PWD)|SALT)[\"']\s{0,9},\s{0,9}(?:'([^'\n]{6,400})'|\"([^\"\n]{6,400})\")", re.IGNORECASE)),
+    # PHP serialize(), as WordPress keeps options and post meta, also with its quotes escaped inside SQL or JSON.
+    ("serialized PHP value", re.compile(r"s:\d{1,7}:\\{0,3}\"[^\"\\\n]{0,60}(?:pass|pwd|secret|token|api[_-]?key|[_-]key|salt|credential)[^\"\\\n]{0,60}\\{0,3}\";s:\d{1,7}:\\{0,3}\"([^\"\\\n]{4,400})", re.IGNORECASE)),
+    (NAMED, re.compile(WORDS + r"\w{0,40}[\"'\]]{0,3}\s{0,20}(?:=>|=|:|,)\s{0,20}(?:base64_decode|(?:base64\.)?b64decode|atob|Buffer\.from)\s{0,9}\(\s{0,9}b?[\"'`]([^\"'`\n]{4,400})", re.IGNORECASE)),
     ("authorization header", re.compile(r"\b(?:Bearer|Basic)\s{1,9}(?=[\w.~+/=-]{0,400}\d)[\w.~+/=-]{8}")),
     ("password on a command line", re.compile(r"(?:\s-u|--user)[ =][\"']?[^\s:\"'${]{1,99}:([^\s\"'${]{4,400})")),
     ("password on a command line", re.compile(r"--" + WORDS + r"[ =][\"']?([^\s\"'$({-][^\s\"']{5,400})", re.IGNORECASE)),
@@ -47,6 +54,10 @@ RULES = [
 SHELL = (NAMED, re.compile(WORDS + r"\w{0,40}=([^\s\"'`$(]{6,400})", re.IGNORECASE))
 ORDINARY = re.compile(r"(?:required|missing|invalid|needed|stored|expired|optional|passed|string|number|boolean|unknown|undefined|bearer|basic|always|never|checked|correct|wrong|loaded|created|changed|rotated|entered|given|taken|provided|configured|encrypted|hidden|redacted|example|https?://[^\s@?]*|[fu]/[\w-]+/[\w./ -]+|\$(?:var|res):.*)[.!?]?", re.IGNORECASE)
 RUN = re.compile(r"[A-Za-z0-9+/_=-]{20,}")
+ENCODED = re.compile(r"[A-Za-z0-9+/_-]{16,}={0,2}")
+# A WordPress application password as it is shown: six groups of four.
+APPLICATION = re.compile(r"(?<![\w-])[A-Za-z0-9]{4}(?: [A-Za-z0-9]{4}){5}(?![\w-])")
+PAIRS = {"name": "value", "key": "value", "header": "value", "meta_key": "meta_value", "option_name": "option_value"}
 LIMIT, TOTAL, FILES = 4 * 1024 * 1024, 64 * 1024 * 1024, 5000
 
 
@@ -97,7 +108,21 @@ def suspicious(value):
     return not ORDINARY.fullmatch(value) and not name and not re.fullmatch(r"\$?\{.*\}|<.*>|\*+|\.+|x+", value, re.IGNORECASE)
 
 
-def scan(text, shell=False, entropy=True):
+def application_password(value):
+    """Mixed as six words are not: in most groups a digit among letters, or a capital after a small letter."""
+    return sum(bool(re.search(r"[a-z][A-Z]|[A-Za-z]\d|\d[A-Za-z]", group)) for group in value.split(" ")) >= 3
+
+
+def decoded(run):
+    """The text a run of base64 wraps, or None if it is not text."""
+    try:
+        text = base64.b64decode(run.rstrip("=") + "=" * (-len(run.rstrip("=")) % 4), "-_" if "-" in run or "_" in run else None, validate=True).decode("utf-8")
+    except ValueError:
+        return None
+    return text if text.replace("\n", "").replace("\r", "").replace("\t", "").isprintable() else None
+
+
+def scan(text, shell=False, entropy=True, wrapped=2):
     """Suspected credentials in code or a sentence, as (line number, first rule that fits). Never the text itself."""
     found = {}
     for number, line in enumerate(text.splitlines(), 1):
@@ -108,6 +133,11 @@ def scan(text, shell=False, entropy=True):
             user, _, password = re.sub(r"\$?\{[^}]*\}|\$\w+|%s", "", match[1]).partition(":")
             if password and not re.match(r"\d+/", password) or any(random_looking(run[0]) for run in RUN.finditer(user)):
                 found.setdefault(number, "address with a password")
+        if any(application_password(match[0]) for match in APPLICATION.finditer(line)):
+            found.setdefault(number, "application password")
+        # What base64 wraps is searched like a line of its own, a second wrapping too; it is never judged by looks alone.
+        if wrapped and any((inner := decoded(match[0])) and scan(inner, shell, False, wrapped - 1) for match in ENCODED.finditer(line)):
+            found.setdefault(number, "credential wrapped in base64")
         if entropy and any(random_looking(match[0]) for match in RUN.finditer(line)):
             found.setdefault(number, "random-looking text")
     return list(found.items())
@@ -137,8 +167,11 @@ def redact(value, path, found, form=False, secret=False, field=None, accepted=Fa
         if any(scan(key) for key in value) and not accepted:
             found.append(path + " (a field's name)")
             return ""
-        # {"name": "Authorization", "value": ...}: the name decides about the value beside it.
-        named = any(isinstance(value.get(key), str) and SECRET_FIELD.search(value[key]) for key in ("name", "key", "header"))
+        # {"name": "Authorization", "value": ...}, or a WordPress option or post meta row: the name decides about the value beside it.
+        pairs = {names: beside for names, beside in PAIRS.items() if isinstance(value.get(names), str) and beside in value}
+        secrets = {beside for names, beside in pairs.items() if SECRET_FIELD.search(value[names])}
+        # WordPress's own column names hold a name, never a secret; "key" alone may be one.
+        labels = set(pairs) | set(pairs.values()) if secrets else set(pairs) & {"meta_key", "option_name"}
         kind = value.get("type")
         literal = {"static": {"value"}, "branchone": set()}.get(kind if isinstance(kind, str) else "", {"default"})  # data inside the form
         source = {"rawscript": "content", "javascript": "expr", None: "expr"}.get(kind if isinstance(kind, str) else None) if form and code is not None else None
@@ -147,7 +180,7 @@ def redact(value, path, found, form=False, secret=False, field=None, accepted=Fa
             if isinstance(value.get(key), str):
                 # A lock file is full of checksums, which look random.
                 code.append((f"{path}.{key}", value[key], value.get("language") in SHELLS, key != "lock"))
-        return {key: item if key in sources and isinstance(item, str) else redact(item, f"{path}.{key}", found, form and key not in literal, secret or (key == "value" if named and key in ("name", "key", "header", "value") else bool(SECRET_FIELD.search(key))), key, accepted, code)
+        return {key: item if key in sources and isinstance(item, str) else redact(item, f"{path}.{key}", found, form and key not in literal, secret or (key in secrets if key in labels else bool(SECRET_FIELD.search(key))), key, accepted, code)
                 for key, item in value.items()}
     if isinstance(value, list):
         return [redact(item, path, found, form, secret, field, accepted, code) for item in value]

@@ -1,4 +1,5 @@
 """tools/windmill-import-plan.py on a synthetic workspace export. Run: python3 -B tests/platform/test_windmill_import_plan.py -v"""
+import base64
 import gzip
 import importlib.util
 import io
@@ -47,7 +48,27 @@ CREDENTIALS = {
                  f"x @ https://{RANDOM}@packages.invalid/x"],
     "mail.sh": ["export PGPASSWORD=sunshine", "curl -u " + "club:sunshine" + " https://a.invalid", "mysql --password=sunshine", "API_TOKEN=abc123def psql", f"echo {RANDOM}+/=="],
 }
+PHRASE = "sun" + "shine1234"
+
+
+def wrapped(text):
+    return base64.b64encode(text.encode()).decode()
+
+
+SERIALIZED = f's:9:"smtp_pass";s:{len(PHRASE)}:"{PHRASE}";'
+APPLICATION = "abcd EF3H ijkl " + "MN0P qrst UV7X"
+WORDPRESS = {
+    "wp.php": ["define('AUTH_KEY', 'k#9 {Qz!pL2]vB@7~mW|x}Rt4');", "define('NONCE_SALT', 'moonlight-serenade');", f'define( "MAILCHIMP_KEY", "{PHRASE}" );',
+               f"a:1:{{{SERIALIZED}}}", 'a:1:{' + SERIALIZED.replace('"', '\\"') + '}', f's:14:"stripe_api_key";s:{len(PHRASE)}:"{PHRASE}";'],
+    "wrapped.py": [f"cfg = '{wrapped('password=' + PHRASE)}'", f"o = '{wrapped(SERIALIZED)}'", f"o = '{wrapped(wrapped('password=' + PHRASE))}'",
+                   f"password = base64_decode('{wrapped(PHRASE)}')", f'api_key = base64.b64decode(b"{wrapped(PHRASE)}")'],
+    "keys.py": [f"auth = ('editor', '{APPLICATION}')", f"# {APPLICATION}", "k = 'rk_" + "live_51H8aBcDeFgH'", "k = '" + "0123456789abcdef" * 2 + "-us21'",
+                "k = 'SG." + "abcdefghij" * 2 + "." + "klmnopqrst" * 2 + "'"],
+}
 ORDINARY = {
+    "wordpress.php": ["define('DB_NAME', 'wordpress_members');", "define('DB_HOST', 'localhost');", "define('WP_DEBUG', false);", "define('DB_PASSWORD', getenv('DB_PASSWORD'));",
+                      's:8:"blogname";s:12:"Terrace club";', 's:11:"show_on_key";s:0:"";', "the club will meet here soon this year", "this list 2026 will help them find more",
+                      f"greeting = '{wrapped('club members')}'"],
     "plain.py": ['token = wmill.get_variable("f/Members/password")', 'def main(token: str, password: str = ""):', 'password = os.environ["HOSTED_API_TOKEN"]', 'headers = {"Authorization": f"Bearer {token}"}',
                  "from googleapiclient.discovery import build", 'service = build("sheets", "v4", credentials=credentials)', 'raise ValueError("the token is missing")', "# The password is stored in Vaultwarden.",
                  'url = f"https://{user}:{password}@mail.invalid/"', 'TOKEN_FIELD = "refresh_token"', 'getUserAccountFromMemberList2026(some_long_identifier_name_2)', 'open("/var/lib/terrace/members/2026/list.csv")',
@@ -132,9 +153,19 @@ class ImportPlan(unittest.TestCase):
                 self.assertEqual(report["leftOut"], ["f/Members/unknown (no single source file in a known language)", "f/Members/unknown.xyz"])
                 self.assertEqual((self.directory / "plan/import.json").stat().st_mode & 0o777, 0o600)
 
+    def test_wordpress_option_and_post_meta_rows_are_emptied_by_their_name(self):
+        rows = [{"meta_key": "_mailchimp_api_key", "meta_value": PHRASE}, {"option_name": "smtp_password", "option_value": PHRASE},
+                {"option_name": "wp_mail_smtp", "option_value": f"a:1:{{{SERIALIZED}}}"}, {"blob": wrapped("password=" + PHRASE)}, {"note": APPLICATION},
+                {"meta_key": "_thumbnail_id", "meta_value": "12"}, {"option_name": "blogname", "option_value": "Terrace club"}]
+        result = self.run_tool({"f/Members/a.resource.json": {"resource_type": "x", "value": {"rows": rows}}})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        planned = json.loads((self.directory / "plan/import.json").read_text())[1]["body"]["value"]["rows"]
+        self.assertEqual(planned, [{"meta_key": "_mailchimp_api_key", "meta_value": ""}, {"option_name": "smtp_password", "option_value": ""},
+                                   {"option_name": "wp_mail_smtp", "option_value": ""}, {"blob": ""}, {"note": ""}, *rows[5:]])
+
     def test_credentials_in_code_and_sentences_are_told_from_ordinary_lines(self):
         scan = tool().scan
-        for files, wanted in [(CREDENTIALS, True), (ORDINARY, False)]:
+        for files, wanted in [(CREDENTIALS, True), (WORDPRESS, True), (ORDINARY, False)]:
             for name, lines in files.items():
                 for line in lines:
                     with self.subTest(line):
@@ -186,7 +217,7 @@ class ImportPlan(unittest.TestCase):
 
     def test_a_long_line_does_not_take_hours(self):
         scan, started = tool().scan, time.monotonic()
-        for piece in ["pass", "password", "password ", "password='", "password=", "Bearer ", "Bearer a", "--user a", "://", "token: ", "a1B"]:
+        for piece in ["pass", "password", "password ", "password='", "password=", "Bearer ", "Bearer a", "--user a", "://", "token: ", "a1B", "define('A_KEY", 's:1:"pass', "abcd ", "QUJD", "s:1:\\\\\""]:
             scan(piece * (200_000 // len(piece)), True)
         self.assertLess(time.monotonic() - started, 60)
 

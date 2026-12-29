@@ -34,9 +34,15 @@ Terrace's own Windmill build.
 the credential to a secret variable in the hosted workspace, change it at its source, and export again. If it does not
 (a spreadsheet's number, a checksum), run the tool again with `--accept` and the item's file in the export, such as `f/Members/sync.script.json`. Accepting an item turns off this search
 for all of its text, so read all of it. The search looks for known token formats, values given to names such as `password` or
-`API_KEY`, passwords in addresses and on command lines, sentences, and long text that mixes letters and digits at random. It
-misses a short or lower-case password that no such name or word introduces, as in `login("club", "sunshine")`, one that is itself a
-plain name such as `my_password`, and checksums or tokens of no known format in a lock file. Still read the code.
+`API_KEY`, passwords in addresses and on command lines, sentences, and long text that mixes letters and digits at random. For
+WordPress it also looks for keys, salts and passwords set with `define(...)`, values inside PHP's serialized options and post meta,
+application passwords as WordPress shows them (six groups of four), and, in option and post meta rows, the value beside a
+`meta_key` or `option_name` named like a credential. Text wrapped in base64 is decoded, at most twice, and searched the same way.
+It misses a short or lower-case password that no such name or word introduces, as in `login("club", "sunshine")` or
+`mysqli_connect(host, user, "sunshine")`, one that is itself a plain name such as `my_password`, one wrapped in base64 with
+nothing inside or beside it that says what it is, base64 broken over several lines, other encodings (hexadecimal, URL encoding,
+compression, encryption), an application password written without its spaces and without a name, and checksums or tokens of no
+known format in a lock file. Still read the code.
 
 Job history is not exported, and
 other settings of a script or schedule (tags, limits, retries, handlers) are listed in `settingsToRepeat` to set again.
