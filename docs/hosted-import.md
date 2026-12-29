@@ -36,12 +36,13 @@ the credential to a secret variable in the hosted workspace, change it at its so
 for all of its text, so read all of it. The search looks for known token formats, values given to names such as `password` or
 `API_KEY`, passwords in addresses and on command lines, sentences, and long text that mixes letters and digits at random. For
 WordPress it also looks for keys, salts and passwords set with `define(...)`, values inside PHP's serialized options and post meta,
-application passwords as WordPress shows them (six groups of four), and, in option and post meta rows, the value beside a
+what is probably an application password as WordPress shows it (six groups of four, mostly mixing letters and digits or cases), and, in option and post meta rows, the value beside a
 `meta_key` or `option_name` named like a credential. Text wrapped in base64 is decoded, at most twice, and searched the same way.
 It misses a short or lower-case password that no such name or word introduces, as in `login("club", "sunshine")` or
 `mysqli_connect(host, user, "sunshine")`, one that is itself a plain name such as `my_password`, one wrapped in base64 with
 nothing inside or beside it that says what it is, base64 broken over several lines, other encodings (hexadecimal, URL encoding,
-compression, encryption), an application password written without its spaces and without a name, and checksums or tokens of no
+compression, encryption), a `define(...)` broken over two lines, a value shorter than four characters, a setting whose name only ends in `key` with a value
+of letters alone, an application password written without its spaces and without a name, and checksums or tokens of no
 known format in a lock file. Still read the code.
 
 Job history is not exported, and

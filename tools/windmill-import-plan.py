@@ -35,14 +35,20 @@ WORDS = r"(?:pass(?:word|wd|code|phrase)?|pwd|secret|token|api[ _-]?key|access[ 
 # Text that is code or a sentence: each rule names what it saw; its last group, if any, is the suspected value. Every
 # repetition is bounded, so that a long line cannot take hours.
 NAMED = "value given to a credential's name"
+# Names that hold a credential in WordPress. Any other "..._key" (a meta_key, a sort_key) does only beside a value that has
+# both letters and digits.
+SURE = r"(?<!com)pass(?!ion|enger)|pwd|secret|token|credential|salt|(?:api|auth|private|access|client|licen[cs]e|nonce|logged_in)[_-]?key"
+MIXED = r"((?=[^\"'\\\n]{0,400}?\d)(?=[^\"'\\\n]{0,400}?[A-Za-z])[^\"'\\\n]{8,400})"
 RULES = [
     ("private key", re.compile(r"PRIVATE KEY-----")),
     ("known token format", re.compile(r"\b(?:xox[a-z]-|gh[pousr]_|github_pat_|glpat-|sk[-_]|rk_(?:live|test)_|whsec_|AKIA|AIza|eyJ)[\w-]{8}|hooks\.slack\.com/services/\w")),
     ("known token format", re.compile(r"\bSG\.[\w-]{16,80}\.[\w-]{16,80}|\b[0-9a-f]{32}-us\d{1,2}\b")),
-    # WordPress: the keys and salts of wp-config.php and whatever constant is named like a credential.
-    ("wp-config constant", re.compile(r"\bdefine\s{0,9}\(\s{0,9}[\"'](?:\w{0,60}(?:_KEY|_SALT|SECRET|TOKEN|PASS|PASSWORD|_PWD)|SALT)[\"']\s{0,9},\s{0,9}(?:'([^'\n]{6,400})'|\"([^\"\n]{6,400})\")", re.IGNORECASE)),
-    # PHP serialize(), as WordPress keeps options and post meta, also with its quotes escaped inside SQL or JSON.
-    ("serialized PHP value", re.compile(r"s:\d{1,7}:\\{0,3}\"[^\"\\\n]{0,60}(?:pass|pwd|secret|token|api[_-]?key|[_-]key|salt|credential)[^\"\\\n]{0,60}\\{0,3}\";s:\d{1,7}:\\{0,3}\"([^\"\\\n]{4,400})", re.IGNORECASE)),
+    # WordPress: what wp-config.php and PHP's serialize(), which keeps options and post meta, put under a credential's name.
+    *[("wp-config constant", re.compile(r"\bdefine\s{0,9}\(\s{0,40}[\"'](?:" + name + r")[\"']\s{0,40},\s{0,40}" + value, re.IGNORECASE))
+      for name, value in [(r"\w{0,60}(?:" + SURE + r")\w{0,20}", r"(?:'((?:[^'\\\n]|\\.){4,400})'|\"((?:[^\"\\\n]|\\.){4,400})\")"),
+                          (r"\w{0,60}_KEY", r"[\"']" + MIXED)]],
+    *[("serialized PHP value", re.compile(r"s:\d{1,7}:\\{0,3}\"[\w\\*.: -]{0,60}?(?:" + name + r")[\w\\*.: -]{0,60}?\\{0,3}\";s:\d{1,7}:\\{0,3}\"" + value, re.IGNORECASE))
+      for name, value in [(SURE, r"((?:(?!\\{0,3}\";)[^\n]){4,400})"), (r"[_-]key", MIXED)]],
     (NAMED, re.compile(WORDS + r"\w{0,40}[\"'\]]{0,3}\s{0,20}(?:=>|=|:|,)\s{0,20}(?:base64_decode|(?:base64\.)?b64decode|atob|Buffer\.from)\s{0,9}\(\s{0,9}b?[\"'`]([^\"'`\n]{4,400})", re.IGNORECASE)),
     ("authorization header", re.compile(r"\b(?:Bearer|Basic)\s{1,9}(?=[\w.~+/=-]{0,400}\d)[\w.~+/=-]{8}")),
     ("password on a command line", re.compile(r"(?:\s-u|--user)[ =][\"']?[^\s:\"'${]{1,99}:([^\s\"'${]{4,400})")),
@@ -52,11 +58,11 @@ RULES = [
     ("credential in a sentence", re.compile(r"\b" + WORDS + r"\b[^\S\n]{0,9}(?:\bis\b|\bwas\b|:|->)[^\S\n]{0,9}[\"'`]?([^\s\"'`(){}\[\],;]{6,400})", re.IGNORECASE)),
 ]
 SHELL = (NAMED, re.compile(WORDS + r"\w{0,40}=([^\s\"'`$(]{6,400})", re.IGNORECASE))
-ORDINARY = re.compile(r"(?:required|missing|invalid|needed|stored|expired|optional|passed|string|number|boolean|unknown|undefined|bearer|basic|always|never|checked|correct|wrong|loaded|created|changed|rotated|entered|given|taken|provided|configured|encrypted|hidden|redacted|example|https?://[^\s@?]*|[fu]/[\w-]+/[\w./ -]+|\$(?:var|res):.*)[.!?]?", re.IGNORECASE)
+ORDINARY = re.compile(r"(?:required|missing|invalid|needed|stored|expired|optional|passed|string|number|boolean|unknown|undefined|bearer|basic|always|never|checked|correct|wrong|loaded|created|changed|rotated|entered|given|taken|provided|configured|encrypted|enabled|disabled|hidden|redacted|example|https?://[^\s@?]*|[fu]/[\w-]+/[\w./ -]+|\$(?:var|res):.*)[.!?]?", re.IGNORECASE)
 RUN = re.compile(r"[A-Za-z0-9+/_=-]{20,}")
 ENCODED = re.compile(r"[A-Za-z0-9+/_-]{16,}={0,2}")
 # A WordPress application password as it is shown: six groups of four.
-APPLICATION = re.compile(r"(?<![\w-])[A-Za-z0-9]{4}(?: [A-Za-z0-9]{4}){5}(?![\w-])")
+APPLICATION = re.compile(r"(?<![\w-])(?=([A-Za-z0-9]{4}(?: [A-Za-z0-9]{4}){5})(?![\w-]))")  # looked ahead: try every word
 PAIRS = {"name": "value", "key": "value", "header": "value", "meta_key": "meta_value", "option_name": "option_value"}
 LIMIT, TOTAL, FILES = 4 * 1024 * 1024, 64 * 1024 * 1024, 5000
 
@@ -119,6 +125,8 @@ def decoded(run):
         text = base64.b64decode(run.rstrip("=") + "=" * (-len(run.rstrip("=")) % 4), "-_" if "-" in run or "_" in run else None, validate=True).decode("utf-8")
     except ValueError:
         return None
+    # PHP separates the parts of a serialized object's names with NUL.
+    text = re.sub("[\0\f\ufeff\xa0]", " ", text)
     return text if text.replace("\n", "").replace("\r", "").replace("\t", "").isprintable() else None
 
 
@@ -133,7 +141,7 @@ def scan(text, shell=False, entropy=True, wrapped=2):
             user, _, password = re.sub(r"\$?\{[^}]*\}|\$\w+|%s", "", match[1]).partition(":")
             if password and not re.match(r"\d+/", password) or any(random_looking(run[0]) for run in RUN.finditer(user)):
                 found.setdefault(number, "address with a password")
-        if any(application_password(match[0]) for match in APPLICATION.finditer(line)):
+        if any(application_password(match[1]) for match in APPLICATION.finditer(line)):
             found.setdefault(number, "application password")
         # What base64 wraps is searched like a line of its own, a second wrapping too; it is never judged by looks alone.
         if wrapped and any((inner := decoded(match[0])) and scan(inner, shell, False, wrapped - 1) for match in ENCODED.finditer(line)):

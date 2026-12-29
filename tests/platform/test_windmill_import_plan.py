@@ -59,16 +59,19 @@ SERIALIZED = f's:9:"smtp_pass";s:{len(PHRASE)}:"{PHRASE}";'
 APPLICATION = "abcd EF3H ijkl " + "MN0P qrst UV7X"
 WORDPRESS = {
     "wp.php": ["define('AUTH_KEY', 'k#9 {Qz!pL2]vB@7~mW|x}Rt4');", "define('NONCE_SALT', 'moonlight-serenade');", f'define( "MAILCHIMP_KEY", "{PHRASE}" );',
-               f"a:1:{{{SERIALIZED}}}", 'a:1:{' + SERIALIZED.replace('"', '\\"') + '}', f's:14:"stripe_api_key";s:{len(PHRASE)}:"{PHRASE}";'],
+               f"a:1:{{{SERIALIZED}}}", 'a:1:{' + SERIALIZED.replace('"', '\\"') + '}', f's:14:"stripe_api_key";s:{len(PHRASE)}:"{PHRASE}";',
+               's:9:"smtp_pass";s:9:"ab' + '\\"Zq9!xx";', 's:9:"smtp_pass";s:9:"ab' + '\\\\Zq9!xx";', f's:12:\\"\\0*\\0smtp_pass\\";s:{len(PHRASE)}:\\"{PHRASE}\\";',
+               "define('DB_PASSWORD', 'qz!7p');", "define('DB_PASSWORD', 'ab\\'cdefgh');", "define('AUTH_SALT',            'moonlight-serenade');"],
     "wrapped.py": [f"cfg = '{wrapped('password=' + PHRASE)}'", f"o = '{wrapped(SERIALIZED)}'", f"o = '{wrapped(wrapped('password=' + PHRASE))}'",
                    f"password = base64_decode('{wrapped(PHRASE)}')", f'api_key = base64.b64decode(b"{wrapped(PHRASE)}")'],
-    "keys.py": [f"auth = ('editor', '{APPLICATION}')", f"# {APPLICATION}", "k = 'rk_" + "live_51H8aBcDeFgH'", "k = '" + "0123456789abcdef" * 2 + "-us21'",
+    "keys.py": [f"auth = ('editor', '{APPLICATION}')", f"# {APPLICATION}", f"mail pass {APPLICATION}", f"Your code {APPLICATION}", "k = 'rk_" + "live_51H8aBcDeFgH'", "k = '" + "0123456789abcdef" * 2 + "-us21'",
                 "k = 'SG." + "abcdefghij" * 2 + "." + "klmnopqrst" * 2 + "'"],
 }
 ORDINARY = {
     "wordpress.php": ["define('DB_NAME', 'wordpress_members');", "define('DB_HOST', 'localhost');", "define('WP_DEBUG', false);", "define('DB_PASSWORD', getenv('DB_PASSWORD'));",
                       's:8:"blogname";s:12:"Terrace club";', 's:11:"show_on_key";s:0:"";', "the club will meet here soon this year", "this list 2026 will help them find more",
-                      f"greeting = '{wrapped('club members')}'"],
+                      f"greeting = '{wrapped('club members')}'", 's:8:"meta_key";s:5:"price";', 's:8:"sort_key";s:4:"date";', 's:7:"compass";s:5:"north";',
+                      's:14:"password_reset";s:7:"enabled";', "define('CACHE_KEY', 'club_posts');"],
     "plain.py": ['token = wmill.get_variable("f/Members/password")', 'def main(token: str, password: str = ""):', 'password = os.environ["HOSTED_API_TOKEN"]', 'headers = {"Authorization": f"Bearer {token}"}',
                  "from googleapiclient.discovery import build", 'service = build("sheets", "v4", credentials=credentials)', 'raise ValueError("the token is missing")', "# The password is stored in Vaultwarden.",
                  'url = f"https://{user}:{password}@mail.invalid/"', 'TOKEN_FIELD = "refresh_token"', 'getUserAccountFromMemberList2026(some_long_identifier_name_2)', 'open("/var/lib/terrace/members/2026/list.csv")',
@@ -217,7 +220,8 @@ class ImportPlan(unittest.TestCase):
 
     def test_a_long_line_does_not_take_hours(self):
         scan, started = tool().scan, time.monotonic()
-        for piece in ["pass", "password", "password ", "password='", "password=", "Bearer ", "Bearer a", "--user a", "://", "token: ", "a1B", "define('A_KEY", 's:1:"pass', "abcd ", "QUJD", "s:1:\\\\\""]:
+        for piece in ["pass", "password", "password ", "password='", "password=", "Bearer ", "Bearer a", "--user a", "://", "token: ", "a1B",
+                      "define('A_KEY", "define('A_PASS', '", "define('A_KEY', 'a1", 's:1:"pass', 's:1:"pass";s:1:"', "abcd ", "abcd1 ", "QUJD"]:
             scan(piece * (200_000 // len(piece)), True)
         self.assertLess(time.monotonic() - started, 60)
 
