@@ -38,6 +38,7 @@ on the driver build inside the run.
 export PATH="/run/wrappers/bin:$PATH" BUILD_LOCK=$HOME/.falcon-heavy.lock
 direnv exec . ./platform/nix-migration-prewarm $HOME/terrace-work/nix-migration-roots $HOME/terrace-work/website-bundle-d3a7ba3
 
+./platform/heavy-room 17 system 90 # waits for room; the rehearsal does not ask itself
 install -d -m 0700 $HOME/work/terrace-rehearsal/nix-migration
 direnv exec . ./platform/nix-migration-rehearsal \
   --output $HOME/work/terrace-rehearsal/nix-migration \
