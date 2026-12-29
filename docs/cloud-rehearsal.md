@@ -1215,7 +1215,8 @@ python3 -B STAGE/infra/cloud/rehearsal_lease_driver.py resume-teardown --run-dir
 
 An unexpected error in `resume-teardown` once a lease exists exits 3, never 2.
 This is the documented recovery sequence (controller cleanup, the final audit, then disarm) with the independent
-inventory and the final audit before disarm, the deletion policy above and the closing receipt. It exits 0 when
+inventory and the final audit before disarm, the deletion policy above and the closing receipt. After a verified
+resume it also restates a demonstration's `receipt.json`, keeping the earlier result in it. It exits 0 when
 everything verified, 3 otherwise (the commands are printed). After an unresolved dispatch, see the table row above.
 
 ### Offline proof
