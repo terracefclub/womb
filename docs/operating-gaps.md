@@ -27,7 +27,7 @@ Closed: each sandbox runs in its own user namespace
 ([website environments](website-environments.md), proven by
 `platform/website-sandbox-hosted-check`); two pull requests of one branch each
 keep their own hosted sandbox (website workflow, tested with stand-ins for
-GitHub); the hosted-export scan finds the WordPress and base64 forms listed in
+GitHub); the hosted-export scan finds the WordPress and base64 forms described in
 [hosted import](hosted-import.md).
 
 Still open:
@@ -35,6 +35,6 @@ Still open:
 | Gap | Next step |
 | --- | --- |
 | A sandbox shares the host's kernel and Nix store, so it is not a virtual machine boundary | Keep sandboxes on a machine that carries nothing else |
-| Commands the host runs inside a sandbox (release, check, certificate reload) are outside its memory limit | Run them in the sandbox's cgroup |
-| No hosted sandbox machine exists, so the website workflow has never created a sandbox from GitHub | Try two pull requests of one branch when a machine exists ([runbook](owner-runbook.md) 6.37) |
-| The scan is a set of patterns; its misses are listed in [hosted import](hosted-import.md) | Read the code of every planned script |
+| Commands the host starts inside a sandbox (release, check) are outside its memory limit | Run them in the sandbox's cgroup |
+| No hosted sandbox machine exists, so the website workflow has never created a sandbox from GitHub | When a machine exists ([runbook](owner-runbook.md) 6.37), also try two pull requests of one branch |
+| The scan is a set of patterns; its known misses are in [hosted import](hosted-import.md) | Read the code of every planned script and flow |
