@@ -50,6 +50,7 @@ import loopback_distance
 import rescue_install as install
 import stock_kexec
 import test_stock_kexec_native as native
+import user_memory
 
 PHASE, ROLE = "original", "app"
 PREFIX = f"{PHASE}-{ROLE}"
@@ -219,6 +220,8 @@ def exercise(args, run, evidence, facts):
     stage("prepare-build")
     install_out, variants_out, outputs = prepare_and_build(args, run, evidence, facts)
     stage("guest")
+    short = user_memory.problem(os.getpid(), [str(run)])
+    install.require(short is None, short)
     nonce = secrets.token_hex(32)
     native.private_text(run / f"{PREFIX}-bootstrap-nonce", nonce + "\n")
     bootstrap_public = native.key(run / steps.BOOTSTRAP_KEY)
@@ -288,6 +291,8 @@ def exercise(args, run, evidence, facts):
                                             run / steps.STORE / "hosts" / ROLE / "ssh_host_ed25519_key.pub")
                 facts["planSha256"] = approved
                 stage("install")
+                short = user_memory.problem(os.getpid(), [str(run)])
+                install.require(short is None, short)
                 copy = install.copy_store
 
                 def loopback_copy(copy_binding, copy_options, seconds, paths, *, target=False):
