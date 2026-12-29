@@ -1059,6 +1059,90 @@ class TeardownFailure(Harness):
         self.assertTrue((self.R / "lease-closed.json").exists())
         self.assertFalse((self.leases / (RUN + ".open")).exists())
 
+    def receipt_of_an_escalated_run(self):
+        """What platform/production-demo-server writes after a run whose teardown was not verified."""
+        receipt = {"schema": 1, "kind": "production-demonstration", "passed": False, "exit": 3,
+                   "teardown": {"closed": False, "inventoryEqual": False, "absent": False},
+                   "steps": [{"step": "6", "status": "passed"}]}
+        lease.write_private(self.R / "receipt.json", receipt)
+        return receipt
+
+    def resume(self, **options):
+        return driver.resume_teardown(self.config(), self.tools, out=self.out, err=self.err, sleep=lambda _: None,
+                                      **options)
+
+    def test_resume_restates_the_receipt_and_keeps_the_earlier_result(self):
+        self.tools.fail["7.3"] = 1
+        self.assertEqual(self.drive(), driver.EXIT_ESCALATE, self.err.getvalue())
+        earlier = self.receipt_of_an_escalated_run()
+        self.assertEqual(self.resume(), driver.EXIT_ESCALATE)  # still failing: the receipt is not touched
+        self.assertEqual(json.loads((self.R / "receipt.json").read_text()), earlier)
+        del self.tools.fail["7.3"]
+        self.assertEqual(self.resume(), driver.EXIT_PASS, self.err.getvalue())
+        receipt = json.loads((self.R / "receipt.json").read_text())
+        self.assertEqual((receipt["passed"], receipt["exit"], receipt["teardown"]),
+                         (True, 0, {"closed": True, "inventoryEqual": True, "absent": True}))
+        self.assertEqual(receipt["teardownHistory"], [{key: earlier[key] for key in ("passed", "exit", "teardown")}])
+        self.assertEqual((receipt["steps"], receipt["resumedTeardown"]["verifiedBy"]), (earlier["steps"], "teardown"))
+        self.assertTrue((self.R / receipt["resumedTeardown"]["evidence"] / "final-audit.json").exists())
+        self.assertEqual((self.R / "receipt.json").stat().st_mode & 0o777, 0o600)
+
+    def test_a_resumed_teardown_does_not_turn_a_failed_run_into_a_pass(self):
+        self.tools.fail["1.4"] = 1
+        self.tools.fail["7.3"] = 1
+        self.drive()
+        self.receipt_of_an_escalated_run()
+        del self.tools.fail["7.3"]
+        self.assertEqual(self.resume(), driver.EXIT_PASS, self.err.getvalue())
+        receipt = json.loads((self.R / "receipt.json").read_text())
+        self.assertEqual((receipt["passed"], receipt["exit"], receipt["teardown"]["absent"]), (False, 1, True))
+
+    def test_the_restated_verdict_follows_the_runs_own_closing(self):
+        passed = {"failedStep": None, "interrupted": False, "hostStepsExit": 0, "problems": []}
+        unit = "a terrace-cloud-* or terrace-lease-sftp-* unit is still loaded on this machine"
+        cases = [(passed, (True, 0)), ({**passed, "problems": [unit]}, (True, 0)),
+                 ({**passed, "failedStep": "1.4"}, (False, 1)), ({**passed, "hostStepsExit": 2}, (False, 1)),
+                 ({**passed, "hostStepsExit": None}, (False, 1)), ({**passed, "interrupted": True}, (False, 4)),
+                 ({**passed, "problems": ["step 3: the child or its process group could not be verified gone"]},
+                  (False, 1)),
+                 ({**passed, "problems": ["the binding refresher did not stop"]}, (False, 1)),
+                 ({**passed, "problems": ["host steps ended with 0 (pass); their forwards are not verified stopped"]},
+                  (False, 1)),
+                 (None, (False, 137))]
+        earlier = {"passed": False, "exit": 9, "teardown": {}}
+        lease.write_private(self.R / "lease-closed.json", {})
+        (self.R / "driver").mkdir(mode=0o700, exist_ok=True)
+        for closing, verdict in cases:
+            with self.subTest(closing=closing):
+                for name in ("receipt.json", "driver/closing-1.json"):
+                    (self.R / name).unlink(missing_ok=True)
+                if closing is not None:
+                    lease.write_private(self.R / "driver/closing-1.json", closing)
+                lease.write_private(self.R / "receipt.json", {
+                    "kind": "production-demonstration", "passed": False, "exit": 137, "teardown": {},
+                    "teardownHistory": [earlier]})
+                restating = driver.Driver(self.config(), self.tools, out=self.out, err=self.err)
+                self.assertTrue(restating.restate_receipt(False))
+                receipt = json.loads((self.R / "receipt.json").read_text())
+                self.assertEqual((receipt["passed"], receipt["exit"]), verdict)
+                self.assertEqual(receipt["teardownHistory"],
+                                 [earlier, {"passed": False, "exit": 137, "teardown": {}}])
+
+    def test_a_lease_that_is_not_closed_leaves_the_receipt_alone(self):
+        earlier = self.receipt_of_an_escalated_run()
+        restating = driver.Driver(self.config(), self.tools, out=self.out, err=self.err)
+        self.assertFalse(restating.restate_receipt(False))
+        self.assertEqual(json.loads((self.R / "receipt.json").read_text()), earlier)
+
+    def test_an_unreadable_receipt_is_reported_and_left_alone(self):
+        self.tools.fail["7.3"] = 1
+        self.drive()
+        lease.write_private(self.R / "receipt.json", {"kind": "production-demonstration"})
+        del self.tools.fail["7.3"]
+        self.assertEqual(self.resume(), driver.EXIT_PASS)
+        self.assertIn("receipt.json could not be rewritten", self.err.getvalue())
+        self.assertEqual(json.loads((self.R / "receipt.json").read_text()), {"kind": "production-demonstration"})
+
     def test_resume_delete_after_person_check(self):
         self.tools.fail["1.3d"] = 1
         self.tools.fail["7.3"] = 1
@@ -1070,6 +1154,7 @@ class TeardownFailure(Harness):
         self.assertEqual(driver.resume_teardown(cfg, self.tools, delete_after_person_check=True, out=self.out,
                                                 err=self.err), driver.EXIT_ESCALATE)
         self.assertTrue((self.R / "provider-token").exists())
+        self.receipt_of_an_escalated_run()
         self.tools.overrides["resume-load"] = lambda argv: (0, b"not-found\n")
         self.audit_baseline = dict(BASELINE, servers={})
         self.assertEqual(driver.resume_teardown(cfg, self.tools, delete_after_person_check=True, out=self.out,
@@ -1085,6 +1170,9 @@ class TeardownFailure(Harness):
         self.assertFalse((self.R / "sftp").exists())
         self.assertTrue(list(self.R.glob("lease-closed*.json")))
         self.assertFalse((self.leases / (RUN + ".open")).exists())
+        receipt = json.loads((self.R / "receipt.json").read_text())
+        self.assertEqual((receipt["passed"], receipt["teardown"], receipt["resumedTeardown"]["verifiedBy"]),
+                         (False, {"closed": True, "inventoryEqual": True, "absent": False}, "person check"))
 
 
 class Deletion(Harness):

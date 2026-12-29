@@ -45,6 +45,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -1877,6 +1878,10 @@ def resume_teardown(cfg, runner, *, delete_after_person_check=False, out=sys.std
             verified = driver.guard("resume", driver.teardown, False)
         code = EXIT_PASS if verified and not driver.problems else EXIT_ESCALATE
         driver.close(code, "resume", pointer)
+        if code == EXIT_PASS and not driver.guard("receipt.json", lambda: driver.restate_receipt(
+                delete_after_person_check), False):
+            driver.say("resume-teardown: the clean-up is verified, but receipt.json could not be rewritten and still "
+                       "shows the earlier result", err)
         return code
     finally:
         for sig, handler in handlers.items():
@@ -1910,6 +1915,46 @@ def person_checked_close(self):
 
 
 Driver.person_checked_close = person_checked_close
+
+
+def restate_receipt(self, person_checked):
+    """After a verified resume, make a demonstration's receipt.json (platform/production-demo-server) state the run
+    as it now stands, and keep what it said before. False when that could not be done."""
+    path = self.R / "receipt.json"
+    if not os.path.lexists(path):
+        return True  # not a demonstration, or one cut off before its receipt
+    if not list(self.R.glob("lease-closed*.json")):
+        return False
+    receipt = read_json(path)
+    # The run itself passed only if its own closing says that every step did, with every process it started accounted
+    # for; a resume cannot change that.
+    closings = sorted((self.R / "driver").glob("closing-*.json"))
+    first = read_json(closings[-1]) if closings else {}
+    ran_through = (bool(first) and first["failedStep"] is None and not first["interrupted"]
+                   and first["hostStepsExit"] == 0
+                   and not any(mark in text for text in first["problems"]
+                               for mark in ("verified gone", "binding refresher", "host steps ended")))
+    before = {key: receipt[key] for key in ("passed", "exit", "teardown")}
+    receipt["teardownHistory"] = [*receipt.get("teardownHistory", []), before]
+    receipt.update(
+        passed=ran_through,
+        # Without the run's closing nothing says how it ended: its exit stays as it was.
+        exit=(EXIT_PASS if ran_through else receipt["exit"] if not first
+              else EXIT_INTERRUPTED if first["interrupted"] else EXIT_STEP_FAILED),
+        # `absent` is the final audit's three absence reads, which a person check does not make.
+        teardown={"closed": True, "inventoryEqual": True, "absent": not person_checked},
+        resumedTeardown={"at": stamp(self.now()), "evidence": self.evidence.name,
+                         "verifiedBy": "person check" if person_checked else "teardown"})
+    with tempfile.NamedTemporaryFile(mode="w", dir=self.R, delete=False) as stream:  # mode 0600
+        json.dump(receipt, stream, indent=2)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(stream.name, path)
+    return True
+
+
+Driver.restate_receipt = restate_receipt
 
 
 # ---- Small subcommands -------------------------------------------------------------------------------------------------
