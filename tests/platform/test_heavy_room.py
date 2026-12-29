@@ -57,12 +57,32 @@ class HeavyRoom(unittest.TestCase):
         self.group(self.own, 13, 5, high=12)
         self.refused("own limit has 7168 MiB free, 8192 needed")
 
+        builds = self.pool / "user-builds.slice"
+        builds.mkdir()
+        self.group(builds / "nix-daemon.service", 24, 17)
+        self.refused("own limit has 7168 MiB free, 8192 needed", kind="daemon")
+
     def test_pressure(self):
         self.group(self.pool, 26, 4, pressure=10)
         self.refused("memory pressure 10 percent")
 
     def test_builds_without_a_limit(self):
         self.assertEqual(self.run_tool(kind="daemon").returncode, 0)
+
+    def test_a_system_unit_needs_room_on_the_machine_only(self):
+        self.group(self.pool, 25, 1)
+        self.refused("shared pool has 24576 MiB free, 26624 needed", need="17", kind="daemon")
+        result = self.run_tool(need="17", kind="system")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.machine(25)
+        self.refused("machine has 25600 MiB free, 26624 needed", need="17", kind="system")
+        self.machine(40)
+        self.refused("03:15 to 04:45 UTC is reserved", need="17", kind="system", now="0300")
+        self.group(self.pool, 25, 1, pressure=10)
+        self.refused("memory pressure 10 percent", need="17", kind="system")
+        self.group(self.pool, 25, 1)
+        self.group(self.root / "system.slice", None, 4, pressure=10)
+        self.refused("memory pressure 10 percent", need="17", kind="system")
 
     def test_the_reserved_hours(self):
         for now, minutes, code in (("0130", "105", 0), ("0131", "105", 75), ("0315", "1", 75), ("0444", "1", 75),
