@@ -18,4 +18,23 @@ stack; the list is about practices. Nothing here is a deployment approval.
 | Failure patterns recorded with the alert that sees each | Past failures are prose in backlog and runbooks | Start the table with the first live incident |
 | CI renders and validates infrastructure | GitHub Actions runs script tests only; Nix evaluation and VM checks are run by hand on a builder | Self-hosted or scheduled builder job; `tools/build-farm` covers manual runs |
 | CI picks up new test files | The list in `.github/workflows/checks.yml` is maintained by hand | Discover tests, or fail on an unlisted file |
-| Heavy jobs share a queue that shows its holder | Per-builder `BUILD_LOCK`; `tools/build-farm --status` shows load and disk, not the holder | Show the lock holder |
+| Heavy jobs share a queue that shows its holder | Per-builder `BUILD_LOCK`; `tools/build-farm --status` shows load, disk and who holds or waits for the lock | None |
+| Heavy jobs start only with room | `platform/heavy-room` before `tools/build-farm` commands and the tool builds; `run-check` asks only when `CHECK_ROOM` is set | Give every check script its `CHECK_ROOM` from a measured peak |
+
+## Website sandboxes and import scan (2026-12-29)
+
+Closed: each sandbox runs in its own user namespace
+([website environments](website-environments.md), proven by
+`platform/website-sandbox-hosted-check`); two pull requests of one branch each
+keep their own hosted sandbox (website workflow, tested with stand-ins for
+GitHub); the hosted-export scan finds the WordPress and base64 forms described in
+[hosted import](hosted-import.md).
+
+Still open:
+
+| Gap | Next step |
+| --- | --- |
+| A sandbox shares the host's kernel and Nix store, so it is not a virtual machine boundary | Keep sandboxes on a machine that carries nothing else |
+| Commands the host starts inside a sandbox (release, check) are outside its memory limit | Run them in the sandbox's cgroup |
+| No hosted sandbox machine exists, so the website workflow has never created a sandbox from GitHub | When a machine exists ([runbook](owner-runbook.md) 6.37), also try two pull requests of one branch |
+| The scan is a set of patterns; its known misses are in [hosted import](hosted-import.md) | Read the code of every planned script and flow |

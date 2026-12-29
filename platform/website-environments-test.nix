@@ -365,6 +365,9 @@ in
           assert "not built for pull request 9" in host.fail(f"terrace-sandbox create 9 {SYSTEMS['8']} 2>&1")
           assert [json.loads(line)["name"] for line in sandbox("list").splitlines()] == ["pr-7", "pr-8"]
           assert all(event(name, "synthetic-lawn-concert") == "200" for name in ["pr-7", "pr-8"])
+          # Each in its own user namespace: neither is root on the host, nor the other's root.
+          ranges = [int(inside(name, "cat /proc/self/uid_map").split()[1]) for name in ["pr-7", "pr-8"]]
+          assert min(ranges) >= 65536 and abs(ranges[0] - ranges[1]) >= 65536, ranges
 
       with subtest("sandboxes: idle expiry by the timer, failed creation and destroy leave nothing"):
           host.succeed("systemctl is-active terrace-sandbox-reap.timer")

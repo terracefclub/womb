@@ -25,7 +25,7 @@ let
     inherit src;
     name = "terrace-vaultwarden-webvault-${source.version}-npm-deps";
     fetcherVersion = 2;
-    hash = "sha256-YbukeiWTiPKr1yK6l0fmJYy61qxQqhEuIFPk/u3G8cc=";
+    hash = "sha256-2jZoKKyb1CtyqNmTr3/rjlpuOxDLcj5PRlNP/PdEb3c=";
   };
 in
   assert source.version == pin.webvaultVersion + "+0";
