@@ -18,4 +18,5 @@ stack; the list is about practices. Nothing here is a deployment approval.
 | Failure patterns recorded with the alert that sees each | Past failures are prose in backlog and runbooks | Start the table with the first live incident |
 | CI renders and validates infrastructure | GitHub Actions runs script tests only; Nix evaluation and VM checks are run by hand on a builder | Self-hosted or scheduled builder job; `tools/build-farm` covers manual runs |
 | CI picks up new test files | The list in `.github/workflows/checks.yml` is maintained by hand | Discover tests, or fail on an unlisted file |
-| Heavy jobs share a queue that shows its holder | Per-builder `BUILD_LOCK`; `tools/build-farm --status` shows load and disk, not the holder | Show the lock holder |
+| Heavy jobs share a queue that shows its holder | Per-builder `BUILD_LOCK`; `tools/build-farm --status` shows load, disk and who holds or waits for the lock | None |
+| Heavy jobs start only with room | `platform/heavy-room` before `tools/build-farm` commands and the tool builds; `run-check` asks only when `CHECK_ROOM` is set | Give every check script its `CHECK_ROOM` from a measured peak |

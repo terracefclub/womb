@@ -85,8 +85,8 @@ install -d -m 0700 "$root" "$directory" "$stage" "$tools"
 # Keys and the token do not outlive a check, or a plan that was refused.
 trap drop EXIT
 git -C "$repository" archive "$revision" | tar -x -C "$stage"
-locked() { flock -w 28800 "$BUILD_LOCK" "$@"; }
-build() { locked nix build --impure --option builders "" "$@"; }
+# Each build waits for the shared lock and for room on the builder.
+build() { "$stage/platform/heavy-room" 8 daemon 60 -- nix build --impure --option builders "" "$@"; }
 pin() { build --out-link "$tools/$1" --expr "(import (builtins.getFlake \"path:$stage/platform\").inputs.nixpkgs {system = \"x86_64-linux\";}).$2"; }
 echo "building the lease's tools" >&2
 for tool in rclone restic sops python3 pulumi bun; do pin "$tool" "$tool.out"; done
