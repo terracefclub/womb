@@ -42,7 +42,7 @@ It misses a short or lower-case password that no such name or word introduces, a
 `mysqli_connect(host, user, "sunshine")`, one that is itself a plain name such as `my_password`, one wrapped in base64 with
 nothing inside or beside it that says what it is, base64 broken over several lines, other encodings (hexadecimal, URL encoding,
 compression, encryption), a `define(...)` broken over two lines, a value shorter than four characters, a setting whose name only ends in `key` with a value
-of letters alone, an application password written without its spaces and without a name, and checksums or tokens of no
+that does not mix letters and digits, an application password written without its spaces and without a name, and checksums or tokens of no
 known format in a lock file. Still read the code.
 
 Job history is not exported, and

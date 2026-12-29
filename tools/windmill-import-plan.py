@@ -35,20 +35,10 @@ WORDS = r"(?:pass(?:word|wd|code|phrase)?|pwd|secret|token|api[ _-]?key|access[ 
 # Text that is code or a sentence: each rule names what it saw; its last group, if any, is the suspected value. Every
 # repetition is bounded, so that a long line cannot take hours.
 NAMED = "value given to a credential's name"
-# Names that hold a credential in WordPress. Any other "..._key" (a meta_key, a sort_key) does only beside a value that has
-# both letters and digits.
-SURE = r"(?<!com)pass(?!ion|enger)|pwd|secret|token|credential|salt|(?:api|auth|private|access|client|licen[cs]e|nonce|logged_in)[_-]?key"
-MIXED = r"((?=[^\"'\\\n]{0,400}?\d)(?=[^\"'\\\n]{0,400}?[A-Za-z])[^\"'\\\n]{8,400})"
 RULES = [
     ("private key", re.compile(r"PRIVATE KEY-----")),
     ("known token format", re.compile(r"\b(?:xox[a-z]-|gh[pousr]_|github_pat_|glpat-|sk[-_]|rk_(?:live|test)_|whsec_|AKIA|AIza|eyJ)[\w-]{8}|hooks\.slack\.com/services/\w")),
     ("known token format", re.compile(r"\bSG\.[\w-]{16,80}\.[\w-]{16,80}|\b[0-9a-f]{32}-us\d{1,2}\b")),
-    # WordPress: what wp-config.php and PHP's serialize(), which keeps options and post meta, put under a credential's name.
-    *[("wp-config constant", re.compile(r"\bdefine\s{0,9}\(\s{0,40}[\"'](?:" + name + r")[\"']\s{0,40},\s{0,40}" + value, re.IGNORECASE))
-      for name, value in [(r"\w{0,60}(?:" + SURE + r")\w{0,20}", r"(?:'((?:[^'\\\n]|\\.){4,400})'|\"((?:[^\"\\\n]|\\.){4,400})\")"),
-                          (r"\w{0,60}_KEY", r"[\"']" + MIXED)]],
-    *[("serialized PHP value", re.compile(r"s:\d{1,7}:\\{0,3}\"[\w\\*.: -]{0,60}?(?:" + name + r")[\w\\*.: -]{0,60}?\\{0,3}\";s:\d{1,7}:\\{0,3}\"" + value, re.IGNORECASE))
-      for name, value in [(SURE, r"((?:(?!\\{0,3}\";)[^\n]){4,400})"), (r"[_-]key", MIXED)]],
     (NAMED, re.compile(WORDS + r"\w{0,40}[\"'\]]{0,3}\s{0,20}(?:=>|=|:|,)\s{0,20}(?:base64_decode|(?:base64\.)?b64decode|atob|Buffer\.from)\s{0,9}\(\s{0,9}b?[\"'`]([^\"'`\n]{4,400})", re.IGNORECASE)),
     ("authorization header", re.compile(r"\b(?:Bearer|Basic)\s{1,9}(?=[\w.~+/=-]{0,400}\d)[\w.~+/=-]{8}")),
     ("password on a command line", re.compile(r"(?:\s-u|--user)[ =][\"']?[^\s:\"'${]{1,99}:([^\s\"'${]{4,400})")),
@@ -57,8 +47,15 @@ RULES = [
     (NAMED, re.compile(WORDS + r"\w{0,40}(?:=|:\s{0,9})((?=[^\s\"'`]{0,400}\d)[^\s\"'`$(){}\[\].,;]{6,400})", re.IGNORECASE)),
     ("credential in a sentence", re.compile(r"\b" + WORDS + r"\b[^\S\n]{0,9}(?:\bis\b|\bwas\b|:|->)[^\S\n]{0,9}[\"'`]?([^\s\"'`(){}\[\],;]{6,400})", re.IGNORECASE)),
 ]
+# WordPress: what wp-config.php and PHP's serialize(), which keeps options and post meta, put under a credential's name.
+CONSTANT = r"\bdefine\s{0,9}\(\s{0,40}[\"'](?:%s)[\"']\s{0,40},\s{0,40}(?:'((?:[^'\\\n]|\\.){4,400})'|\"((?:[^\"\\\n]|\\.){4,400})\")"
+SERIALIZED = r"s:\d{1,7}:\\{0,3}\"[\w\\*.: -]{0,60}?(?:%s)[\w\\*.: -]{0,60}?\\{0,3}\";s:\d{1,7}:\\{0,3}\"((?:(?!\\{0,3}\";)[^\n]){4,400})"
+SURE = r"(?<!com)pass(?!ion|enger)|pwd|secret|token|credential|salt|(?:api|auth|private|access|client|licen[cs]e|nonce|logged_in)[_-]?key"
+# Any other "..._key" (a meta_key, a sort_key) holds a credential only where the value has both letters and digits.
+UNSURE = [("wp-config constant", re.compile(CONSTANT % r"\w{0,60}_KEY", re.IGNORECASE)), ("serialized PHP value", re.compile(SERIALIZED % r"[_-]key", re.IGNORECASE))]
+RULES += [("wp-config constant", re.compile(CONSTANT % rf"\w{{0,60}}(?:{SURE})\w{{0,20}}", re.IGNORECASE)), ("serialized PHP value", re.compile(SERIALIZED % SURE, re.IGNORECASE)), *UNSURE]
 SHELL = (NAMED, re.compile(WORDS + r"\w{0,40}=([^\s\"'`$(]{6,400})", re.IGNORECASE))
-ORDINARY = re.compile(r"(?:required|missing|invalid|needed|stored|expired|optional|passed|string|number|boolean|unknown|undefined|bearer|basic|always|never|checked|correct|wrong|loaded|created|changed|rotated|entered|given|taken|provided|configured|encrypted|enabled|disabled|hidden|redacted|example|https?://[^\s@?]*|[fu]/[\w-]+/[\w./ -]+|\$(?:var|res):.*)[.!?]?", re.IGNORECASE)
+ORDINARY = re.compile(r"(?:required|missing|invalid|needed|stored|expired|optional|passed|string|number|boolean|unknown|undefined|bearer|basic|always|never|checked|correct|wrong|loaded|created|changed|rotated|entered|given|taken|provided|configured|encrypted|enabled|disabled|true|false|hidden|redacted|example|https?://[^\s@?]*|[fu]/[\w-]+/[\w./ -]+|\$(?:var|res):.*)[.!?]?", re.IGNORECASE)
 RUN = re.compile(r"[A-Za-z0-9+/_=-]{20,}")
 ENCODED = re.compile(r"[A-Za-z0-9+/_-]{16,}={0,2}")
 # A WordPress application password as it is shown: six groups of four.
@@ -135,7 +132,10 @@ def scan(text, shell=False, entropy=True, wrapped=2):
     found = {}
     for number, line in enumerate(text.splitlines(), 1):
         for name, rule in [*RULES, *([SHELL] if shell else [])]:
-            if any(not match.groups() or suspicious(match[match.lastindex]) for match in rule.finditer(line)):
+            values = (match[match.lastindex] if match.groups() else None for match in rule.finditer(line))
+            if (name, rule) in UNSURE:
+                values = (value for value in values if re.search(r"\d", value) and re.search("[A-Za-z]", value))
+            if any(value is None or suspicious(value) for value in values):
                 found.setdefault(number, name)
         for match in re.finditer(r"://([^\s@\"'`]{1,400})@", line):
             user, _, password = re.sub(r"\$?\{[^}]*\}|\$\w+|%s", "", match[1]).partition(":")
