@@ -215,13 +215,17 @@ def free_port():
         return probe.getsockname()[1]
 
 
+def require_memory(run):
+    """Before a long stage: stop with the reason when others leave this user too little memory (user_memory)."""
+    short = user_memory.Watch(os.getpid(), {str(run), str(run.resolve())}).look(before=True)
+    install.require(short is None, short)
+
+
 def exercise(args, run, evidence, facts):
     stage = Stage(facts)
     stage("prepare-build")
     install_out, variants_out, outputs = prepare_and_build(args, run, evidence, facts)
     stage("guest")
-    short = user_memory.problem(os.getpid(), [str(run)])
-    install.require(short is None, short)
     nonce = secrets.token_hex(32)
     native.private_text(run / f"{PREFIX}-bootstrap-nonce", nonce + "\n")
     bootstrap_public = native.key(run / steps.BOOTSTRAP_KEY)
@@ -235,6 +239,7 @@ def exercise(args, run, evidence, facts):
         if code != 75:
             break
     install.require(code == 0, "the builder has no room")
+    require_memory(run)
     seed = run / "seed.img"
     native.render_seed(args, run, seed, nonce, bootstrap_public, prefix=PREFIX, context=CONTEXT)
     overlay = run / "guest.qcow2"
@@ -291,8 +296,7 @@ def exercise(args, run, evidence, facts):
                                             run / steps.STORE / "hosts" / ROLE / "ssh_host_ed25519_key.pub")
                 facts["planSha256"] = approved
                 stage("install")
-                short = user_memory.problem(os.getpid(), [str(run)])
-                install.require(short is None, short)
+                require_memory(run)
                 copy = install.copy_store
 
                 def loopback_copy(copy_binding, copy_options, seconds, paths, *, target=False):

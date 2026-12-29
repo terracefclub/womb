@@ -11,9 +11,10 @@ from pathlib import Path
 import time
 
 MIB = 1024 ** 2
-# Short of memory: this much or less is left below the limit (file caches counted as free), or the slice's
-# processes waited for memory this share of the last minute.
-MARGIN = 768 * MIB
+# Short of memory: the slice's processes waited for memory this share of the last minute, or (all but) nothing is
+# left below the limit that the kernel could take back (file caches and reclaimable kernel memory count as free).
+# Merely being tight is not enough: a run that stalls nobody goes on.
+MARGIN = 256 * MIB
 PRESSURE = 20
 # A run that is short on its own goes on; it fails only when others hold at least this much.
 OUTSIDE = 2048 * MIB
@@ -30,7 +31,7 @@ def read_slice(cgroups, uid):
             if value.isdigit():
                 limits.append(int(value))
         stat = dict(line.split() for line in (group / "memory.stat").read_text().splitlines())
-        held = int((group / "memory.current").read_text()) - int(stat.get("active_file", 0)) - int(stat.get("inactive_file", 0))
+        held = int((group / "memory.current").read_text()) - sum(int(stat.get(key, 0)) for key in ("active_file", "inactive_file", "slab_reclaimable"))
     except (OSError, ValueError):
         return None
     if not limits:
@@ -46,7 +47,8 @@ def read_slice(cgroups, uid):
 
 
 def processes(proc, uid):
-    """{pid: (parent, bytes, program, command line)} of the processes in the user's slice."""
+    """{pid: (parent, bytes, program, command line)} of the processes in the user's slice. The program is the
+    kernel's short name: a program may rewrite its command line, arguments and all."""
     found = {}
     for entry in Path(proc).iterdir():
         if not entry.name.isdigit():
@@ -55,18 +57,18 @@ def processes(proc, uid):
             if f"/user-{uid}.slice/" not in (entry / "cgroup").read_text():
                 continue
             status = dict(line.split(":", 1) for line in (entry / "status").read_text().splitlines() if ":" in line)
-            size = sum(int(status.get(key, "0").split()[0]) for key in ("RssAnon", "RssShmem", "VmSwap")) * 1024
+            size = sum(int(status.get(key, "0").split()[0]) for key in ("RssAnon", "RssShmem")) * 1024
             parts = (entry / "cmdline").read_bytes().split(b"\0")
-            program = Path(parts[0].decode("utf-8", "replace")).name or status["Name"].strip()
-            found[int(entry.name)] = (int(status["PPid"]), size, program[:60], b"\0".join(parts))
+            found[int(entry.name)] = (int(status["PPid"]), size, status["Name"].strip(), b"\0".join(parts))
         except (OSError, ValueError, KeyError, IndexError):
             continue  # it ended while being read, or is not ours to read
     return found
 
 
 def own(table, root, markers):
-    """The run's processes: `root` and everything below it, and every process whose command line names one of
-    `markers` (the run directory: guests and user units are not children of the driver), with what is below those."""
+    """The run's processes: `root` and everything below it, every process whose command line names one of
+    `markers` (the run directory: guests and user units are not children of the driver) with what is below those,
+    and `root`'s parents themselves (the scripts that started the run), not their other children."""
     wanted = [marker.encode() for marker in markers]
     mine = {pid for pid, entry in table.items() if pid == root or any(marker in entry[3] for marker in wanted)}
     children = {}
@@ -78,6 +80,10 @@ def own(table, root, markers):
             if child not in mine:
                 mine.add(child)
                 todo.append(child)
+    above = table.get(root)
+    while above and above[0] in table and above[0] not in mine:
+        mine.add(above[0])
+        above = table[above[0]]
     return mine
 
 
@@ -109,19 +115,24 @@ class Watch:
     """`look()` before and during long work. It answers a message once, then stays quiet, so that the clean-up
     that follows is never refused."""
 
-    def __init__(self, root, markers, *, interval=INTERVAL, probe=problem):
-        self.root, self.markers, self.interval, self.probe = root, list(markers), interval, probe
+    def __init__(self, root, markers, *, interval=INTERVAL, probe=problem, sleep=time.sleep):
+        self.root, self.markers, self.interval, self.probe, self.sleep = root, list(markers), interval, probe, sleep
         self.last, self.short, self.fired = None, 0, False
 
     def look(self, before=False):
-        """Before a step one short reading is enough; during one it takes two in a row, `interval` apart."""
+        """It takes two short readings in a row, `interval` apart, so a passing spike fails nothing. During a step
+        the second is a later call's; before one, this call waits for it."""
         now = time.monotonic()
         if self.fired or (not before and self.last is not None and now - self.last < self.interval):
             return None
-        self.last = now
         message = self.probe(self.root, self.markers)
+        if message and before:
+            self.sleep(self.interval)
+            message = self.probe(self.root, self.markers)
+            self.short = 1 if message else 0
+        self.last = time.monotonic()
         self.short = self.short + 1 if message else 0
-        if message and (before or self.short >= 2):
+        if message and self.short >= 2:
             self.fired = True
             return message
         return None

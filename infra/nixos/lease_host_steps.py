@@ -870,6 +870,7 @@ class Driver:
         while True:
             self.expect(time.monotonic() < deadline, f"{label}: the host came back within 900 s")
             time.sleep(5)
+            self.room()
             try:
                 with socket.create_connection((self.address, self.port), timeout=3) as conn:
                     conn.settimeout(5)
@@ -1580,7 +1581,8 @@ def load_services(d):
         "operator": Machine(lambda command, timeout: d.command(device_argv(d, command), timeout, ok=None,
                                                                shown=f"device: {command[:400]}")),
         "step": step, "hand_over": hand_over, "start_work": start_work,
-        "work_ended": lambda name: d.processes["work-" + name][0].poll(),
+        # services.py polls this while its browsers work, so the memory is watched there too.
+        "work_ended": lambda name: d.room() or d.processes["work-" + name][0].poll(),
         "CA": SERVER_CA, "LOAD_MINUTES": d.load_minutes, "DECLARED_MIB": DECLARED_MIB, "DISK_GIB": DISK_GIB,
         "CLOSURE_MIB": 0,  # on this host the system is on the measured disk
     }
@@ -1901,7 +1903,7 @@ def cmd_run(args):
     driver = Driver(run=run, address=address, port=args.port, evidence=evidence, tools=tools, variants=variants,
                     inputs=inputs, sftp_seconds=args.sftp_seconds, load_minutes=args.load_minutes)
     # The guest of a virtual-machine run is not the driver's child; its command line names the run directory.
-    driver.memory = user_memory.Watch(os.getpid(), [str(run)])
+    driver.memory = user_memory.Watch(os.getpid(), {str(run), str(args.run)})
     signals = SIGNALS
     previous = {sig: signal.signal(sig, interrupt_once) for sig in signals}
     failed = redactor = None
