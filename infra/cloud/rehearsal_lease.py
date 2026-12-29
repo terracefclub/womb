@@ -398,7 +398,11 @@ def delete_owned(api, kind, row, all_owned, inventory, *, cancelled=None):
     if kind == "primary_ips" and fresh["assignee_id"] is not None:
         raise Rejected("IP is still assigned")
     if kind == "firewalls" and fresh["applied_to"] != []:
-        raise Rejected("firewall is still applied")
+        # The provider can list a server here long after it left the server list (over an hour on 2026-12-29).
+        live = {server["id"] for server in inventory["servers"]}
+        if any(entry["type"] != "server" or entry["server"]["id"] in live for entry in fresh["applied_to"]):
+            raise Rejected("firewall is still applied")
+        raise Retryable("firewall still lists a deleted server")
     if cancelled is not None and cancelled():
         raise InterruptedError
     return api.delete(kind, fresh["id"])

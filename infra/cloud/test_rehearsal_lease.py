@@ -243,6 +243,38 @@ class SingleHostCohortTest(unittest.TestCase):
     def clean(self, phase="final", known=None):
         return lease.clean(self.api, self.manifest, phase, known or {}, deadline=time.monotonic() + 2, delay=0)
 
+    def test_waits_for_the_provider_to_drop_a_deleted_server_from_the_firewall(self):
+        firewall = self.data["firewalls"][0]
+        firewall["applied_to"] = [{"type": "server", "server": {"id": 4}}]
+        reads = []
+
+        def get(kind, rid):
+            if kind == "firewalls":
+                reads.append(rid)
+                if len(reads) == 3:
+                    firewall["applied_to"] = []
+            return FakeApi.get(self.api, kind, rid)
+
+        self.api.get = get
+        self.assertTrue(self.clean()["baselinePreserved"])
+        self.assertGreater(len(reads), 3)  # the read that changed starts the round again
+        self.assertEqual(self.data["firewalls"], [])
+
+    def test_refuses_a_firewall_applied_to_anything_else(self):
+        self.data["servers"] = self.data["servers"][:1]
+        self.data["primary_ips"] = self.data["primary_ips"][:1]
+        for entry in ({"type": "server", "server": {"id": 1}}, {"type": "label_selector", "label_selector": {"selector": "a"}}):
+            self.data["firewalls"][0]["applied_to"] = [{"type": "server", "server": {"id": 4}}, entry]
+            with self.assertRaisesRegex(lease.Rejected, "still applied"):
+                self.clean()
+        self.assertEqual(self.api.deleted, [])
+
+    def test_a_firewall_that_never_clears_ends_at_the_deadline(self):
+        self.data["firewalls"][0]["applied_to"] = [{"type": "server", "server": {"id": 4}}]
+        with self.assertRaisesRegex(lease.Rejected, "deadline"):
+            lease.clean(self.api, self.manifest, "final", {}, deadline=time.monotonic() + 0.2, delay=0.01)
+        self.assertNotIn(("firewalls", 8), self.api.deleted)
+
     def test_shape_is_exact_and_original_only(self):
         self.assertEqual(lease.cohort_roles(self.CONFIG, "original"), ("app",))
         self.assertEqual(lease.cohort_roles({"run": RUN, "phase": "original"}, "original"), ("app", "relay"))
