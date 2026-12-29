@@ -116,7 +116,7 @@ baseline. `RUN_DIRECTORY/receipt.json` records the steps, the measurement and th
 ### What ran
 
 On 2026-12-28 and 29, on a CPX62 (16 threads, 32 GB of memory, 640 GB disk) in Nuremberg, with synthetic data. **Run 3 passed all 14
-steps.** Together the three runs cost about $1.50.
+steps.** Together the three runs cost about $1.50 before VAT, by the list price.
 
 | Run | Revision | Passed | Why it stopped |
 | --- | --- | --- | --- |
@@ -130,7 +130,7 @@ steps.** Together the three runs cost about $1.50.
 | Sign-in and use | Website and CMS by sign-in and protocol checks; Documenso (a document signed and sealed), Windmill (scripts run) and Vaultwarden in a browser |
 | Backup | First backup in 37 seconds, checked in full from its copy off the server |
 | Update | Signed; the switch took 42 seconds; all three databases migrated, no checked record changed, every application used again |
-| 30 minutes of load | 98,460 requests by 40 visitors, 877 large scripts, 89 rounds of a person at work, four backups; none failed. 95 percent answered within 0.63 seconds. Memory 4.5 GiB, disk 18.2 GiB, no service above 44 percent of its ceiling |
+| 30 minutes of load | 98,460 requests by 40 visitors, 877 large scripts, 89 rounds of a person at work, four backups; none failed. 95 percent answered within 0.63 seconds. Memory 4.5 GiB, disk 18.2 GiB (22.6 GiB after the way back), no service above 44 percent of its ceiling |
 | Way back | The older releases refused the newer databases; the backup from before the update was restored in just under five minutes, with every checked record as before it; every application used again |
 | Restart | Answered over SSH after 28 seconds, everything running after 36; every application used again |
 
@@ -138,12 +138,13 @@ Not shown on a rented server: the destroyed server and the disk search for secre
 The CX class has never been used here.
 
 **The first clean-up failed after runs 2 and 3.** The server and its address were gone; the firewall and the SSH key, which cost nothing,
-were not, because Hetzner still listed the deleted server on the firewall. After run 2 that entry was gone within about five minutes and
-`resume-teardown` ([how](cloud-rehearsal.md)) finished. After run 3 it was still there almost three hours later, until a detach
-(`remove_from_resources` on the run's own firewall, for that server alone) cleared it within seconds. The firewall and the key were then
-deleted by hand and `resume-teardown` finished: the account equalled its baseline and the timer was off.
+were not. After run 3 the cause was plain: Hetzner still listed the deleted server on the firewall, for almost three hours, and
+`resume-teardown` ([how](cloud-rehearsal.md)) failed twice. A detach (`remove_from_resources` on the run's own firewall, for that server
+alone) cleared it within seconds; the firewall and the key were then deleted by hand and `resume-teardown` finished: the account equalled
+its baseline and the timer was off. Run 2 probably had the same cause; there `resume-teardown` finished it six minutes later. That run's
+builder also could not verify at first that its SFTP endpoint had stopped.
 
-The clean-up now retries for up to six minutes, but it has no detach yet. If a run ends with exit 3 for this reason, run the printed
+Since run 3 the clean-up retries for up to six minutes, which no rented run has tried yet; it has no detach. If a run ends with exit 3 for this reason, run the printed
 `resume-teardown`; if it keeps failing, detach the server from the firewall named after the run in Hetzner's console, then run it again. Afterwards
 `driver-resume-*/final-audit.json` holds the passing comparison; `receipt.json` still shows the failed one.
 
