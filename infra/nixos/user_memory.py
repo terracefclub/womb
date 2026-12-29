@@ -13,7 +13,7 @@ import time
 MIB = 1024 ** 2
 # Short of memory: the slice's processes waited for memory this share of the last minute, or (all but) nothing is
 # left below the limit that the kernel could take back (file caches and reclaimable kernel memory count as free).
-# Merely being tight is not enough: a run that stalls nobody goes on.
+# Merely being tight is not enough.
 MARGIN = 256 * MIB
 PRESSURE = 20
 # A run that is short on its own goes on; it fails only when others hold at least this much.

@@ -1903,7 +1903,7 @@ def cmd_run(args):
     driver = Driver(run=run, address=address, port=args.port, evidence=evidence, tools=tools, variants=variants,
                     inputs=inputs, sftp_seconds=args.sftp_seconds, load_minutes=args.load_minutes)
     # The guest of a virtual-machine run is not the driver's child; its command line names the run directory.
-    driver.memory = user_memory.Watch(os.getpid(), {str(run), str(args.run)})
+    driver.memory = user_memory.Watch(os.getpid(), {str(run), os.path.abspath(args.run)})
     signals = SIGNALS
     previous = {sig: signal.signal(sig, interrupt_once) for sig in signals}
     failed = redactor = None
