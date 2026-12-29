@@ -51,6 +51,12 @@
     if cfg.instance == "rehearsal"
     then config.terrace.vaultwarden.release.webvault
     else import ../vaultwarden/web-source.nix;
+  # The same for the server: the release's PostgreSQL build, whatever a module sets the package, the database
+  # backend, the release or a unit's command to. An overlay on this nixpkgs' vaultwarden is not caught.
+  vaultServer =
+    if cfg.instance == "rehearsal"
+    then config.terrace.vaultwarden.release.server
+    else (import ../vaultwarden/release.nix {inherit pkgs;}).server;
   vaultwardenService = config.systemd.services.vaultwarden.serviceConfig;
 in {
   imports = [../documenso.nix ../windmill.nix ../vaultwarden.nix];
@@ -98,7 +104,7 @@ in {
     (lib.mkIf apps.enable {
       assertions = [
         {
-          assertion = config.terrace.documenso.runtime == "source" && config.terrace.documenso.enableSigning && config.terrace.windmill.sourceBuild.enable && config.services.vaultwarden.webVaultPackage == webVault;
+          assertion = config.terrace.documenso.runtime == "source" && config.terrace.documenso.enableSigning && config.terrace.windmill.sourceBuild.enable && config.services.vaultwarden.webVaultPackage == webVault && config.services.vaultwarden.package == vaultServer && config.terrace.vaultwarden.release.server == vaultServer && lib.all (unit: (config.systemd.services.${unit}.serviceConfig.ExecStart or null) == "${vaultServer}/bin/vaultwarden") ["vaultwarden" "terrace-vaultwarden-migration-server"];
           message = "Terrace production runs the Nix builds of Documenso (with signing), Windmill and Vaultwarden, never an upstream image or bundle.";
         }
         {
