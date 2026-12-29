@@ -20,3 +20,21 @@ stack; the list is about practices. Nothing here is a deployment approval.
 | CI picks up new test files | The list in `.github/workflows/checks.yml` is maintained by hand | Discover tests, or fail on an unlisted file |
 | Heavy jobs share a queue that shows its holder | Per-builder `BUILD_LOCK`; `tools/build-farm --status` shows load, disk and who holds or waits for the lock | None |
 | Heavy jobs start only with room | `platform/heavy-room` before `tools/build-farm` commands and the tool builds; `run-check` asks only when `CHECK_ROOM` is set | Give every check script its `CHECK_ROOM` from a measured peak |
+
+## Website sandboxes and import scan (2026-12-29)
+
+Closed: each sandbox runs in its own user namespace
+([website environments](website-environments.md), proven by
+`platform/website-sandbox-hosted-check`); two pull requests of one branch each
+keep their own hosted sandbox (website workflow, tested with stand-ins for
+GitHub); the hosted-export scan finds the WordPress and base64 forms listed in
+[hosted import](hosted-import.md).
+
+Still open:
+
+| Gap | Next step |
+| --- | --- |
+| A sandbox shares the host's kernel and Nix store, so it is not a virtual machine boundary | Keep sandboxes on a machine that carries nothing else |
+| Commands the host runs inside a sandbox (release, check, certificate reload) are outside its memory limit | Run them in the sandbox's cgroup |
+| No hosted sandbox machine exists, so the website workflow has never created a sandbox from GitHub | Try two pull requests of one branch when a machine exists ([runbook](owner-runbook.md) 6.37) |
+| The scan is a set of patterns; its misses are listed in [hosted import](hosted-import.md) | Read the code of every planned script |
