@@ -25,6 +25,16 @@ command there with `BUILD_LOCK` set, and removes that directory afterwards
 (`--keep`, or a lost SSH connection, leaves it for diagnosis; stop its `git fsmonitor--daemon` before
 removing it). The exit status is the command's.
 
+## Free memory
+
+Except with `--eval-only`, the command starts only once
+[`platform/heavy-room`](../platform/heavy-room), run from the commit under test,
+finds room (it waits, at most eight hours, then exits 75; a commit without it is
+refused with 69). The default asks for `8 daemon 30`; say what the run really
+needs with `--room 'GIB daemon|session MINUTES'`. The same value is exported as
+`CHECK_ROOM`, so `run-check` asks again after it gets the lock. A command that
+is not run through `run-check` gets only the first look.
+
 ## Hosts restricted to light work
 
 A host's owner takes it out of VM and heavy work by leaving `kvm` out of its Nix
