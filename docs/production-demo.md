@@ -151,9 +151,16 @@ a resume that verifies rewrites `receipt.json` to the verified clean-up (`passed
 passed) and keeps what it said before under `teardownHistory`; `driver-resume-*/final-audit.json` holds the passing comparison. A `--delete-after-person-check`
 resume compares the inventory once and makes no absence reads: the receipt says so (`verifiedBy`, `absent: false`).
 
+**Without a rental, 2026-12-29:** `check` on trunk `3ef77c4` passed all 14 steps on the virtual machine, 160 ms away with ten minutes of
+load. The builds went through `heavy-room` and the memory watch below ran. The detach and the rewritten receipt did not: they need a provider.
+
 **Before a run, make sure nothing else on the builder is using this user's memory:** `platform/heavy-room` looks once and cannot keep it free.
 The host steps (`check`, `run` and a lease alike) therefore keep looking, before each step and, while they wait on a command,
 a browser or a reboot, about every 15 seconds (`infra/nixos/user_memory.py`, reading only). When this user's processes wait
 for memory or its limit is all but reached, twice in a row, and processes that are not the run's hold 2 GiB or more, the step
 fails and names the largest of them: PID, program name and memory, not its arguments. Nothing is stopped. The virtual-machine run also looks before it starts its guest and before it
 installs; the installation itself, and a lease's steps before the host steps, are not watched.
+
+In the run of 2026-12-29 the watch raised no alarm. Sampled every 15 seconds while the host steps ran, this user's processes held at most 8.4 of 12 GiB, the
+wait for memory (one-minute average) peaked at 4 percent against a threshold of 20, and processes outside the run held 0.3 GiB against 2 GiB. The builder was quiet, so
+this shows no false alarm in a normal run, not that a real shortage is caught.
