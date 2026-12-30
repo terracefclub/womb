@@ -34,7 +34,9 @@ try:
         server.succeed("systemd-run --unit=vaultwarden-test-sentinel --property=RuntimeMaxSec=120 --property=Type=exec sleep 120")
         sentinel = server.succeed("systemctl show vaultwarden-test-sentinel.service -p MainPID --value").strip()
         assert sentinel.isdigit() and int(sentinel) > 0
-        server.succeed("install -d /run/systemd/system/terrace-vaultwarden-migration-server.service.d && printf '[Service]\\nType=oneshot\\nExecStart=\\nExecStart=/run/current-system/sw/bin/false\\n' >/run/systemd/system/terrace-vaultwarden-migration-server.service.d/failure.conf && systemctl daemon-reload")
+        release = server.succeed("systemctl show vaultwarden.service -p ExecStart --value | sed -n 's/^{ path=\\([^ ]*\\) ;.*/\\1/p'").strip()
+        # The server fails without the unit's command changing, which the guard would refuse first.
+        server.succeed("install -d /run/systemd/system/terrace-vaultwarden-migration-server.service.d && printf '[Service]\\nType=oneshot\\nBindReadOnlyPaths=/etc/vaultwarden-test-failure:" + release + "\\n' >/run/systemd/system/terrace-vaultwarden-migration-server.service.d/failure.conf && systemctl daemon-reload")
         server.fail("systemctl start terrace-vaultwarden-migrate.service", timeout=60)
         server.succeed("test ! -e /var/lib/terrace-vaultwarden/migrated-release && jq -e '.original.ExecMainStatus == \"1\" and .final.ActiveState == \"inactive\"' /run/terrace-vaultwarden-inputs/migration-stop.json >/dev/null")
         assert server.succeed("systemctl show vaultwarden-test-sentinel.service -p MainPID --value").strip() == sentinel
@@ -42,7 +44,6 @@ try:
         server.succeed("rm /run/systemd/system/terrace-vaultwarden-migration-server.service.d/failure.conf && rmdir /run/systemd/system/terrace-vaultwarden-migration-server.service.d && systemctl daemon-reload && systemctl reset-failed terrace-vaultwarden-migrate.service")
         # A copy of the release server at another path: it would run, so only the
         # running-system guard stands between it and the database.
-        release = server.succeed("systemctl show vaultwarden.service -p ExecStart --value | sed -n 's/^{ path=\\([^ ]*\\) ;.*/\\1/p'").strip()
         server.succeed("install -D -m 0755 " + release + " /run/other-release/vaultwarden")
         replace_server("terrace-vaultwarden-migration-server")
         server.fail("systemctl start terrace-vaultwarden-migrate.service", timeout=180)

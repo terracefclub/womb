@@ -41,6 +41,7 @@
     known = "version = ANY (string_to_array(btrim(pg_read_file('${expectedLedger}'), E'\\n'), E'\\n'))";
   };
   # The loaded unit, not the evaluation that wrote it: a drop-in or a hand edit can replace the server.
+  # This catches a replaced command, not someone with root who means to get past it.
   requireRelease = unit: ''
     test "$(systemctl show ${unit}.service -p ExecStart --value | sed -n 's/^{ path=\([^ ]*\) ;.*/\1/p')" = ${release.server}/bin/vaultwarden || {
       echo '${unit}.service does not run the Vaultwarden release of this configuration' >&2
