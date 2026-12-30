@@ -41,7 +41,10 @@ in {
         terrace.vaultwarden.release = lib.mkForce (import ../vaultwarden/release.nix {inherit pkgs;} // {migrations = 61;});
       };
       documenso = {terrace.documenso.runtime = "source";};
-      windmill = {terrace.windmill.sourceBuild.enable = true;};
+      windmill.terrace.windmill = {
+        sourceBuild.enable = true;
+        jobRetentionDays = lib.mkForce 7;
+      };
     in {
       imports = [
         common
@@ -100,6 +103,8 @@ in {
             migrations = 61;
             webvault = import ../vaultwarden/upstream-webvault.nix {inherit pkgs;};
           };
+        # Windmill's own default. The next system keeps finished jobs for a week, so old ones go while it is closed.
+        windmill.jobRetentionDays = 30;
         promotion = {
           enable = true;
           backupTarget = "offsite";
@@ -192,7 +197,29 @@ in {
           terrace-documenso = adopted;
           vaultwarden = adopted;
           podman-terrace-windmill-server = adopted;
-          podman-terrace-windmill-worker = adopted;
+          podman-terrace-windmill-worker =
+            adopted
+            // {
+              # Holds the new build until it has deleted old jobs, which it does every ten seconds, so the comparison
+              # of the data comes after that. Can also lose a job that must stay.
+              serviceConfig.ExecStartPost = pkgs.writeShellScript "cleanup-probe" ''
+                set -eu
+                test -e /run/promotion-test-await-cleanup || exit 0
+                test "$(${pkgs.jq}/bin/jq -r .services.windmill.runtime /etc/terrace/promotion.json)" = nix || exit 0
+                query() { ${pkgs.util-linux}/bin/runuser -u postgres -- ${pkgs.postgresql_18}/bin/psql -XAtq -d terrace_windmill -c "$1"; }
+                for attempt in $(seq 120); do
+                  left=$(query "SELECT count(*) FROM v2_job_completed WHERE completed_at < now() - interval '7 days'")
+                  test "$left" != 0 || break
+                  sleep 1
+                done
+                test "$left" = 0
+                rm /run/promotion-test-await-cleanup
+                if test -e /run/promotion-test-lose-job; then
+                  rm /run/promotion-test-lose-job
+                  query "DELETE FROM v2_job_completed WHERE id = md5('week1')::uuid"
+                fi
+              '';
+            };
           postgresql.serviceConfig.MemoryMax = lib.mkForce "1536M";
           # Test-only bootstrap administrator, removed by the enrollment step.
           keycloak.serviceConfig.EnvironmentFile = "${inputs}/keycloak.env";

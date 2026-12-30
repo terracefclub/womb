@@ -70,7 +70,7 @@
     cp ${./windmill/policy.ts} $out/policy.ts
     cp ${./windmill/provider.ts} $out/provider.ts
   '';
-  bootstrapInvocation = "${lib.optionalString source "${pkgs.coreutils}/bin/env TERRACE_WINDMILL_VERIFY_AUTO_INVITE_ONLY=1 "}${pkgs.bun}/bin/bun --no-env-file ${helpers}/bootstrap.ts ${lib.escapeShellArg (cfg.inputsDirectory + "/bootstrap.json")} ${toString cfg.port} ${lib.escapeShellArg origin}";
+  bootstrapInvocation = "${lib.optionalString source "${pkgs.coreutils}/bin/env TERRACE_WINDMILL_VERIFY_AUTO_INVITE_ONLY=1 "}${pkgs.bun}/bin/bun --no-env-file ${helpers}/bootstrap.ts ${lib.escapeShellArg (cfg.inputsDirectory + "/bootstrap.json")} ${toString cfg.port} ${lib.escapeShellArg origin} ${toString cfg.jobRetentionDays}";
   lockedBootstrap = pkgs.writeShellScript "terrace-windmill-bootstrap-owned" ''
     rm -f ${ready}
     echo 'Windmill launcher stage: ownership acquired' >&2
@@ -240,6 +240,15 @@ in {
         default = 400;
         description = "Days to keep individual sign-in records.";
       };
+    };
+    jobRetentionDays = lib.mkOption {
+      # 30 is the community build's own maximum.
+      type = lib.types.ints.between 1 30;
+      default = 7;
+      description = ''
+        Days to keep finished jobs with their inputs, results and logs. They can hold personal data, such as the
+        webhooks of signed documents. Every start sets it again. Windmill deletes older jobs for good.
+      '';
     };
     membershipRuntime = lib.mkEnableOption "pinned offline Python SDKs for the reviewed synthetic membership workload";
     releaseIdentity = lib.mkOption {

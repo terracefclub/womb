@@ -15,8 +15,10 @@ RETAINED = {
         'people': 'SELECT email, password_hash, login_type, super_admin, disabled, username FROM password',
         'members': "SELECT email, username, is_admin, operator, disabled FROM usr WHERE workspace_id='terrace'",
         'scripts': "SELECT path, hash, content, lock, language FROM script WHERE workspace_id='terrace'",
-        'secrets': "SELECT path, value, is_secret FROM variable WHERE workspace_id='terrace'",
-        'jobs': "SELECT id, result FROM v2_job_completed WHERE completed_at <= '@CUTOFF@'",
+        # Windmill deletes a variable that has an end date by itself.
+        'secrets': "SELECT path, value, is_secret FROM variable WHERE workspace_id='terrace' AND expires_at IS NULL",
+        # Windmill also deletes finished jobs by age, so the caller sets the oldest that must still be there.
+        'jobs': "SELECT id, result FROM v2_job_completed WHERE completed_at > '@FLOOR@' AND completed_at <= '@CUTOFF@'",
     },
     'vaultwarden': {
         'people': 'SELECT uuid, email, enabled, akey, private_key, public_key FROM users',
