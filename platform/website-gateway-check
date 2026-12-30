@@ -6,6 +6,7 @@ set -euo pipefail
 web_archive=$(realpath "$1")
 cms_archive=$(realpath "$2")
 tfc_source=$(realpath "$3")
+export CHECK_ROOM_GIB="${CHECK_ROOM_GIB:-9}"
 cd "$(dirname "$0")"
 exec ./run-check --impure --file website-gateway-check.nix \
   --argstr webArchive "$web_archive" --argstr cmsArchive "$cms_archive" --argstr tfcSource "$tfc_source"

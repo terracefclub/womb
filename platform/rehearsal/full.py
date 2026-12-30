@@ -207,7 +207,8 @@ def execute(args):
     write_json(run / 'controller.json', {'runId': run_id, 'controllerPid': os.getpid(), 'controllerStart': fingerprint(os.getpid())})
     try:
         driver = warm(run, run_id, args, lock)
-        containment = contained_driver(run, run_id, [driver, '--no-interactive', '--keep-machine-state', '--output_directory', str(run / 'evidence')], lock, runtime=2700 if args.all_services else 1800, queue=1200)
+        containment = contained_driver(run, run_id, [driver, '--no-interactive', '--keep-machine-state', '--output_directory', str(run / 'evidence')], lock,
+                                       runtime=2700 if args.all_services else 1800, queue=1200, room=24 if args.all_services else 16)
     finally:
         # Release the run's GC root once its guests are off; the store may then collect it.
         root = run / 'driver-root'

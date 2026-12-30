@@ -150,10 +150,10 @@ def remove_probe_runtime(run, run_id):
         raise RuntimeError()
 
 
-def contained_driver(run, run_id, driver_command, lock, runtime=1800, queue=3600):
+def contained_driver(run, run_id, driver_command, lock, runtime=1800, queue=3600, room=2):
     if not re.fullmatch(r"[a-f0-9]{32}", run_id) or run.name != "run-" + run_id:
         raise ValueError()
-    if sys.platform != "linux" or os.geteuid() == 0 or not 1 <= runtime <= 7200 or not 1 <= queue <= 3600:
+    if sys.platform != "linux" or os.geteuid() == 0 or not 1 <= runtime <= 7200 or not 1 <= queue <= 3600 or not 1 <= room <= 99:
         raise ValueError()
     if not os.path.isabs(lock) or fingerprint(os.getpid()) is None:
         raise ValueError()
@@ -161,7 +161,7 @@ def contained_driver(run, run_id, driver_command, lock, runtime=1800, queue=3600
     unit = "terrace-rehearsal-" + run_id + ".service"
     # Only public process identity, executable paths and bounds, never secrets.
     write_json(run / "control.json", {"controllerPid": os.getpid(), "controllerStart": fingerprint(os.getpid()),
-                                     "runId": run_id, "lock": lock, "queueSeconds": queue, "runtimeSeconds": runtime, "command": driver_command})
+                                     "runId": run_id, "lock": lock, "queueSeconds": queue, "runtimeSeconds": runtime, "roomGib": room, "command": driver_command})
     observed = {}
     started = time.monotonic()
     log_path = run / "driver.log"

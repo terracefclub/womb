@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -145,7 +146,12 @@ in pkgs.buildEnv {{
 """
 
 
+ROOM_LOOKS = 6
+
+
 class BoundedStage:
+    pause = staticmethod(time.sleep)
+
     def __init__(self, directory, spec, runner, timeout, interrupted):
         self.directory = directory
         self.spec = spec
@@ -175,6 +181,20 @@ class BoundedStage:
 
     def build(self, expression, out_link):
         pair.require(not os.path.lexists(out_link), "Nix output root already exists")
+        # The shared builder's Nix builds hold the memory: ask before every build, for as long as this stage may run.
+        # A refusal would use up this staging attempt, so a passing one (75) is asked again for a few minutes.
+        for look in range(ROOM_LOOKS):
+            for _ in range(60 if look else 0):
+                self.remaining()
+                self.pause(1)
+            room = self.runner.run([str(self.spec["source"] / "platform/heavy-room"), "--once", "8", "daemon",
+                                    str(max(1, math.ceil(self.remaining() / 60)))], min(60, self.remaining()),
+                                   label="builder room", cwd=self.directory, env=self.env, grace=5,
+                                   interrupted=self.interrupted)
+            if room.code != 75:
+                break
+        pair.require(room.code == 0 and room.reason is None,
+                     "no room on the builder for this build (platform/heavy-room)")
         args = [sys.executable, "-I", "-B", "-c", QUIET_EXEC, str(self.spec["nix"]), "--extra-experimental-features", "nix-command flakes",
                 "--option", "builders", "", "build", "--impure", "--json",
                 "--out-link", str(out_link), "--expr", expression]
