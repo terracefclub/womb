@@ -36,6 +36,7 @@ Still open:
 | Gap | Next step |
 | --- | --- |
 | A sandbox shares the host's kernel and Nix store, so it is not a virtual machine boundary | Keep sandboxes on a machine that carries nothing else |
+| The WordPress import's credential scan is a detector with known misses (website `docs/wordpress-import.md`), has not run on a real export, and production's release pin does not have it | Run the real export through `plan` and review it; promote the pin |
 | Commands the host starts inside a sandbox (release, check) are outside its memory limit | Run them in the sandbox's cgroup |
 | No hosted sandbox machine exists, so the website workflow has never created a sandbox from GitHub | When a machine exists ([runbook](owner-runbook.md) 6.37), also try two pull requests of one branch |
 | The scan is a set of patterns; its known misses are in [hosted import](hosted-import.md) | Read the code of every planned script and flow |
