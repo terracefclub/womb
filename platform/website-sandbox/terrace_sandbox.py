@@ -202,13 +202,17 @@ class Sandboxes:
         finally:
             os.close(directory)
 
-    def inside(self, name, *command, environment=()):
+    def inside(self, name, *command, environment=(), proof=None):
         """Run a command as a unit of the sandbox's own systemd: in its cgroup, and so under its memory limit.
 
         `nixos-container run` only enters the namespaces; the process stays in the caller's cgroup.
+        A sandbox that shuts down ends its units cleanly, so success is the command's own last words, `proof`.
         """
-        return self.run("systemd-run", f"--machine={name}", "--quiet", "--pipe", "--wait", "--collect",
-                        *(f"--setenv={entry}" for entry in environment), "--", *command)
+        result = self.run("systemd-run", f"--machine={name}", "--quiet", "--pipe", "--wait", "--collect", "--property=RuntimeMaxSec=1200",
+                          *(f"--setenv={entry}" for entry in environment), "--", *command)
+        if proof and proof not in result.stdout:
+            raise RuntimeError(f"{command[0].rsplit('/', 1)[-1]} in {name} did not finish.")
+        return result
 
     def certificates(self):
         """Give every running sandbox the renewed wildcard certificate. One failure does not stop the others."""
@@ -246,7 +250,7 @@ class Sandboxes:
         (files["unit settings"] / "sandbox.conf").write_text("[Service]\nRestart=no\nRestartForceExitStatus=\n")
         self.run("systemctl", "daemon-reload")
         self.run("systemctl", "start", f"container@{name}.service")
-        self.inside(name, RUN + "terrace-environment-release")
+        self.inside(name, RUN + "terrace-environment-release", proof="Released ")
         self.routes.mkdir(parents=True, exist_ok=True)
         files["route"].write_text("".join(f"{host} {network}.2:443;\n" for host in sorted(hostnames.values())))
         files["activity route"].write_text("".join(f"{host} {name};\n" for host in sorted(hostnames.values())))
@@ -340,7 +344,8 @@ class Sandboxes:
             raise Refused(f"{name} is not running.")
         # A new phase each time, so its synthetic event never collides with an earlier check.
         return self.inside(name, RUN + "terrace-environment-protocol", "test",
-                           environment=[f"TERRACE_SYNTHETIC_PHASE=-{int(self.now())}"]).stdout.strip()
+                           environment=[f"TERRACE_SYNTHETIC_PHASE=-{int(self.now())}"],
+                           proof="protocol checks passed:").stdout.strip()
 
     def destroy(self, pull_request):
         name = f"pr-{pull_request}"

@@ -59,11 +59,14 @@ class FakeHost:
 
     def __init__(self, root):
         self.root, self.running, self.commands, self.fail = root, set(), [], None
+        self.said = {"terrace-environment-release": "Released x.\n", "test": "Native HTTPS protocol checks passed: 1 bounded assertions.\n"}
 
     def __call__(self, *command, check=True, timeout=None):
         self.commands.append(command)
         unit = command[-1]
         code, output = 0, ""
+        if command[0] == "systemd-run":
+            output = self.said.get(command[-1].rsplit("/", 1)[-1], "")
         if command[:2] == ("systemctl", "show"):
             output = "active\n" if unit in self.running else "inactive\n"
         elif command[:2] == ("systemctl", "start"):
@@ -133,6 +136,17 @@ class Sandboxes(unittest.TestCase):
         self.assertEqual([command[:2] for command in inside], [("systemd-run", "--machine=pr-7")] * 3)
         self.assertEqual([command[-1].rsplit("/", 1)[-1] for command in inside], ["terrace-environment-release", "nginx.service", "test"])
         self.assertTrue(any(word.startswith("--setenv=TERRACE_SYNTHETIC_PHASE=-") for word in inside[-1]))
+
+    def test_a_command_that_ended_without_finishing_is_a_failure(self):
+        # A sandbox shutting down stops its units cleanly: systemd-run then reports success.
+        self.sandboxes.create(7, self.system(7))
+        self.host.said["test"] = ""
+        with self.assertRaisesRegex(RuntimeError, "did not finish"):
+            self.sandboxes.check(7)
+        self.host.said["terrace-environment-release"] = ""
+        with self.assertRaises(RuntimeError):
+            self.sandboxes.create(8, self.system(8))
+        self.assertGone("pr-8")
 
     def test_update_replaces_the_sandbox_from_scratch(self):
         self.sandboxes.create(7, self.system(7))
