@@ -50,6 +50,18 @@ def signal_members(records, signum):
             pass
 
 
+HEAVY_ROOM = Path(__file__).resolve().parents[1] / "heavy-room"
+ROOM_PAUSE = 60
+
+
+def room_code(config):
+    """platform/heavy-room's one answer for guests in system.slice. A system unit's PATH lacks bash and awk."""
+    env = {**os.environ, "PATH": os.environ.get("PATH", "") + ":/run/current-system/sw/bin"}
+    minutes = (config["runtimeSeconds"] + 59) // 60
+    return subprocess.run([HEAVY_ROOM, "--once", str(config["roomGib"]), "system", str(minutes)],
+                          stdin=subprocess.DEVNULL, env=env, check=False, timeout=60).returncode
+
+
 def main():
     # The caller creates this owner-only directory and supplies public PID/start
     # identity. No password, token or application input is accepted on argv.
@@ -74,16 +86,26 @@ def main():
         signal.signal(signum, cancel)
     try:
         deadline = time.monotonic() + config["queueSeconds"]
+        look = 0.0
         while True:
             if stopped or (run / "stop-requested").exists() or select.select([controller_fd], [], [], 0)[0]:
                 return 143
-            try:
-                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if time.monotonic() >= deadline:
-                    return 75
-                time.sleep(0.1)
+            if time.monotonic() >= look:
+                try:
+                    fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    # Asked with the lock held, so no queued check takes the room between the answer and the guests.
+                    code = room_code(config)
+                    if code == 0:
+                        break
+                    if code != 75:
+                        raise RuntimeError()
+                    fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                    look = time.monotonic() + ROOM_PAUSE
+                except BlockingIOError:
+                    pass
+            if time.monotonic() >= deadline:
+                return 75
+            time.sleep(0.1)
         # A new process group is useful, while the independent systemd cgroup
         # remains the containment boundary even if a descendant calls setsid.
         # AF_UNIX has a108-byte path bound. Deep owner output paths cannot hold

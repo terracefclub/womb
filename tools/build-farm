@@ -12,13 +12,13 @@ USAGE
 }
 
 read -r -a remote_ssh <<<"${BUILD_FARM_SSH:-ssh}"
-lock="" room="8 daemon 30" min_free=100 keep=0 status=0 eval_only=0
+lock="" room="8 daemon 30" stated=0 min_free=100 keep=0 status=0 eval_only=0
 assignments=()
 while (($#)); do
   case $1 in
     --lock) lock=${2:-}; shift 2 || usage ;;
     --min-free-gb) min_free=${2:-}; shift 2 || usage ;;
-    --room) room=${2:-}; shift 2 || usage ;;
+    --room) room=${2:-}; stated=1; shift 2 || usage ;;
     --env) [[ ${2:-} =~ ^[A-Z][A-Z0-9_]*= ]] || usage; assignments+=("$2"); shift 2 ;;
     --keep) keep=1; shift ;;
     --eval-only) eval_only=1; shift ;;
@@ -134,8 +134,10 @@ REMOTE
   else
     printf 'export BUILD_LOCK="$HOME/.terrace-build.lock"\n'
   fi
-  # run-check asks platform/heavy-room again, under the lock, with what CHECK_ROOM says.
-  ((eval_only)) || printf 'export CHECK_ROOM=%q\n' "$room"
+  # Only a stated --room replaces what a check asks for itself (run-check asks under the lock either way).
+  if ((!eval_only)); then
+    if ((stated)); then printf 'export CHECK_ROOM=%q\n' "$room"; else printf 'room=%q\n' "$room"; fi
+  fi
   for assignment in "${assignments[@]+"${assignments[@]}"}"; do
     printf 'export %q\n' "$assignment"
   done
@@ -145,7 +147,7 @@ REMOTE
   # The command may build without run-check: wait for the builder's free memory first, or do not start.
   if ((!eval_only)); then
     printf '[[ -x platform/heavy-room ]] || { echo "build-farm: this commit has no platform/heavy-room, so free memory cannot be checked; nothing was run." >&2; exit 69; }\n'
-    printf 'platform/heavy-room $CHECK_ROOM </dev/null\n'
+    printf 'platform/heavy-room ${CHECK_ROOM:-$room} </dev/null\n'
   fi
   # Server builders may have no python3 (run-check needs it): borrow the one from the pinned nixpkgs.
   if ((eval_only)); then

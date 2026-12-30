@@ -5,5 +5,6 @@ set -euo pipefail
 [[ $# -ge 1 ]] || { echo 'usage: platform/monitor-services-check identity|vaultwarden|relay|demos|single-node|documenso|windmill [--argstr NAME VALUE]...' >&2; exit 2; }
 name=$1
 shift
+export CHECK_ROOM_GIB="${CHECK_ROOM_GIB:-8}"
 cd "$(dirname "$0")"
 exec ./run-check --impure --file monitor-services-check.nix "$name" "$@"

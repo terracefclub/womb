@@ -6,5 +6,6 @@ set -euo pipefail
 # A first Rust build may be cold. Both overrides remain bounded by run-check.
 export CHECK_TIMEOUT="${CHECK_TIMEOUT:-2400}"
 export CHECK_BUILD_TIMEOUT="${CHECK_BUILD_TIMEOUT:-$CHECK_TIMEOUT}"
+export CHECK_ROOM_GIB="${CHECK_ROOM_GIB:-8}"
 cd "$(dirname "$0")"
 exec ./run-check --impure --file vaultwarden-package-check.nix

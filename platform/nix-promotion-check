@@ -6,5 +6,6 @@ set -euo pipefail
 : "${BUILD_LOCK:?set the shared build lock path}"
 [[ $# == 1 && -d $1 ]] || { sed -n 3p "$0" >&2; exit 2; }
 tfc_source=$(realpath "$1")
+export CHECK_ROOM_GIB="${CHECK_ROOM_GIB:-13}"
 cd "$(dirname "$0")"
 exec ./run-check --impure --file nix-promotion-check.nix --argstr tfcSource "$tfc_source"
