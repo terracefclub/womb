@@ -107,18 +107,29 @@ Hidden (moderated) content, reports, the record that someone was erased, and aud
 | 1.29, 1.30 Bulk invitations; "do not contact" list | Not used; not built |
 | Who owns each backed-up data set | You, until you hand one to someone else |
 
+**The old 2021 website's secrets. Nothing to do** (checked 2026-12-30). The website repository's history holds a Django key, a TinyMCE key and two administrator password hashes of that site.
+The site's known Heroku addresses answer "No such app", nothing in the current website or platform uses any of these values, so the Django key and the passwords open nothing we run. The TinyMCE key is the kind that every visitor's browser receives by design. Only if you know you used one of that site's administrator passwords somewhere else, change it there.
+
 ### 1B. Only you can do this
 
-- [ ] **Replace the key of the old hosted Windmill, and the passwords kept there. Do this soon.** This concerns today's live workspace (app.windmill.dev, `terrace-f-club`), not the new platform.
-    - What happened: its encryption key was in this public repository from 2026-02-09. The file is now removed, but it stays in the history and in any copy someone made, so removing it fixes nothing by itself.
-    - What it protects: the workspace's secret variables, and so the passwords and keys its resources point to, are stored locked with this key. The key alone does not sign anyone in; it opens any copy of those locked values. Treat all of them as seen.
-    - You do, in this order:
-        1. Sign in to the workspace as an admin. In **Workspace settings, Git sync**, turn the key off in the list of synced types (or turn the sync off), so the new key is never published again.
-        2. In **Workspace settings, Encryption**, enter a new key of 64 letters and digits (on a Mac this puts one on the clipboard: `LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 64 | pbcopy`), then **Save & Re-encrypt workspace**. Wait for the confirmation. Store the key in your password manager, never in a file in a repository.
-        3. Replace each credential at its source, then update it in **Variables** and **Resources**: the Google service account key (`f/Membership/gdrive_creds`: create a new key in Google Cloud, delete the old one), the GitLab token (`f/Membership/gitlab`: revoke it), the mail password (`u/tristanschrader/smtp`), and the Documenso webhook secret (`f/Membership/documenso_api_key_auth`: change it in Documenso too).
-        4. Look through the Variables and Resources pages and the user tokens for anything else there, and replace it the same way.
-    - Then: check that a signed membership document still reaches the spreadsheet and the accounting email.
-
+- [ ] **Replace the key of the old hosted Windmill, and the passwords kept there.** This concerns today's live workspace (app.windmill.dev, `terrace-f-club`), not the new platform. About half an hour, plus Windmill support's answer.
+    - What happened: its encryption key was in this public repository from 2026-02-09 until 2026-12-26. It stays in the history and in any copy someone made.
+    - What that exposed (checked 2026-12-30): **no password.** The key opens locked copies of the workspace's secrets, and Git sync never included secrets: no value in either public repository's history opens with it. Someone would also need a copy of the workspace's database or an account in it. The key also signs Windmill's shareable job and approval links, which further need a job's random identifier. So this is a precaution to do, not an emergency.
+    - Why it needs you: only an admin of the workspace, and of the Google, mail and Documenso accounts, can do it.
+    - You need: a clone of this repository on your Mac, with `python3` and `openssl`. Run each command from its top folder. `tools/windmill-rotation.py` never prints a secret; each command asks for your Windmill token.
+    1. In app.windmill.dev, **Account settings, Tokens**, create a token that expires in a day, with no scope limits.
+    2. `tools/windmill-rotation.py status` shows whether the key is still the public one, where Git sync goes, the names of the secrets and resources, and which Google key is in use. If it lists a secret or resource that is not named below, change that one at its source too.
+    3. `tools/windmill-rotation.py snapshot ~/windmill-before.json` records fingerprints of the old values, for step 9.
+    4. `tools/windmill-rotation.py retire-git-sync` removes Git sync and revokes the GitLab token it used. No GitLab sign-in and no new token: GitHub is where this repository lives, and the GitLab project is only a copy of it. (To keep Git sync instead, skip this, turn **key** off in its synced types, and replace the token by hand.)
+    5. Google: at console.cloud.google.com, **IAM & Admin, Service Accounts**, open the account that step 2 named, **Keys, Add key, JSON**. Then `tools/windmill-rotation.py set-google-key ~/Downloads/THE-FILE.json`, delete the file, and delete the old key on the same Google page.
+    6. Mail: run `tools/windmill-rotation.py set-smtp-password`. It names the Google account and waits. Sign in to that account at myaccount.google.com/apppasswords, create an app password and paste it. Then delete the old one there. (If Windmill held the account's own password, change that password first.)
+    7. Documenso: open the webhook that points at Windmill (**Settings, Webhooks**), then run `tools/windmill-rotation.py set-documenso-secret` and paste into its **Secret** field and save. Until you save, signed documents are refused.
+    8. The key itself. Windmill's code lets only a "super admin" change it, and on app.windmill.dev that is Windmill's own staff (read from their code, not tried). You can try **Workspace settings, Encryption**; if it refuses, email support@windmill.dev from your admin address:
+        > Subject: Please rotate the encryption key of workspace terrace-f-club
+        >
+        > The encryption key of our workspace terrace-f-club was committed to a public repository. I am an admin of the workspace. Please set a new random key, re-encrypting the secrets (not skip_reencrypt).
+    9. After they confirm: `tools/windmill-rotation.py verify ~/windmill-before.json`. Every line should say `PASS`. It reads the spreadsheet, logs in to the mail server without sending, and sends the webhook one wrong secret; it runs no flow.
+    10. Sign a test membership document and check that it reaches the spreadsheet and the accounting email (the only check that Documenso holds the new secret). Then delete the token and `~/windmill-before.json`.
 - [ ] **1.14 Off-site backup storage.** Needed before any real data.
     - What it is: a rented disk somewhere else that receives a locked (encrypted) copy every night. It holds the website and member-account databases, uploaded files, pending invitations and the private network's keys. The storage company cannot read any of it.
     - Why: if a server is deleted, breaks or is broken into, this copy is all that is left.
