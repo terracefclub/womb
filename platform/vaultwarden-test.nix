@@ -43,6 +43,7 @@ in {
       environment.etc."vaultwarden-test-fixture.ts".source = ./vaultwarden/fixture.ts;
       environment.etc."vaultwarden-test-certificate".source = certificate;
       environment.etc."vaultwarden-test-capture".source = capture;
+      environment.etc."vaultwarden-test-failure".source = pkgs.writeShellScript "vaultwarden-test-failure" "exit 1";
     };
     client = {nodes, ...}: {
       virtualisation.memorySize = 384;

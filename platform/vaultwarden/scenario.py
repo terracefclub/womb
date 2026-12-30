@@ -14,6 +14,17 @@ try:
         return server.succeed("runuser -u postgres -- psql -XAtw -v ON_ERROR_STOP=1 -d terrace_vaultwarden -c " + shlex.quote(query)).strip()
     def status():
         return client.succeed(CURL + "--silent --output /dev/null --write-out '%{http_code}' https://vault.terrace.invalid/alive").strip()
+    def replace_server(unit):
+        directory = "/run/systemd/system/" + unit + ".service.d"
+        server.succeed("install -d " + directory + " && printf '[Service]\\nExecStart=\\nExecStart=/run/other-release/vaultwarden\\n' >" + directory + "/other.conf && systemctl daemon-reload")
+    def restore_server(unit):
+        directory = "/run/systemd/system/" + unit + ".service.d"
+        server.succeed("rm " + directory + "/other.conf && rmdir " + directory + " && systemctl daemon-reload")
+    def refused(unit, reporter):
+        server.succeed("journalctl --namespace=terrace-vaultwarden --sync")
+        server.succeed("journalctl --namespace=terrace-vaultwarden -u " + reporter + ".service | grep -F '" + unit + ".service does not run the Vaultwarden release'")
+        assert server.succeed("systemctl show " + unit + ".service -p MainPID --value").strip() == "0"
+        assert status() == "503"
     with subtest("closed before explicit native migrations and private bootstrap"):
         assert status() == "503"
         server.fail("systemctl start vaultwarden.service")
@@ -23,12 +34,24 @@ try:
         server.succeed("systemd-run --unit=vaultwarden-test-sentinel --property=RuntimeMaxSec=120 --property=Type=exec sleep 120")
         sentinel = server.succeed("systemctl show vaultwarden-test-sentinel.service -p MainPID --value").strip()
         assert sentinel.isdigit() and int(sentinel) > 0
-        server.succeed("install -d /run/systemd/system/terrace-vaultwarden-migration-server.service.d && printf '[Service]\\nType=oneshot\\nExecStart=\\nExecStart=/run/current-system/sw/bin/false\\n' >/run/systemd/system/terrace-vaultwarden-migration-server.service.d/failure.conf && systemctl daemon-reload")
+        release = server.succeed("systemctl show vaultwarden.service -p ExecStart --value | sed -n 's/^{ path=\\([^ ]*\\) ;.*/\\1/p'").strip()
+        # The server fails without the unit's command changing, which the guard would refuse first.
+        server.succeed("install -d /run/systemd/system/terrace-vaultwarden-migration-server.service.d && printf '[Service]\\nType=oneshot\\nBindReadOnlyPaths=/etc/vaultwarden-test-failure:" + release + "\\n' >/run/systemd/system/terrace-vaultwarden-migration-server.service.d/failure.conf && systemctl daemon-reload")
         server.fail("systemctl start terrace-vaultwarden-migrate.service", timeout=60)
         server.succeed("test ! -e /var/lib/terrace-vaultwarden/migrated-release && jq -e '.original.ExecMainStatus == \"1\" and .final.ActiveState == \"inactive\"' /run/terrace-vaultwarden-inputs/migration-stop.json >/dev/null")
         assert server.succeed("systemctl show vaultwarden-test-sentinel.service -p MainPID --value").strip() == sentinel
         server.succeed("systemctl is-active --quiet vaultwarden-test-sentinel.service && systemctl stop vaultwarden-test-sentinel.service")
         server.succeed("rm /run/systemd/system/terrace-vaultwarden-migration-server.service.d/failure.conf && rmdir /run/systemd/system/terrace-vaultwarden-migration-server.service.d && systemctl daemon-reload && systemctl reset-failed terrace-vaultwarden-migrate.service")
+        # A copy of the release server at another path: it would run, so only the
+        # running-system guard stands between it and the database.
+        server.succeed("install -D -m 0755 " + release + " /run/other-release/vaultwarden")
+        replace_server("terrace-vaultwarden-migration-server")
+        server.fail("systemctl start terrace-vaultwarden-migrate.service", timeout=180)
+        refused("terrace-vaultwarden-migration-server", "terrace-vaultwarden-migration-server")
+        assert sql("SELECT count(*) FROM pg_tables WHERE schemaname='public'") == "0"
+        server.succeed("test ! -e /var/lib/terrace-vaultwarden/migrated-release")
+        restore_server("terrace-vaultwarden-migration-server")
+        server.succeed("systemctl reset-failed terrace-vaultwarden-migrate.service terrace-vaultwarden-migration-server.service")
         server.succeed("systemctl start terrace-vaultwarden-migrate.service", timeout=180)
         assert sql("SELECT count(*) FROM __diesel_schema_migrations") == "61"
         assert int(sql("SELECT count(*) FROM pg_tables WHERE schemaname='public'")) > 20
@@ -83,6 +106,23 @@ try:
         assert result == 1
         assert status() == "503"
         server.succeed("chmod 0400 /var/lib/terrace-vaultwarden-inputs/input.json && systemctl reset-failed terrace-vaultwarden-inputs.service && systemctl restart terrace-vaultwarden-inputs.service && systemctl start vaultwarden.service && systemctl start terrace-vaultwarden-bootstrap.service", timeout=180)
+        assert status() == "200"
+    with subtest("a running system refuses a replaced server or another release's migration record"):
+        server.succeed("systemctl stop vaultwarden.service")
+        replace_server("vaultwarden")
+        server.fail("systemctl start vaultwarden.service", timeout=60)
+        refused("vaultwarden", "terrace-vaultwarden-guard")
+        restore_server("vaultwarden")
+        marker = "/var/lib/terrace-vaultwarden/migrated-release"
+        server.succeed("cp -p " + marker + " /run/other-release/marker && echo /nix/store/another-release >" + marker)
+        server.succeed("systemctl reset-failed vaultwarden.service terrace-vaultwarden-guard.service")
+        server.fail("systemctl start vaultwarden.service", timeout=60)
+        assert server.succeed("systemctl show vaultwarden.service -p MainPID --value").strip() == "0"
+        assert server.succeed("systemctl show terrace-vaultwarden-guard.service -p Result --value").strip() == "exit-code"
+        assert status() == "503"
+        server.succeed("cp -p /run/other-release/marker " + marker)
+        server.succeed("systemctl reset-failed vaultwarden.service terrace-vaultwarden-guard.service")
+        server.succeed("systemctl start vaultwarden.service && systemctl start terrace-vaultwarden-bootstrap.service", timeout=180)
         assert status() == "200"
     with subtest("stop retains native state and ledger; restart is a no-op migration"):
         ledger = sql("SELECT version FROM __diesel_schema_migrations ORDER BY version")
