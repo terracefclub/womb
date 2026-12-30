@@ -40,9 +40,17 @@
     table = "__diesel_schema_migrations";
     known = "version = ANY (string_to_array(btrim(pg_read_file('${expectedLedger}'), E'\\n'), E'\\n'))";
   };
+  # The loaded unit, not the evaluation that wrote it: a drop-in or a hand edit can replace the server.
+  requireRelease = unit: ''
+    test "$(systemctl show ${unit}.service -p ExecStart --value | sed -n 's/^{ path=\([^ ]*\) ;.*/\1/p')" = ${release.server}/bin/vaultwarden || {
+      echo '${unit}.service does not run the Vaultwarden release of this configuration' >&2
+      exit 1
+    }
+  '';
   guard = pkgs.writeShellScript "terrace-vaultwarden-start-guard" ''
     set -euo pipefail
     rm -f ${ready}
+    ${requireRelease "vaultwarden"}
     ${runtimeTool "check"}
     test ! -e ${state}/absent-saved-config.json
     test ! -L ${state}/absent-saved-config.json
@@ -273,6 +281,7 @@ in {
             ExecStart = "${release.server}/bin/vaultwarden";
             ExecStartPre = "+${pkgs.writeShellScript "terrace-vaultwarden-migration-close" ''
               rm -f ${ready} ${marker} ${runtime}/migration-stop.json
+              ${requireRelease "terrace-vaultwarden-migration-server"}
               exec ${refuseNewer}
             ''}";
             EnvironmentFile = "${runtime}/runtime.env";
