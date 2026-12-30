@@ -32,6 +32,7 @@ class FakeNix:
         self.fixture = fixture
         self.builds = []
         self.bad_link = False
+        self.room = 0
 
     def run(self, argv, timeout, *, label, cwd, env, grace, interrupted):
         assert timeout > 0 and not interrupted()
@@ -42,6 +43,9 @@ class FakeNix:
             self.fixture.private_file(key, b"synthetic fixture")
             self.fixture.private_file(key.with_suffix(".pub"), synthetic_public(2))
             return Outcome(0, b"")
+        if label == "builder room":
+            assert argv[0].endswith("/platform/heavy-room") and argv[1:4] == ["--once", "8", "daemon"]
+            return SimpleNamespace(code=self.room, reason=None)
         assert argv[1:5] == ["-I", "-B", "-c", stage.QUIET_EXEC]
         argv = argv[5:]
         assert argv[0] == str(self.fixture.nix)
@@ -236,6 +240,12 @@ class StageTest(unittest.TestCase):
         with self.assertRaises(pair.Refused):
             self.invoke("prewarm")
         self.assertFalse((self.directory / stage.PREWARM).exists())
+
+    def test_without_room_on_the_builder_nothing_is_built(self):
+        self.runner.room = 75
+        with self.assertRaisesRegex(pair.Refused, "no room"):
+            self.invoke("prewarm")
+        self.assertFalse(self.runner.builds)
 
     def test_bad_input_digest_and_wrong_pin_refused_before_nix(self):
         with self.assertRaises(pair.Refused):

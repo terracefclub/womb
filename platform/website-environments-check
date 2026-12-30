@@ -8,6 +8,7 @@ cms_archive=$(realpath "$2")
 tfc_source=$(realpath "$3")
 previous_web=$(realpath "$4")
 previous_cms=$(realpath "$5")
+export CHECK_ROOM_GIB="${CHECK_ROOM_GIB:-14}"
 cd "$(dirname "$0")"
 exec ./run-check --impure --file website-environments-check.nix \
   --argstr webArchive "$web_archive" --argstr cmsArchive "$cms_archive" --argstr tfcSource "$tfc_source" \

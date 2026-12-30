@@ -1054,6 +1054,15 @@ def exercise(args, directory, seed, overlay, facts):
         install.require(not facts["serialPrivateKeyFound"], "guest serial contained private key material")
 
 
+def require_room(*asks):
+    """platform/heavy-room once per (GiB, daemon|session, minutes): the caller already holds the shared build lock."""
+    tool = Path(__file__).resolve().parents[2] / "platform/heavy-room"
+    for gib, kind, minutes in asks:
+        code = subprocess.run([str(tool), "--once", str(gib), kind, str(minutes)], stdin=subprocess.DEVNULL,
+                              check=False, timeout=60).returncode
+        install.require(code == 0, "no room on the builder (platform/heavy-room)")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
@@ -1071,6 +1080,8 @@ def main():
     facts = {"stage": "inputs"}
     try:
         output = install.private_directory(args.output)
+        # The guest is this user's; the relay's install outputs are built by the Nix daemon.
+        require_room((6, "session", 40), (8, "daemon", 40))
         install.require(1024 <= args.port <= 65535 and "," not in str(output), "unsafe fixture transport")
         install.require(base_digest(args.base) == BASE_SHA512, "Debian base digest differs")
         with tempfile.TemporaryDirectory(prefix="guest-", dir=output) as scratch:

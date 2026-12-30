@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import guardian
 import host
 
 
@@ -94,6 +95,14 @@ class OwnershipTests(unittest.TestCase):
             if directory.exists():
                 import shutil
                 shutil.rmtree(directory)
+
+    def test_the_guardian_asks_for_the_guests_room_in_system_slice(self):
+        with patch.object(guardian.subprocess, "run") as run, patch.dict(os.environ, {"PATH": "/unit"}):
+            run.return_value.returncode = 75
+            self.assertEqual(guardian.room_code({"roomGib": 17, "runtimeSeconds": 7170}), 75)
+        self.assertEqual(run.call_args.args[0], [guardian.HEAVY_ROOM, "--once", "17", "system", "120"])
+        self.assertTrue(guardian.HEAVY_ROOM.is_file())
+        self.assertEqual(run.call_args.kwargs["env"]["PATH"], "/unit:/run/current-system/sw/bin")
 
 
 if __name__ == "__main__":

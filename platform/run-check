@@ -133,10 +133,12 @@ def main():
     lock_path = os.environ.get("BUILD_LOCK", "")
     if not os.path.isabs(lock_path):
         raise ValueError()
-    # Optional: what the build needs from the shared builder, as heavy-room's arguments. Asked again after every wait
-    # for the lock; without room the lock goes back to other checks for a minute.
-    room = os.environ.get("CHECK_ROOM", "").split()
-    if room and len(room) != 3:
+    # What the build needs from the shared builder, as heavy-room's arguments. Asked again after every wait for the
+    # lock; without room the lock goes back to other checks for a minute. Without CHECK_ROOM it is CHECK_ROOM_GIB
+    # (a check script's own figure, 8 otherwise) held by the Nix builds for as long as this run may take.
+    room = os.environ.get("CHECK_ROOM", "").split() or [
+        os.environ.get("CHECK_ROOM_GIB") or "8", "daemon", str((seconds + grace + 59) // 60)]
+    if len(room) != 3:
         raise ValueError()
     # Optional GC root for a result that runs after this build (the full rehearsal
     # driver): a new link in an existing private directory owned by this user.
@@ -172,7 +174,7 @@ def main():
                     return 128 + stopped.args[0]
                 print("Terrace check lock wait expired; no build started.", file=sys.stderr)
                 return 75
-            if not room or cancelled:
+            if cancelled:
                 break
             asked = subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "heavy-room"), "--once", *room],
                                    stdin=subprocess.DEVNULL, check=False).returncode
