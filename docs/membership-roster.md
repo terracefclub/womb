@@ -14,6 +14,23 @@ A single [Sheets batch update](https://developers.google.com/workspace/sheets/ap
 
 The marker records a committed operation. Subsequent manual row edits or deletion do not remove the marker. Protect the tab and its header layout from concurrent manual edits; the batch does not lock the header read. Deleting the tab also deletes its metadata. Protect the metadata along with the roster, observe Google's per-spreadsheet metadata limits, and retain both in recovery procedures. Do not switch spreadsheets, clear a marker, or choose a new ID to bypass an error.
 
+## The flow that receives the webhook
+
+`f/Membership/documenso_document_completed` in this repository runs these steps:
+
+1. **Preprocessor.** Accepts a `DOCUMENT_COMPLETED` webhook as Documenso 2.21.1 sends it and finds the one recipient with the role Signer. A document with no signer, or with two, is refused: a club officer who countersigns needs another role, such as Approver.
+2. **Read the signed choices.** The webhook has no field values, so this step reads the document from Documenso's API. The signer needs one dropdown with exactly the options `standard`, `rca`, `abroad`, `sophomore`, and one with exactly `1`, `2`.
+3. **Google Sheets.** Still the original append step, which can add the same person twice when a delivery is repeated. The replay-safe script above is not connected.
+4. **Payment email.** Unfinished, and skipped with `skip_if`. Before, only an `expr` that Windmill ignores marked it as off.
+
+The API step needs the variables `f/Membership/documenso_url` and, as a secret, `f/Membership/documenso_api_token`. **This flow is not deployed:** nothing loads it into Terrace's Windmill, whose worker may only reach its own host, and the hosted workspace still has its own version.
+
+This check runs the flow and its HTTP trigger in the Nix-built Windmill, with stand-ins for Documenso and Sheets. Run it from a clean checkout on the Linux builder:
+
+```sh
+platform/run-check --impure --file platform/windmill-membership-check.nix
+```
+
 ## Reproduce the contract tests
 
 From the Womb root, run the following. It uses the same pinned Python packages as the Windmill script. The simulated Sheets transport keeps synthetic data in process and cannot open network sockets to Google.
@@ -24,8 +41,8 @@ direnv exec . env UV_CACHE_DIR="$PWD/.devenv/membership-uv" uv run --no-project 
   python -m unittest discover -s tests/membership
 ```
 
-GitLab runs these tests with Python 3.12, matching the Windmill lock. The concurrency guarantee derives from the documented unique metadata ID and atomic Sheets batch; the synthetic transport checks the client protocol, not the real provider implementation.
+The `membership-contract` job runs these tests with Python 3.12, matching the Windmill lock. The concurrency guarantee derives from the documented unique metadata ID and atomic Sheets batch; the synthetic transport checks the client protocol, not the real provider implementation.
 
 ## Cutover prerequisites
 
-Verify the protected signing template, final signer, field mappings, authenticated webhook route, spreadsheet ownership, job access and retention with the operator. The roster script trusts its caller to authenticate and map the completed document; the live HTTP path has not been tested. The preserved preprocessor omits raw request logging. Review the deployed job’s logging and prior log retention before enabling production traffic. Rehearse a duplicate and a lost acknowledgement against a disposable spreadsheet, including marker backup and recovery. Existing rows written by the old script have no marker. Pause old writes and reconcile the historical rows before selecting this step for new completions. Never backfill by replaying the legacy history directly. Payment email delivery, its own delivery ledger, and the eventual flow switch remain separate work under [issue 5](https://gitlab.com/terrace/tech/womb/-/issues/5).
+Verify the protected signing template, final signer, field mappings, authenticated webhook route, spreadsheet ownership, job access and retention with the operator. The roster script trusts its caller to authenticate and map the completed document; the live HTTP path has been tested only with made-up data in a VM. The preprocessor does not log requests. Review the deployed job’s logging and prior log retention before enabling production traffic. Rehearse a duplicate and a lost acknowledgement against a disposable spreadsheet, including marker backup and recovery. Existing rows written by the old script have no marker. Pause old writes and reconcile the historical rows before selecting this step for new completions. Never backfill by replaying the legacy history directly. Payment email delivery, its own delivery ledger, and the eventual flow switch remain separate work under [issue 5](https://gitlab.com/terrace/tech/womb/-/issues/5).

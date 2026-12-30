@@ -1,0 +1,194 @@
+{
+  "internalVersion": 2,
+  "type": "DOCUMENT",
+  "status": "COMPLETED",
+  "source": "TEMPLATE",
+  "visibility": "EVERYONE",
+  "templateType": "PRIVATE",
+  "id": "envelope_synthetic0001",
+  "secondaryId": "document_87",
+  "externalId": null,
+  "createdAt": "2026-12-30T18:00:00.000Z",
+  "updatedAt": "2026-12-30T18:00:00.000Z",
+  "completedAt": "2026-12-30T18:00:00.000Z",
+  "deletedAt": null,
+  "title": "membership.pdf",
+  "authOptions": null,
+  "formValues": null,
+  "publicTitle": "",
+  "publicDescription": "",
+  "userId": 1,
+  "teamId": 1,
+  "folderId": null,
+  "templateId": 12,
+  "recipients": [
+    {
+      "id": 50,
+      "envelopeId": "envelope_synthetic0001",
+      "documentId": 87,
+      "templateId": null,
+      "email": "officer@example.invalid",
+      "name": "Example Officer",
+      "token": "SYNTHETIC_SIGNING_TOKEN",
+      "documentDeletedAt": null,
+      "expiresAt": null,
+      "expirationNotifiedAt": null,
+      "signedAt": "2026-12-30T18:00:00.000Z",
+      "authOptions": {
+        "accessAuth": [],
+        "actionAuth": []
+      },
+      "signingOrder": 1,
+      "rejectionReason": null,
+      "role": "VIEWER",
+      "readStatus": "OPENED",
+      "signingStatus": "SIGNED",
+      "sendStatus": "SENT"
+    },
+    {
+      "id": 51,
+      "envelopeId": "envelope_synthetic0001",
+      "documentId": 87,
+      "templateId": null,
+      "email": "member@example.invalid",
+      "name": "Example Member",
+      "token": "SYNTHETIC_SIGNING_TOKEN",
+      "documentDeletedAt": null,
+      "expiresAt": null,
+      "expirationNotifiedAt": null,
+      "signedAt": "2026-12-30T18:00:00.000Z",
+      "authOptions": {
+        "accessAuth": [],
+        "actionAuth": []
+      },
+      "signingOrder": 2,
+      "rejectionReason": null,
+      "role": "SIGNER",
+      "readStatus": "OPENED",
+      "signingStatus": "SIGNED",
+      "sendStatus": "SENT"
+    }
+  ],
+  "fields": [
+    {
+      "envelopeId": "envelope_synthetic0001",
+      "envelopeItemId": "envelope_item_synthetic0001",
+      "type": "SIGNATURE",
+      "id": 1,
+      "secondaryId": "synthetic1",
+      "recipientId": 51,
+      "page": 1,
+      "positionX": "10",
+      "positionY": "10",
+      "width": "20",
+      "height": "5",
+      "customText": "",
+      "inserted": true,
+      "fieldMeta": {
+        "type": "signature",
+        "fontSize": 18
+      }
+    },
+    {
+      "envelopeId": "envelope_synthetic0001",
+      "envelopeItemId": "envelope_item_synthetic0001",
+      "type": "DROPDOWN",
+      "id": 2,
+      "secondaryId": "synthetic2",
+      "recipientId": 51,
+      "page": 1,
+      "positionX": "10",
+      "positionY": "10",
+      "width": "20",
+      "height": "5",
+      "customText": "sophomore",
+      "inserted": true,
+      "fieldMeta": {
+        "type": "dropdown",
+        "fontSize": 12,
+        "values": [
+          {
+            "value": "standard"
+          },
+          {
+            "value": "rca"
+          },
+          {
+            "value": "abroad"
+          },
+          {
+            "value": "sophomore"
+          }
+        ],
+        "defaultValue": "",
+        "required": true,
+        "readOnly": false
+      }
+    },
+    {
+      "envelopeId": "envelope_synthetic0001",
+      "envelopeItemId": "envelope_item_synthetic0001",
+      "type": "DROPDOWN",
+      "id": 3,
+      "secondaryId": "synthetic3",
+      "recipientId": 51,
+      "page": 1,
+      "positionX": "10",
+      "positionY": "10",
+      "width": "20",
+      "height": "5",
+      "customText": "2",
+      "inserted": true,
+      "fieldMeta": {
+        "type": "dropdown",
+        "fontSize": 12,
+        "values": [
+          {
+            "value": "1"
+          },
+          {
+            "value": "2"
+          }
+        ],
+        "defaultValue": "",
+        "required": true,
+        "readOnly": false
+      }
+    },
+    {
+      "envelopeId": "envelope_synthetic0001",
+      "envelopeItemId": "envelope_item_synthetic0001",
+      "type": "DATE",
+      "id": 4,
+      "secondaryId": "synthetic4",
+      "recipientId": 51,
+      "page": 1,
+      "positionX": "10",
+      "positionY": "10",
+      "width": "20",
+      "height": "5",
+      "customText": "2026-12-30 01:00 PM",
+      "inserted": true,
+      "fieldMeta": null
+    }
+  ],
+  "envelopeItems": [
+    {
+      "envelopeId": "envelope_synthetic0001",
+      "documentDataId": "synthetic",
+      "id": "envelope_item_synthetic0001",
+      "title": "membership.pdf",
+      "order": 1
+    }
+  ],
+  "directLink": null,
+  "team": {
+    "id": 1,
+    "url": "terrace"
+  },
+  "user": {
+    "id": 1,
+    "name": "Example Officer",
+    "email": "officer@example.invalid"
+  }
+}
