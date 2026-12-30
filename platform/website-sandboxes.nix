@@ -12,7 +12,7 @@
   withCI = cfg.ciKeys != [];
   command = pkgs.writeShellApplication {
     name = "terrace-sandbox";
-    runtimeInputs = [config.nix.package pkgs.python3 pkgs.coreutils pkgs.curl pkgs.e2fsprogs pkgs.iproute2 pkgs.systemd pkgs.nixos-container];
+    runtimeInputs = [config.nix.package pkgs.python3 pkgs.coreutils pkgs.curl pkgs.e2fsprogs pkgs.iproute2 pkgs.systemd];
     text = ''
       export TERRACE_SANDBOX_SETTINGS=${pkgs.writeText "terrace-sandboxes.json" (builtins.toJSON {
         inherit (environments) sandboxDomain;

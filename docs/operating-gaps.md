@@ -20,11 +20,12 @@ stack; the list is about practices. Nothing here is a deployment approval.
 | CI picks up new test files | The list in `.github/workflows/checks.yml` is maintained by hand | Discover tests, or fail on an unlisted file |
 | Heavy jobs share a queue that shows its holder | Per-builder `BUILD_LOCK`; `tools/build-farm --status` shows load, disk and who holds or waits for the lock | None |
 | Heavy jobs start only with room | `platform/heavy-room` before `tools/build-farm` commands, the tool builds, every `run-check`, the rehearsal drivers' guests and the stock-image fixtures (`nix` typed by hand is not covered) | The check scripts' figures are estimates from guest memory; replace them with measured peaks |
-| A run that loses its memory to others says so | The host steps watch the user's memory limit and name the largest outside process (`infra/nixos/user_memory.py`); installation and rehearsals outside the host steps are not watched | Watch the other long stages if one stalls |
+| A run that loses its memory to others says so | The host steps, the installation and lease steps before them, and the rehearsals name the largest outside process (`infra/nixos/user_memory.py`, [proof](production-demo.md)) | Check scripts that only build are not watched; `heavy-room` looks before them |
 
 ## Website sandboxes and import scan (2026-12-29)
 
-Closed: each sandbox runs in its own user namespace
+Closed: what the host starts in a sandbox (release, check) runs in its cgroup,
+under its memory limit; each sandbox runs in its own user namespace
 ([website environments](website-environments.md), proven by
 `platform/website-sandbox-hosted-check`); two pull requests of one branch each
 keep their own hosted sandbox (website workflow, tested with stand-ins for
@@ -36,6 +37,5 @@ Still open:
 | Gap | Next step |
 | --- | --- |
 | A sandbox shares the host's kernel and Nix store, so it is not a virtual machine boundary | Keep sandboxes on a machine that carries nothing else |
-| Commands the host starts inside a sandbox (release, check) are outside its memory limit | Run them in the sandbox's cgroup |
 | No hosted sandbox machine exists, so the website workflow has never created a sandbox from GitHub | When a machine exists ([runbook](owner-runbook.md) 6.37), also try two pull requests of one branch |
 | The scan is a set of patterns; its known misses are in [hosted import](hosted-import.md) | Read the code of every planned script and flow |

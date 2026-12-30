@@ -12,6 +12,8 @@ import time
 import uuid
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "infra" / "nixos"))
+import user_memory  # noqa: E402
 
 
 def fingerprint(pid):
@@ -181,6 +183,7 @@ def contained_driver(run, run_id, driver_command, lock, runtime=1800, queue=3600
                      "--property=StandardError=append:" + str(log_path),
                      sys.executable, "-B", str(HERE / "guardian.py"), str(run)], log)
             deadline = time.monotonic() + runtime + queue + 30
+            memory = user_memory.Watch(os.getpid(), {"/system.slice/" + unit}, probe=user_memory.machine_problem)
             while True:
                 observed.update(owned_guests(run_id))
                 if (run / "guardian-result.json").exists():
@@ -191,6 +194,11 @@ def contained_driver(run, run_id, driver_command, lock, runtime=1800, queue=3600
                     raise RuntimeError()
                 if time.monotonic() >= deadline:
                     raise TimeoutError()
+                # Only once the guardian holds the lock and has started: before that this run holds nothing.
+                short = memory.look() if (run / "runtime.json").exists() else None
+                if short:
+                    print(short, file=sys.stderr)
+                    raise RuntimeError()
                 time.sleep(0.1)
             if result["exit"] != 0 or not result["childrenGone"]:
                 raise RuntimeError()
