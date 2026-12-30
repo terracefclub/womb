@@ -40,3 +40,18 @@ Still open:
 | The WordPress import's credential scan is a detector with known misses (website `docs/wordpress-import.md`), has not run on a real export, and production's release pin does not have it | Run the real export through `plan` and review it; promote the pin |
 | No hosted sandbox machine exists, so the website workflow has never created a sandbox from GitHub | When a machine exists ([runbook](owner-runbook.md) 6.37), also try two pull requests of one branch |
 | The scan is a set of patterns; its known misses are in [hosted import](hosted-import.md) | Read the code of every planned script and flow |
+
+## Membership flow (2026-12-30)
+
+The repository's [membership flow](membership-roster.md) reads a signed document
+and adds one roster row, even when Documenso repeats the delivery. It is tested
+with stand-ins only and is not deployed.
+
+| Gap | Next step |
+| --- | --- |
+| The payment email is unfinished: its script has no payment link to put in the message, and the flow skips the step | Choose the links, connect the member to the step, and add a record of sent emails so a repeated delivery cannot send twice |
+| Terrace's Windmill worker cannot reach Documenso or Google | Allow only those addresses when the flow is deployed |
+| Never run against real Documenso, Google Sheets or the real signing template | Rehearse with a disposable document and spreadsheet ([prerequisites](membership-roster.md#cutover-prerequisites)) |
+| Job history keeps each delivery's names, addresses and signing tokens for 30 days ([details](membership-roster.md#what-job-history-keeps)) | Set a shorter `retention_period_secs` before deploying the flow, after fixing the next row |
+| A promotion compares every completed Windmill job before and after the move, so jobs that reach the retention limit in between would look like lost data and roll it back. This already applies at 30 days, to any host with history that old. Found by reading `platform/nix-promotion/promote.py`, not reproduced | Compare only jobs that stay inside the limit, or pause the cleanup during a move |
+| The hosted workspace has its own version of the flow, not examined | Compare it with this one before switching |

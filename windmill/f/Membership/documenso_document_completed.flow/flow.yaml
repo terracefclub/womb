@@ -27,14 +27,17 @@ value:
           - summary: Google Sheets
             modules:
               - id: d
-                summary: Merge records to Google Sheet
+                summary: Record the member once
                 value:
                   type: script
-                  path: f/Membership/merge_records_to_google_sheet
+                  path: f/Membership/record_completed_membership
                   input_transforms:
-                    records:
+                    document_id:
                       type: javascript
-                      expr: '[results.a]'
+                      expr: results.a.document_id
+                    member:
+                      type: javascript
+                      expr: results.a.member
                     spreadsheet_id:
                       type: static
                       value: $var:f/Membership/membership_spreadsheet_id
