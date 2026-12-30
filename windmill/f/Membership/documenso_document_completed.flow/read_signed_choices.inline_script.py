@@ -1,5 +1,8 @@
 """Read who signed the membership document, and what they chose, from Documenso.
 
+The result is what record_completed_membership takes: the document's number, which
+keeps a repeated delivery from adding a second row, and the member.
+
 The signer must have one dropdown with exactly the options in MEMBERSHIPS and one
 with exactly those in INSTALLMENTS. Documenso's editor gives dropdowns no name, so
 the options identify them. Errors never quote the document or the token.
@@ -42,14 +45,18 @@ def main(envelope_id: str, documenso_url: str, documenso_token: str) -> dict:
         raise RuntimeError("Could not read the document from Documenso. Check its address and API token.") from None
     if envelope["id"] != envelope_id or envelope["status"] != "COMPLETED":
         raise ValueError("Documenso does not report this document as completed.")
+    document = re.fullmatch(r"document_([0-9]{1,10})", envelope["secondaryId"])
+    if not document:
+        raise ValueError("Unexpected Documenso document number.")
     # Viewers, approvers and people in copy are also recipients.
     signers = [person for person in envelope["recipients"] if person["role"] == "SIGNER"]
     if len(signers) != 1 or signers[0]["signingStatus"] != "SIGNED":
         raise ValueError("The document must have exactly one signer, who has signed.")
     fields = [field for field in envelope["fields"] if field["recipientId"] == signers[0]["id"]]
-    return {
+    member = {
         "name": signers[0]["name"],
         "email": signers[0]["email"],
         "membership": choice(fields, MEMBERSHIPS),
         "installments": int(choice(fields, INSTALLMENTS)),
     }
+    return {"document_id": int(document[1]), "member": member}
