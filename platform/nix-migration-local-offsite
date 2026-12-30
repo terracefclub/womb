@@ -19,6 +19,8 @@ tools=$(nix --extra-experimental-features 'nix-command flakes' build --builders 
     ln -s \${pkgs.OVMF.fd}/FV \$out/firmware
   ''")
 export PATH="$tools/bin:$PATH"
+# The store guest is this user's process and lives as long as the rehearsal; the rehearsal's own guests ask for theirs.
+"$here/heavy-room" --once 4 session 200
 exec python3 -B "$here/../infra/nixos/local_storage_target.py" "$output" --base "$image" --port "$port" \
   --qemu "$tools/bin/qemu-system-x86_64" --qemu-img "$tools/bin/qemu-img" --mkfs-vfat "$tools/bin/mkfs.vfat" \
   --mcopy "$tools/bin/mcopy" --ovmf-code "$tools/firmware/OVMF_CODE.fd" --ovmf-vars "$tools/firmware/OVMF_VARS.fd" \

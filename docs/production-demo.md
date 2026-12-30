@@ -145,7 +145,7 @@ its baseline and the timer was off. Run 2 probably had the same cause; there `re
 builder also could not verify at first that its SFTP endpoint had stopped.
 
 Since run 3 the clean-up waits and then [detaches the run's own deleted server](cloud-rehearsal.md#a-firewall-that-still-lists-a-deleted-server)
-itself; neither has run against Hetzner yet. If a run still ends with exit 3, the reason is in `driver/transcripts/7.3.log` and
+itself; neither has run against Hetzner yet: the [trials of 2026-12-30](cloud-rehearsal.md#a-firewall-that-still-lists-a-deleted-server) did not need them. If a run still ends with exit 3, the reason is in `driver/transcripts/7.3.log` and
 `final-detach-*.json` in the run directory; run the printed `resume-teardown`, which tries again. Afterwards
 a resume that verifies rewrites `receipt.json` to the verified clean-up (`passed` only if every step of the run had
 passed) and keeps what it said before under `teardownHistory`; `driver-resume-*/final-audit.json` holds the passing comparison. A `--delete-after-person-check`
@@ -157,9 +157,23 @@ load. The builds went through `heavy-room` and the memory watch below ran. The d
 **Before a run, make sure nothing else on the builder is using this user's memory:** `platform/heavy-room` looks once and cannot keep it free.
 The host steps (`check`, `run` and a lease alike) therefore keep looking, before each step and, while they wait on a command,
 a browser or a reboot, about every 15 seconds (`infra/nixos/user_memory.py`, reading only). When this user's processes wait
-for memory or its limit is all but reached, twice in a row, and processes that are not the run's hold 2 GiB or more, the step
-fails and names the largest of them: PID, program name and memory, not its arguments. Nothing is stopped. The virtual-machine run also looks before it starts its guest and before it
-installs; the installation itself, and a lease's steps before the host steps, are not watched.
+for memory with under 2 GiB left below the limit, or the limit is all but reached, twice in a row, and processes that are not the run's hold 2 GiB or more, the step
+fails and names the largest of them: PID, program name and memory, not its arguments. No other process is stopped. A process that launched the run counts like any other. The virtual-machine run also looks
+before it starts its guest and keeps looking while it installs, and the lease driver looks before every step up to the
+host steps and while one runs, stopping that step's own command (not the bounded writer units, which run outside this
+user's limit). `platform/full-rehearsal` and the migration rehearsal watch the same way while their builds run; their
+guests run in `system.slice`, so there the watch reads the machine's own free memory and pressure instead.
+
+To see it work in a real shortage without filling anyone's memory:
+
+```sh
+python3 -B infra/nixos/user_memory_proof.py
+```
+
+It takes 2.9 GiB inside a transient unit limited to 3 GiB. On 2026-12-30 it named the holder before a step after 15 s,
+stopped waiting work after 30 s, named a holder that had launched the run, and was quiet afterwards. That shortage was
+the limit being reached; the pressure reading and the machine-wide form are covered by
+`infra/nixos/test_user_memory.py` only.
 
 In the run of 2026-12-29 the watch raised no alarm. Sampled every 15 seconds while the host steps ran, this user's processes held at most 8.4 of 12 GiB, the
 wait for memory (one-minute average) peaked at 4 percent against a threshold of 20, and processes outside the run held 0.3 GiB against 2 GiB. This user's other processes were nearly idle, so

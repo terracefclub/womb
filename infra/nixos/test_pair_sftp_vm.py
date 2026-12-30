@@ -313,6 +313,7 @@ def main():
                         "native storage fixture requires a supervised Linux guest")
         install.require(args.base.is_absolute() and args.base.resolve() == args.base
                         and stock.base_digest(args.base) == stock.BASE_SHA512, "stock Debian image digest rejected")
+        stock.require_room((4, "session", 30))
         module = helper_from(args.helper, args.helper_sha256)
         with tempfile.TemporaryDirectory(prefix="guest-", dir=output) as scratch:
             try:

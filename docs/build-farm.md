@@ -31,8 +31,8 @@ Except with `--eval-only`, the command starts only once
 [`platform/heavy-room`](../platform/heavy-room), run from the commit under test,
 finds room (it waits, at most eight hours, then exits 75; a commit without it is
 refused with 69). The default asks for `8 daemon 30`; say what the run really
-needs with `--room 'GIB daemon|session|system MINUTES'`. The same value is exported as
-`CHECK_ROOM`, so `run-check` asks again after it gets the lock. A command that
+needs with `--room 'GIB daemon|session|system MINUTES'`. A stated `--room` is also exported as
+`CHECK_ROOM`; without it `run-check` asks, after it gets the lock, for the check's own figure. A command that
 is not run through `run-check` gets only the first look.
 
 ## Hosts restricted to light work

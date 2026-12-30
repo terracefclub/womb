@@ -60,6 +60,7 @@ import rehearsal_apply as apply  # noqa: E402
 import rehearsal_lease as lease  # noqa: E402
 import rehearsal_sftp  # noqa: E402
 import rescue_install  # noqa: E402
+import user_memory  # noqa: E402
 import lease_install_plan  # noqa: E402
 
 # ---- Fixed decisions (orchestrator, 2026-11-26) --------------------------------------------------------------------
@@ -1179,6 +1180,10 @@ class Driver:
         self.refreshes = 0
         self.interrupted = False
         self.signals = []
+        # This user's memory on the shared builder (user_memory): looked at before and during every step up to the
+        # host steps, which watch for themselves. It speaks once, so the teardown that follows is never refused.
+        self.memory = user_memory.Watch(os.getpid(), {str(self.R), os.path.realpath(self.R)}, sleep=sleep)
+        self.short_of_memory = None
         self.teardown_running = False
         self.host_exit = None
         self.host_verified = True
@@ -1225,11 +1230,16 @@ class Driver:
         if not self.teardown_running:
             self.interrupted = True
 
-    def run_child(self, argv, bound, *, label, grace=CHILD_GRACE, foreground=True, interruptible=True):
+    def run_child(self, argv, bound, *, label, grace=CHILD_GRACE, foreground=True, interruptible=True, watched=False):
+        def stop():
+            if watched:
+                self.short_of_memory = self.short_of_memory or self.memory.look()
+            return self.interrupted or bool(self.short_of_memory)
+
         result = self.runner.run(argv, self.cfg.bound(bound), label=label, grace=self.cfg.bound(grace),
                                  foreground=foreground,
                                  env=self.cfg.child_env(), cwd=str(self.R),
-                                 interrupted=(lambda: self.interrupted) if interruptible else None)
+                                 interrupted=stop if interruptible else None)
         return outcome_of(result)
 
     # Steps
@@ -1253,6 +1263,9 @@ class Driver:
                 if bound < (step.min_bound or step.bound):
                     raise Failed(f"deadline: {int(remaining)} s left before the teardown reserve, step needs "
                                  f"{step.min_bound or step.bound}")
+            self.short_of_memory = None
+            if not (step.host or step.unit) and (short := self.memory.look(before=True)):
+                raise Failed(short)
             if step.internal:
                 record["command"] = "(driver)"
                 record["result"] = getattr(self, step.internal)() or {}
@@ -1265,7 +1278,9 @@ class Driver:
                 if step.id == "1.1b":
                     self.arm_dispatched = True
                 record["command"] = shlex.join(argv)
-                outcome = self.run_child(argv, bound, label=step.id, grace=step.grace)
+                # A bounded writer unit runs in system.slice, outside this user's limit: it is not cut short.
+                outcome = self.run_child(argv, bound, label=step.id, grace=step.grace,
+                                         watched=not (step.host or step.unit))
                 record.update(exit=outcome.code, stoppedBy=outcome.reason, childGone=outcome.gone)
                 self.transcript(step.id, outcome.output)
                 if step.host:
@@ -1280,6 +1295,8 @@ class Driver:
                     self.problems.append(f"step {step.id}: the child or its process group could not be verified gone")
                 if self.refresh_failed:
                     raise Failed("binding refresh failed while the step ran")
+                if outcome.reason and self.short_of_memory:
+                    raise Failed(self.short_of_memory.removesuffix(" Nothing was stopped.") + " The step was stopped; no other process was.")
                 if outcome.reason:
                     raise Failed(f"stopped by the driver ({outcome.reason}), exit {outcome.code}")
                 if outcome.code:

@@ -12,7 +12,7 @@ import stat
 import subprocess
 import sys
 
-from host import HERE, contained_driver, create_run, fingerprint, owned_guests, unit_off, write_json
+from host import HERE, contained_driver, create_run, fingerprint, owned_guests, unit_off, user_memory, write_json
 
 
 STORE = '/nix/store/'
@@ -143,8 +143,14 @@ def warm_output(run, arguments, lock, *, log_name, root):
         try:
             child = subprocess.Popen(command, cwd=HERE.parent, env=env, stdin=subprocess.DEVNULL,
                                      stdout=output, stderr=log, start_new_session=True)
-            # Both builds have 3000 seconds total for time queued and building.
-            child.wait(timeout=3070)
+            def short_of_memory(message, child=child):
+                print(message, file=sys.stderr, flush=True)
+                child.terminate()  # run-check stops its own build client on this
+
+            # Both builds have 3000 seconds total for time queued and building. The Nix client evaluates as this
+            # user, so fail early, naming the holder, when others leave this user too little memory.
+            with user_memory.guard(user_memory.Watch(os.getpid(), {str(run)}), short_of_memory):
+                child.wait(timeout=3070)
             if child.returncode != 0:
                 raise RuntimeError()
         finally:
@@ -207,7 +213,8 @@ def execute(args):
     write_json(run / 'controller.json', {'runId': run_id, 'controllerPid': os.getpid(), 'controllerStart': fingerprint(os.getpid())})
     try:
         driver = warm(run, run_id, args, lock)
-        containment = contained_driver(run, run_id, [driver, '--no-interactive', '--keep-machine-state', '--output_directory', str(run / 'evidence')], lock, runtime=2700 if args.all_services else 1800, queue=1200)
+        containment = contained_driver(run, run_id, [driver, '--no-interactive', '--keep-machine-state', '--output_directory', str(run / 'evidence')], lock,
+                                       runtime=2700 if args.all_services else 1800, queue=1200, room=24 if args.all_services else 16)
     finally:
         # Release the run's GC root once its guests are off; the store may then collect it.
         root = run / 'driver-root'

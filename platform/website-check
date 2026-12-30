@@ -5,6 +5,7 @@ set -euo pipefail
 [[ $# == 2 && -f $1 && -f $2 ]] || { echo 'usage: platform/website-check WEB_ARCHIVE CMS_ARCHIVE' >&2; exit 2; }
 web_archive=$(realpath "$1")
 cms_archive=$(realpath "$2")
+export CHECK_ROOM_GIB="${CHECK_ROOM_GIB:-6}"
 cd "$(dirname "$0")"
 exec ./run-check --impure --file website-check.nix \
   --argstr webArchive "$web_archive" --argstr cmsArchive "$cms_archive"

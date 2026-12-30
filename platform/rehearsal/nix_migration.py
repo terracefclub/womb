@@ -82,7 +82,7 @@ def execute(args):
                                    '--argstr', 'offsiteStore', json.dumps(target, sort_keys=True), 'driver'],
                              lock, log_name='build', root=root)
         containment = contained_driver(run, run_id, [str(output / 'bin/nixos-test-driver'), '--no-interactive', '--keep-machine-state',
-                                                     '--output_directory', str(run / 'evidence')], lock, runtime=7200, queue=3600)
+                                                     '--output_directory', str(run / 'evidence')], lock, runtime=7200, queue=3600, room=17)
         steps = accepted(private_json(run / 'evidence' / 'scenario-result.json'))
         write_json(run / 'receipt.json', {'schema': 1, 'scope': SCOPE, 'runId': run_id, 'complete': True, 'computeOff': True,
                                          'containment': containment, 'steps': len(steps), 'target': 'external' if target else 'guest', 'syntheticStatePurged': False})

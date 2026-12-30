@@ -54,8 +54,17 @@ class RunnerTests(unittest.TestCase):
         self.record = self.root / "pids.json"
         self.env = {**os.environ, "PATH": str(self.root) + os.pathsep + os.environ["PATH"],
                     "BUILD_LOCK": str(self.lock), "CHECK_TIMEOUT": "3", "CHECK_BUILD_TIMEOUT": "2",
-                    "CHECK_STOP_GRACE": "1", "BUILD_LOCK_TIMEOUT": "2", "RECORD": str(self.record)}
+                    "CHECK_STOP_GRACE": "1", "BUILD_LOCK_TIMEOUT": "2", "RECORD": str(self.record),
+                    # A made-up builder with room, at noon: every run asks heavy-room, never this machine's own figures.
+                    "HEAVY_ROOM_NOW": "1200", "HEAVY_ROOM_CGROUPS": str(self.root),
+                    "HEAVY_ROOM_MEMINFO": str(self.root / "meminfo")}
+        self.env.pop("CHECK_ROOM", None)
+        self.env.pop("CHECK_ROOM_GIB", None)
+        self.meminfo(40)
         self.children = []
+
+    def meminfo(self, gib):
+        (self.root / "meminfo").write_text(f"MemAvailable: {gib * 1024 ** 2} kB\n")
 
     def tearDown(self):
         for child in self.children:
@@ -223,6 +232,24 @@ class RunnerTests(unittest.TestCase):
         self.assertTrue(self.record.exists())
         self.assertEqual(self.result(self.start(CHECK_ROOM="8 session"))[0], 2)
 
+    def test_a_run_without_check_room_still_asks(self):
+        self.fake("open(os.environ['RECORD'],'w').write('started')\n")
+        self.meminfo(16)  # 8 GiB for the build beside the 9 GiB floor does not fit
+        code, _, err = self.result(self.start(BUILD_LOCK_TIMEOUT="1", CHECK_ROOM_PAUSE="0.2"))
+        self.assertEqual(code, 75)
+        self.assertIn("17408 needed", err)
+        self.assertFalse(self.record.exists())
+        # A check script's own figure replaces the 8.
+        self.assertEqual(self.result(self.start(CHECK_ROOM_GIB="4"))[0], 0)
+        self.assertTrue(self.record.exists())
+        self.record.unlink()
+        # The run may take CHECK_TIMEOUT, rounded up to minutes: from 03:14 that reaches the reserved window.
+        code, _, err = self.result(self.start(CHECK_ROOM_GIB="4", HEAVY_ROOM_NOW="0314", CHECK_TIMEOUT="90",
+                                              CHECK_BUILD_TIMEOUT="60", BUILD_LOCK_TIMEOUT="1", CHECK_ROOM_PAUSE="0.2"))
+        self.assertEqual(code, 75)
+        self.assertIn("this run may take 2 minutes", err)
+        self.assertFalse(self.record.exists())
+
     def test_arriving_blocking_waiters_cannot_starve_the_runner(self):
         self.fake("open(os.environ['RECORD'],'w').write('started')\n")
         self.assertEqual(self.holder(0.5).stdout.readline(), "held\n")
@@ -358,6 +385,11 @@ class BuildFarmTest(unittest.TestCase):
     def test_no_command_starts_without_room(self):
         result = self.farm("builder", "--", "./check", "x")
         self.assertIn("room=8 daemon 30", result.stderr)
+        # Only a stated --room reaches run-check; otherwise the check's own figure stands.
+        (self.source / "check").write_text('#!/bin/sh\necho "arg=${CHECK_ROOM-own} lock=$BUILD_LOCK extra=${EXTRA-}"\n')
+        subprocess.run(["git", "commit", "-qam", "w"], cwd=self.source, env=self.env, check=True)
+        self.assertIn("arg=own", self.farm("builder", "--", "./check").stdout)
+        self.assertIn("arg=8 daemon 40", self.farm("--room", "8 daemon 40", "builder", "--", "./check").stdout)
         result = self.farm("--room", "10 session 90", "--env", "ROOM_EXIT=75", "builder", "--", "./check", "x")
         self.assertEqual(result.returncode, 75, result.stderr)
         self.assertIn("room=10 session 90", result.stderr)
