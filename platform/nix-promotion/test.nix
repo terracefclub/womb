@@ -207,6 +207,7 @@ in {
                 test -e /run/promotion-test-await-cleanup || exit 0
                 test "$(${pkgs.jq}/bin/jq -r .services.windmill.runtime /etc/terrace/promotion.json)" = nix || exit 0
                 query() { ${pkgs.util-linux}/bin/runuser -u postgres -- ${pkgs.postgresql_18}/bin/psql -XAtq -d terrace_windmill -c "$1"; }
+                query "UPDATE variable SET expires_at = now() WHERE path = 'f/synthetic/ending'"
                 for attempt in $(seq 120); do
                   left=$(query "SELECT (SELECT count(*) FROM v2_job_completed WHERE completed_at < now() - interval '7 days') + (SELECT count(*) FROM variable WHERE path = 'f/synthetic/ending')")
                   test "$left" != 0 || break

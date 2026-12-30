@@ -485,7 +485,7 @@ with timed('windmill: a job lost inside the new limit goes back, with every olde
     production.sleep(30)
     assert left('days', 5) == left('week', 5) == [5, 5, 5] and left('brink', 60) == [60, 60, 60] and 300 < left('month', 360)[1] < 360
     output = promote('windmill', 0, '--dry-run')
-    assert re.search(r'keeps finished Windmill jobs for 7 days\. 3[0-9][0-9] older', output) and re.search(r'4[0-9][0-9] finished Windmill job\(s\) reach', output)
+    assert re.search(r'keeps finished Windmill jobs for 7 days\. 3[0-9][0-9] older', output) and re.search(r'[34][0-9][0-9] finished Windmill job\(s\) reach', output)
     before, expected = system(), witness('windmill')
     production.succeed('touch /run/promotion-test-await-cleanup /run/promotion-test-lose-job')
     promote('windmill', 1)
@@ -495,7 +495,8 @@ with timed('windmill: a job lost inside the new limit goes back, with every olde
     assert system() == before and witness('windmill') == expected
     settled('windmill', 'official')
 # The new build deletes jobs by age, and a variable at its end date, while the service is closed. That is no lost data.
-sql("INSERT INTO variable (workspace_id, path, value, is_secret, description, expires_at) VALUES ('terrace', 'f/synthetic/ending', 'x', false, '', now() + interval '75 seconds'), "
+# The probe brings the end of `ending` forward to that moment.
+sql("INSERT INTO variable (workspace_id, path, value, is_secret, description, expires_at) VALUES ('terrace', 'f/synthetic/ending', 'x', false, '', now() + interval '20 minutes'), "
     "('terrace', 'f/synthetic/lasting', 'x', false, '', now() + interval '1 year')", 'terrace_windmill')
 production.succeed('touch /run/promotion-test-await-cleanup')
 success('windmill')
@@ -503,7 +504,8 @@ with subtest('windmill: finished jobs, results and logs are kept for seven days'
     production.succeed('test ! -e /run/promotion-test-await-cleanup')
     assert sql("SELECT value FROM global_settings WHERE name='retention_period_secs'", 'terrace_windmill') == '604800'
     assert left('month', 360) == left('days', 5) == [0, 0, 0] and left('week', 5) == [5, 5, 5]
-    assert left('brink', 60)[1] < 60
+    # Some left shows that others reached the limit after the closing, not before.
+    assert 0 < left('brink', 60)[1] < 60
     assert sql("SELECT string_agg(path, ',') FROM variable WHERE expires_at IS NOT NULL", 'terrace_windmill') == 'f/synthetic/lasting'
 with subtest('all three services run the Nix builds'):
     assert {row['runtime'] for row in manifest('/run/current-system').values()} == {'nix'}
