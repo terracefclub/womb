@@ -1,5 +1,9 @@
 # Optional native website host
 
+> **Note, 2026-12-30.** Staging re-pinned to website `dev` `c7c3162` (website PRs #47 and #48): the
+> packaged importer now refuses suspected credentials before writing content. Same Node and migration
+> list; production's pin is unchanged until it is promoted. Its predecessor's notes follow.
+
 > **Note, 2026-12-28.** Re-pinned to website `dev` `36a4651` (Node 24.24.0, the platform
 > nixpkgs `nodejs_24`; one new CMS migration, `20261224_150132_menus`). The pins name the
 > archives its `dev` CI run built. A rollback to a release built with Node 24.22.3 must pass
@@ -31,7 +35,7 @@ remain disabled in actual host profiles; CDN activation remains separate.
 ## Accepted inputs
 
 `platform/website-release.json` (staging; production has its own copy, [website environments](website-environments.md)) pins the exact secret-free Linux x86-64 glibc
-archives from TFC source `36a4651fcdc387d8503511070a067282a37de841` (website `dev`,
+archives from TFC source `c7c3162fd89ac649a617785673d776e7e42e80c1` (website `dev`,
 [Node 24.24.0](https://github.com/terracefclub/tfc-website/pull/46)).
 `website-release.nix` checks the raw archive SHA256, source/runtime manifest and
 every packaged file hash before producing immutable Nix packages. The archive hash
@@ -67,8 +71,8 @@ Preserve the archive hashes alongside the test evidence.
 
 Import `platform/website.nix` or `nixosModules.website`. A reviewed host can
 construct `release = import ./platform/website-release.nix { inherit pkgs;
-webArchive = "/protected/releases/terrace-web-36a4651fcdc387d8503511070a067282a37de841-linux-x64-gnu.tar.gz";
-cmsArchive = "/protected/releases/terrace-cms-36a4651fcdc387d8503511070a067282a37de841-linux-x64-gnu.tar.gz"; };`
+webArchive = "/protected/releases/terrace-web-c7c3162fd89ac649a617785673d776e7e42e80c1-linux-x64-gnu.tar.gz";
+cmsArchive = "/protected/releases/terrace-cms-c7c3162fd89ac649a617785673d776e7e42e80c1-linux-x64-gnu.tar.gz"; };`
 and set `terrace.website.webPackage = release.web`, `cmsPackage = release.cms`,
 `revision = release.revision` and `enable = true`. This is an integration
 example, not an enabled host configuration.
@@ -211,6 +215,9 @@ them as the CMS account:
 ```sh
 terrace-cms-tool roster-invite|wp-import ARGS...
 ```
+
+`wp-import` refuses a plan in which it suspects a credential, before writing anything; a false alarm is
+accepted by its ID with `--accept-findings ID,ID` on each stage (website `docs/wordpress-import.md`).
 
 It starts a transient systemd unit whose properties are generated from the same
 attribute set as the CMS units (account, hardening, memory and CPU limits, log
@@ -455,8 +462,8 @@ On the x86-64 Linux builder, under the shared queue:
 
 ```sh
 BUILD_LOCK=/path/to/shared-heavy.lock platform/website-check \
-  /protected/releases/terrace-web-36a4651fcdc387d8503511070a067282a37de841-linux-x64-gnu.tar.gz \
-  /protected/releases/terrace-cms-36a4651fcdc387d8503511070a067282a37de841-linux-x64-gnu.tar.gz
+  /protected/releases/terrace-web-c7c3162fd89ac649a617785673d776e7e42e80c1-linux-x64-gnu.tar.gz \
+  /protected/releases/terrace-cms-c7c3162fd89ac649a617785673d776e7e42e80c1-linux-x64-gnu.tar.gz
 ```
 
 This separate check accepts local hash-pinned artifacts so ordinary flake

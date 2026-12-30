@@ -40,8 +40,8 @@ dot and hyphen:
 install -d -m 0700 /absolute/private/terrace-rehearsals
 direnv exec . env BUILD_LOCK=/absolute/shared-heavy.lock ./platform/full-rehearsal run \
   --output /absolute/private/terrace-rehearsals \
-  --webArchive /protected/releases/terrace-web-36a4651fcdc387d8503511070a067282a37de841-linux-x64-gnu.tar.gz \
-  --cmsArchive /protected/releases/terrace-cms-36a4651fcdc387d8503511070a067282a37de841-linux-x64-gnu.tar.gz \
+  --webArchive /protected/releases/terrace-web-c7c3162fd89ac649a617785673d776e7e42e80c1-linux-x64-gnu.tar.gz \
+  --cmsArchive /protected/releases/terrace-cms-c7c3162fd89ac649a617785673d776e7e42e80c1-linux-x64-gnu.tar.gz \
   --tfcSource /path/to/reviewed/tfc-checkout
 ```
 
@@ -405,13 +405,13 @@ builder, run the [launcher preflight](#run-from-a-clean-checkout) first. Use a
 clean Womb checkout and substitute the retained absolute paths as needed.
 
 ```sh
-install -d -m 0700 $HOME/work/terrace-rehearsal/full-36a4651
+install -d -m 0700 $HOME/work/terrace-rehearsal/full-c7c3162
 direnv exec . env BUILD_LOCK=$HOME/.falcon-heavy.lock \
   ./platform/full-rehearsal run --all-services \
-  --output $HOME/work/terrace-rehearsal/full-36a4651 \
-  --webArchive $HOME/terrace-work/website-bundle-36a4651-output/terrace-web-36a4651fcdc387d8503511070a067282a37de841-linux-x64-gnu.tar.gz \
-  --cmsArchive $HOME/terrace-work/website-bundle-36a4651-output/terrace-cms-36a4651fcdc387d8503511070a067282a37de841-linux-x64-gnu.tar.gz \
-  --tfcSource $HOME/terrace-work/website-bundle-36a4651
+  --output $HOME/work/terrace-rehearsal/full-c7c3162 \
+  --webArchive $HOME/terrace-work/website-bundle-c7c3162-output/terrace-web-c7c3162fd89ac649a617785673d776e7e42e80c1-linux-x64-gnu.tar.gz \
+  --cmsArchive $HOME/terrace-work/website-bundle-c7c3162-output/terrace-cms-c7c3162fd89ac649a617785673d776e7e42e80c1-linux-x64-gnu.tar.gz \
+  --tfcSource $HOME/terrace-work/website-bundle-c7c3162
 ```
 
 Successful `run` stops all owned compute and preserves its disks, encrypted
@@ -420,7 +420,7 @@ completed synthetic purge removes that run's retained payloads:
 
 ```sh
 direnv exec . ./platform/full-rehearsal purge \
-  $HOME/work/terrace-rehearsal/full-36a4651/run-REPLACE_WITH_RECEIPT_RUN_ID \
+  $HOME/work/terrace-rehearsal/full-c7c3162/run-REPLACE_WITH_RECEIPT_RUN_ID \
   --synthetic-only --yes
 ```
 
