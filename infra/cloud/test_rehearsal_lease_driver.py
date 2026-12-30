@@ -741,6 +741,51 @@ class FailureAtEveryStep(Harness):
         self.assertIn("deadline", json.loads((self.R / "driver/receipts/1.6b.json").read_text())["error"])
 
 
+class Memory(Harness):
+    """The driver's own steps fail early when others leave this user too little memory (user_memory)."""
+
+    def short_after(self, label, message="this user's memory on the builder is short; the largest is PID 9 (hog). Nothing was stopped."):
+        cfg = self.config()
+        digest = self.plan(cfg)
+        self.tools.calls.clear()
+        d = driver.Driver(cfg, self.tools, out=self.out, err=self.err, now=lambda: FIXED, sleep=lambda _: None)
+        d.memory = driver.user_memory.Watch(1, [], interval=0, sleep=lambda _: None,
+                                            probe=lambda *_: message if label in self.labels() else None)
+        self.assertEqual(d.run(digest), driver.EXIT_STEP_FAILED)
+
+    def error(self, step):
+        return json.loads((self.R / f"driver/receipts/{step}.json").read_text())["error"]
+
+    def test_a_shortage_before_a_step_stops_it_and_tears_down_once(self):
+        self.short_after("1.5d")
+        self.assertNotIn("1.6a", self.labels())
+        self.assertIn("PID 9 (hog)", self.error("1.6a"))
+        self.assert_teardown_complete()
+
+    def test_a_shortage_during_a_step_stops_its_child(self):
+        self.tools.real["1.6b"] = [sys.executable, "-c", "import time; time.sleep(60)"]
+        started = time.monotonic()
+        self.short_after("1.6b")
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertIn("PID 9 (hog). The step was stopped; no other process was.", self.error("1.6b"))
+        self.assert_teardown_complete()
+
+    def test_a_bounded_writer_unit_is_not_cut_short(self):
+        unit = next(step for step in driver.run_steps(self.config()) if step.unit)
+        self.tools.real[unit.id] = [sys.executable, "-c", "import time; time.sleep(1)"]
+        seen = []
+        original = self.tools.run
+
+        def run(argv, timeout, **options):
+            if options["label"] == unit.id:
+                seen.append(options["interrupted"]())
+            return original(argv, timeout, **options)
+        self.tools.run = run
+        self.drive()
+        self.assertEqual(seen, [False])
+        self.assertIsNone(self.driver.short_of_memory)
+
+
 class Interrupts(Harness):
     def interrupt(self, label, sig=signal.SIGTERM):
         self.tools.signal_at[label] = sig

@@ -221,6 +221,15 @@ def require_memory(run):
     install.require(short is None, short)
 
 
+def out_of_memory(facts):
+    """Stop the installation as a signal does, so its own clean-up runs; `main` reports the reason."""
+    def stop_run(message):
+        facts["memory"] = message
+        print(message, file=sys.stderr, flush=True)
+        os.kill(os.getpid(), signal.SIGTERM)
+    return stop_run
+
+
 def exercise(args, run, evidence, facts):
     stage = Stage(facts)
     stage("prepare-build")
@@ -267,55 +276,57 @@ def exercise(args, run, evidence, facts):
                           extra=["-device", "virtio-balloon-pci,free-page-reporting=on"]) as process, \
                 patch.object(install, "bootstrap_authority", side_effect=lambda *_a: (stock_binding, public, options, ssh)), \
                 patch.object(install, "remaining", side_effect=lambda _d, _b, limit: limit):
-            stage("proof")
-            public = native.await_proof(process, 300, nonce, ["-p", str(args.port), "-o", "HostKeyAlias=" + ALIAS],
-                                        context=CONTEXT)
-            native.private_text(run / f"{PREFIX}-bootstrap-known-hosts", f"{ALIAS} ssh-ed25519 {public}\n")
-            stage("stock")
-            native.await_fact(process, 300, lambda: stock_kexec.stock_boot(ssh, public, run))
-            stage("dispatch")
-            try:
-                stock_kexec.dispatch(run, PHASE, ROLE, args.archive, args.archive_sha256)
-            except install.Rejected:
-                # The live SSH session can end during the kernel switch.
-                if not (run / f"{PREFIX}-kexec-dispatched.json").is_file():
-                    raise
-            stage("ram")
-            stock_kexec.verify_ram(run, PHASE, ROLE)
-            ready, _ = install.read_json(run / f"{PREFIX}-ram-ready.json")
-            facts["ramWaitSeconds"] = ready["waitSeconds"]
-            bound = (binding, public, options, ssh)
-            with patch.object(install, "authority", return_value=bound), \
-                    patch.object(install, "reviewed_probe_mode", return_value=False), \
-                    patch.object(install, "reviewed_bootstrap", return_value=(native.FIXTURE_RUN, "0" * 64)):
-                stage("disk-receipt")
-                _, _, disk, _ = stock_kexec.inspect_ram_target(run, PHASE, ROLE, args.disk_gb)
-                install.require(disk["device"] == native.FIXTURE_DISK, "the receipt names another disk")
-                stage("plan")
-                approved = plan.record_plan(run, PHASE, ROLE, install_out, run / steps.STAGE,
-                                            run / steps.STORE / "hosts" / ROLE / "ssh_host_ed25519_key.pub")
-                facts["planSha256"] = approved
-                stage("install")
-                require_memory(run)
-                copy = install.copy_store
-
-                def loopback_copy(copy_binding, copy_options, seconds, paths, *, target=False):
-                    return copy({**copy_binding, "ipv4": "127.0.0.1"}, copy_options, seconds, paths, target=target)
-
-                start = time.monotonic()
-                with patch.object(install, "copy_store", side_effect=loopback_copy):
-                    try:
-                        install.install(run, PHASE, ROLE, approved, None, large=bool(args.device))
-                    except install.InstallFailed as failure:
-                        facts["installFailure"] = {"label": failure.label, "line": failure.line, "status": failure.status}
+            # The host steps watch for themselves; the installation before them is watched from here.
+            with user_memory.guard(user_memory.Watch(os.getpid(), {str(run), str(run.resolve())}), out_of_memory(facts)):
+                stage("proof")
+                public = native.await_proof(process, 300, nonce, ["-p", str(args.port), "-o", "HostKeyAlias=" + ALIAS],
+                                            context=CONTEXT)
+                native.private_text(run / f"{PREFIX}-bootstrap-known-hosts", f"{ALIAS} ssh-ed25519 {public}\n")
+                stage("stock")
+                native.await_fact(process, 300, lambda: stock_kexec.stock_boot(ssh, public, run))
+                stage("dispatch")
+                try:
+                    stock_kexec.dispatch(run, PHASE, ROLE, args.archive, args.archive_sha256)
+                except install.Rejected:
+                    # The live SSH session can end during the kernel switch.
+                    if not (run / f"{PREFIX}-kexec-dispatched.json").is_file():
                         raise
-                facts["installSeconds"] = round(time.monotonic() - start)
-            installed, _ = install.read_json(run / f"{PREFIX}-installed.json")
-            install.require(installed["system"] == outputs["system"], "installed receipt names another system")
-            # The installed key copy is not needed any more: the host has it, the store keeps the public half.
-            steps.remove_file(run / f"{PREFIX}-installed-ed25519")
-            stage("installed-boot")
-            boot_installed(args, run, process, qmp, facts)
+                stage("ram")
+                stock_kexec.verify_ram(run, PHASE, ROLE)
+                ready, _ = install.read_json(run / f"{PREFIX}-ram-ready.json")
+                facts["ramWaitSeconds"] = ready["waitSeconds"]
+                bound = (binding, public, options, ssh)
+                with patch.object(install, "authority", return_value=bound), \
+                        patch.object(install, "reviewed_probe_mode", return_value=False), \
+                        patch.object(install, "reviewed_bootstrap", return_value=(native.FIXTURE_RUN, "0" * 64)):
+                    stage("disk-receipt")
+                    _, _, disk, _ = stock_kexec.inspect_ram_target(run, PHASE, ROLE, args.disk_gb)
+                    install.require(disk["device"] == native.FIXTURE_DISK, "the receipt names another disk")
+                    stage("plan")
+                    approved = plan.record_plan(run, PHASE, ROLE, install_out, run / steps.STAGE,
+                                                run / steps.STORE / "hosts" / ROLE / "ssh_host_ed25519_key.pub")
+                    facts["planSha256"] = approved
+                    stage("install")
+                    require_memory(run)
+                    copy = install.copy_store
+
+                    def loopback_copy(copy_binding, copy_options, seconds, paths, *, target=False):
+                        return copy({**copy_binding, "ipv4": "127.0.0.1"}, copy_options, seconds, paths, target=target)
+
+                    start = time.monotonic()
+                    with patch.object(install, "copy_store", side_effect=loopback_copy):
+                        try:
+                            install.install(run, PHASE, ROLE, approved, None, large=bool(args.device))
+                        except install.InstallFailed as failure:
+                            facts["installFailure"] = {"label": failure.label, "line": failure.line, "status": failure.status}
+                            raise
+                    facts["installSeconds"] = round(time.monotonic() - start)
+                installed, _ = install.read_json(run / f"{PREFIX}-installed.json")
+                install.require(installed["system"] == outputs["system"], "installed receipt names another system")
+                # The installed key copy is not needed any more: the host has it, the store keeps the public half.
+                steps.remove_file(run / f"{PREFIX}-installed-ed25519")
+                stage("installed-boot")
+                boot_installed(args, run, process, qmp, facts)
             # From here on the guest is as far away as a rented server; its installation was not, to save time.
             distance.round_trip = args.round_trip_ms / 1000
             stage("host-steps")
@@ -382,7 +393,7 @@ def main():
         finally:
             facts["baseUnchanged"] = native.base_digest(args.base) == native.BASE_SHA512
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, InterruptedError) as error:
-        facts["error"] = str(error) if isinstance(error, install.Rejected) else type(error).__name__
+        facts["error"] = facts.get("memory") or (str(error) if isinstance(error, install.Rejected) else type(error).__name__)
     finally:
         facts["guestOff"] = facts.get("qemuOff")
         with open(args.evidence / "fixture.json", "w") as stream:

@@ -158,8 +158,22 @@ load. The builds went through `heavy-room` and the memory watch below ran. The d
 The host steps (`check`, `run` and a lease alike) therefore keep looking, before each step and, while they wait on a command,
 a browser or a reboot, about every 15 seconds (`infra/nixos/user_memory.py`, reading only). When this user's processes wait
 for memory or its limit is all but reached, twice in a row, and processes that are not the run's hold 2 GiB or more, the step
-fails and names the largest of them: PID, program name and memory, not its arguments. Nothing is stopped. The virtual-machine run also looks before it starts its guest and before it
-installs; the installation itself, and a lease's steps before the host steps, are not watched.
+fails and names the largest of them: PID, program name and memory, not its arguments. No other process is stopped. A process that launched the run counts like any other. The virtual-machine run also looks
+before it starts its guest and keeps looking while it installs, and the lease driver looks before every step up to the
+host steps and while one runs, stopping that step's own command (not the bounded writer units, which run outside this
+user's limit). `platform/full-rehearsal` and the migration rehearsal watch the same way while their builds run; their
+guests run in `system.slice`, so there the watch reads the machine's own free memory and pressure instead.
+
+To see it work in a real shortage without filling anyone's memory:
+
+```sh
+python3 -B infra/nixos/user_memory_proof.py
+```
+
+It takes 2.9 GiB inside a transient unit limited to 3 GiB. On 2026-12-30 it named the holder before a step after 15 s,
+stopped waiting work after 30 s, named a holder that had launched the run, and was quiet afterwards. That shortage was
+the limit being reached; the pressure reading and the machine-wide form are covered by
+`infra/nixos/test_user_memory.py` only.
 
 In the run of 2026-12-29 the watch raised no alarm. Sampled every 15 seconds while the host steps ran, this user's processes held at most 8.4 of 12 GiB, the
 wait for memory (one-minute average) peaked at 4 percent against a threshold of 20, and processes outside the run held 0.3 GiB against 2 GiB. This user's other processes were nearly idle, so
