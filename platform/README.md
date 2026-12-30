@@ -151,13 +151,19 @@ that runs after the build; the full rehearsal uses it for its driver.
 the shared builder has that room and time; each look happens right after the lock is
 taken, and between looks other checks get it. `BUILD_LOCK_TIMEOUT` bounds the whole wait.
 
+Every `run-check` asks: without `CHECK_ROOM` it asks for `CHECK_ROOM_GIB` (each check script sets its own, from the
+memory of the guests it starts, not from a measured peak; 8 otherwise) held by the Nix builds for `CHECK_TIMEOUT`, so
+a run that could still be going at 03:15 UTC waits. The rehearsal drivers' guests ask as `system` once they hold the
+lock (`full-rehearsal` 16 GiB, 24 with `--all-services`; the migration rehearsal 17), and the pair stage's builds, the
+two stock-image fixtures and the separate off-site host of the migration rehearsal ask too.
+The drivers' guests wait at most their queue time (20 to 60 minutes), shorter than the nightly window: start long runs
+well clear of 03:15 UTC.
+
 Builds outside `run-check` ask too: `tools/build-farm` waits before it runs its command, and
 `heavy-room NEED_GIB daemon|session|system MINUTES -- COMMAND...` wraps one command in the lock and
 the check (the rented-server demonstration's and the lease's tool builds, the migration
 pre-warm). `tools/website-sandbox up` and the two scan scripts refuse when there is no room,
-except on a GitHub runner. Not covered: a `check` script or rehearsal driver run without
-`CHECK_ROOM`, the builds in `infra/cloud/rehearsal_pair_stage.py` and
-`infra/nixos/test_stock_kexec_native.py`, and `nix` typed by hand.
+except on a GitHub runner. Not covered: `nix` typed by hand.
 
 The lock descriptor is not inherited by the build. Cancellation returns 130/143,
 wall timeout 124, queue timeout 75 and invalid inputs/uncertain cleanup 2. A child
