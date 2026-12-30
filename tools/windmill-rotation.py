@@ -105,11 +105,17 @@ class Windmill:
         variable = self.call("GET", f"variables/get/{path}?decrypt_secret=false")
         if not variable.get("is_secret"):
             raise Failed(f"{path} is not marked secret; mark it secret in Windmill first, or Git sync could publish it")
-        self.call("POST", f"variables/update/{path}", {"value": value})
+        try:
+            self.call("POST", f"variables/update/{path}", {"value": value})
+        except Failed as error:
+            raise Failed(f"{error}. {path} may or may not have changed: run this command again") from None
 
     def repositories(self):
-        settings = self.call("GET", "workspaces/get_settings")
-        return (settings.get("git_sync") or {}).get("repositories") or []
+        """Each Git sync destination with the types it publishes; an empty list of its own means the shared one."""
+        sync = self.call("GET", "workspaces/get_settings").get("git_sync") or {}
+        return [(r["git_repo_resource_path"],
+                 (r.get("settings") or {}).get("include_type") or sync.get("include_type") or [])
+                for r in sync.get("repositories") or []]
 
     def key_is_public(self):
         key = self.call("GET", "workspaces/encryption_key")["key"]
@@ -117,13 +123,18 @@ class Windmill:
 
 
 def fingerprint(value, salt):
-    return hashlib.scrypt(value.encode(), salt=salt, n=2**14, r=8, p=1).hex()
+    return hashlib.pbkdf2_hmac("sha256", value.encode(), salt, 600_000).hex()
 
 
 def gitlab_token(value):
-    token = urllib.parse.urlsplit(value).password if "://" in value else value
-    if not token:
-        raise Failed(f"{GITLAB_VAR} holds no token in its address")
+    """The token in the stored address. Anything but a gitlab.com access token is left for a person."""
+    try:
+        address = urllib.parse.urlsplit(value)
+        host, token = address.hostname, address.password
+    except ValueError:
+        host = token = None
+    if host != "gitlab.com" or not (token or "").startswith("glpat-"):
+        raise Failed(f"{GITLAB_VAR} is not a gitlab.com access token (host: {host}); revoke it by hand where it came from")
     return token
 
 
@@ -135,8 +146,10 @@ def gitlab_self(token, method="GET"):
 
 
 def google_key(value):
+    """Plain JSON, or the base64 form that Google's API (and so the old Pulumi program) hands out."""
     try:
-        key = json.loads(value)
+        text = value if value.lstrip().startswith("{") else base64.b64decode(value.strip(), validate=True).decode()
+        key = json.loads(text)
         if key["type"] != "service_account" or not all(key[name] for name in ("client_email", "private_key", "private_key_id")):
             raise ValueError
     except (ValueError, KeyError, TypeError):
@@ -190,13 +203,15 @@ def status_report(windmill):
     public = windmill.key_is_public()
     print("workspace key:", "STILL THE PUBLIC ONE" if public else "replaced")
     repositories = windmill.repositories()
-    for repository in repositories:
-        types = (repository.get("settings") or {}).get("include_type") or []
-        print("git sync:", repository.get("git_repo_resource_path"), "(publishes the key)" if "key" in types else "")
+    for path, types in repositories:
+        print("git sync:", path, "(publishes the key)" if "key" in types else "")
     if not repositories:
         print("git sync: off")
-    key = google_key(windmill.value(GOOGLE_VAR))
+    stored = windmill.value(GOOGLE_VAR)
+    key = google_key(stored)
     print(f"Google service account: {key['client_email']}, key id {key['private_key_id']}")
+    if not stored.lstrip().startswith("{"):
+        print(f"note: {GOOGLE_VAR} is base64, which the spreadsheet script cannot read; set-google-key stores plain JSON")
     print("secret variables (look for any this runbook does not name):")
     for variable in windmill.call("GET", "variables/list"):
         if variable.get("is_secret"):
@@ -221,8 +236,7 @@ def snapshot(windmill, target):
 
 def retire_git_sync(windmill):
     token = gitlab_token(windmill.value(GITLAB_VAR))
-    for repository in windmill.repositories():
-        path = repository["git_repo_resource_path"]
+    for path, _ in windmill.repositories():
         windmill.call("DELETE", "workspaces/delete_git_sync_repository", {"git_repo_resource_path": path})
         print("removed git sync to", path)
     status, _ = gitlab_self(token)
@@ -275,8 +289,7 @@ def check_webhook(windmill):
     if trigger.get("authentication_method") in (None, "none"):
         raise Failed("the webhook asks for no secret")
     header = windmill.call("GET", f"resources/get_value/{DOCUMENSO_VAR}")["api_key_header"]
-    prefix = f"{WORKSPACE}/" if trigger.get("workspaced_route") else ""
-    url = f"{WINDMILL}/api/r/{prefix}{trigger['route_path']}"
+    url = f"{WINDMILL}/api/r/{WORKSPACE}/{trigger['route_path']}"  # hosted Windmill always adds the workspace
     status, _ = request("POST", url, {header: "wrong-" + secrets.token_hex(8)}, body={})
     if status != 401:
         raise Failed(f"a wrong webhook secret got HTTP {status}, not 401")
@@ -309,7 +322,7 @@ def verify(windmill, source):
 
     check("Windmill can still read every secret", readable)
     check("git sync does not publish the key", lambda: require(
-        all("key" not in ((r.get("settings") or {}).get("include_type") or []) for r in windmill.repositories()),
+        all("key" not in types for _, types in windmill.repositories()),
         "the key is still in the synced types"))
 
     for path in (GOOGLE_VAR, SMTP_VAR, DOCUMENSO_VAR):  # a revoked GitLab token may stay; it is checked below

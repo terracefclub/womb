@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """tools/windmill-rotation.py against one made-up server standing in for Windmill, GitLab and Google."""
+import base64
 import contextlib
 import hashlib
 import importlib.util
@@ -38,17 +39,18 @@ class State:
         self.writes = []
         self.variables = {
             rotation.GOOGLE_VAR: google("old-id", pem),
-            rotation.GITLAB_VAR: "https://oauth2:old-gitlab-token@gitlab.example/x.git",
+            rotation.GITLAB_VAR: "https://oauth2:glpat-old-synthetic@gitlab.com/x.git",
             rotation.SMTP_VAR: json.dumps({"user": "a@example.org", "password": "old-mail-password"}),
             rotation.DOCUMENSO_VAR: "old-webhook-secret",
             rotation.SHEET_VAR: "sheet-1",
         }
         self.plain = {rotation.SHEET_VAR}
-        self.tokens = {"old-gitlab-token": "2026-02-09T00:00:00Z"}
+        self.tokens = {"glpat-old-synthetic": "2026-02-09T00:00:00Z"}
         self.google_ids = {"old-id"}
         self.repositories = [{"git_repo_resource_path": "$res:f/Membership/gitlab",
                               "settings": {"include_type": ["script", "key"]}}]
         self.authentication = "api_key"
+        self.shared_types = []
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -74,7 +76,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "workspaces/encryption_key":
                 return self.reply(200, {"key": state.key})
             if path == "workspaces/get_settings":
-                return self.reply(200, {"git_sync": {"repositories": state.repositories}})
+                return self.reply(200, {"git_sync": {"repositories": state.repositories,
+                                                "include_type": state.shared_types}})
             if path == "workspaces/delete_git_sync_repository":
                 state.repositories = []
                 return self.reply(200, {})
@@ -109,7 +112,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, {"spreadsheetId": "sheet-1"})
         if path.startswith("/certs/"):
             return self.reply(200, {key: "certificate" for key in state.google_ids})
-        if path == "/api/r/hook":
+        if path == f"/api/r/{rotation.WORKSPACE}/hook":
             return self.reply(401 if self.headers["X-Secret"] != state.variables[rotation.DOCUMENSO_VAR] else 200)
         return self.reply(404)
 
@@ -148,7 +151,7 @@ class RotationTest(unittest.TestCase):
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             code = rotation.main(list(argv))
         text = output.getvalue()
-        secrets = [LEAKED, "admin-token", "old-gitlab-token", "old-mail-password", "old-webhook-secret", "PRIVATE KEY",
+        secrets = [LEAKED, "admin-token", "glpat-old-synthetic", "old-mail-password", "old-webhook-secret", "PRIVATE KEY",
                    "synthetic-access", "new-mail-password", *self.state.variables.values()]
         for secret in secrets:
             if secret != "sheet-1":
@@ -199,6 +202,30 @@ class RotationTest(unittest.TestCase):
         self.assertEqual(passed, ["PASS Windmill can still read every secret",
                                   "PASS the mail server accepts the stored password"])
         self.assertEqual(self.state.writes, [])
+
+    def test_reads_a_base64_google_key_and_stores_plain_json(self):
+        stored = self.state.variables[rotation.GOOGLE_VAR]
+        self.state.variables[rotation.GOOGLE_VAR] = base64.b64encode(stored.encode()).decode()
+        code, text = self.run_tool("status")
+        self.assertEqual(code, 0, text)
+        self.assertIn("is base64", text)
+        new = self.directory / "new.json"
+        new.write_text(google("new-id", self.new_pem))
+        self.assertEqual(self.run_tool("set-google-key", str(new))[0], 0)
+        self.assertEqual(self.state.variables[rotation.GOOGLE_VAR], new.read_text())
+
+    def test_leaves_other_hosts_and_token_kinds_alone(self):
+        for address in ("https://oauth2:glpat-x@github.example/x.git", "https://u:deploy-token@gitlab.com/x.git"):
+            self.state.variables[rotation.GITLAB_VAR] = address
+            code, text = self.run_tool("retire-git-sync")
+            self.assertEqual(code, 1)
+            self.assertIn("by hand", text)
+            self.assertTrue(self.state.repositories)
+
+    def test_a_shared_type_list_still_counts(self):
+        self.state.repositories[0]["settings"] = {"include_type": []}
+        self.state.shared_types = ["key"]
+        self.assertIn("publishes the key", self.run_tool("status")[1])
 
     def test_refuses_to_write_a_variable_that_is_not_secret(self):
         self.state.plain.add(rotation.DOCUMENSO_VAR)
