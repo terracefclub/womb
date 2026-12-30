@@ -3,7 +3,7 @@ description: ''
 value:
   modules:
     - id: a
-      summary: Read the signed membership choices
+      summary: Read the signer and their choices
       value:
         type: rawscript
         content: '!inline read_signed_choices.inline_script.py'
@@ -11,15 +11,6 @@ value:
           envelope_id:
             type: javascript
             expr: flow_input.envelope_id
-          recipient_id:
-            type: javascript
-            expr: flow_input.recipient_id
-          name:
-            type: javascript
-            expr: flow_input.name
-          email:
-            type: javascript
-            expr: flow_input.email
           documenso_url:
             type: static
             value: $var:f/Membership/documenso_url

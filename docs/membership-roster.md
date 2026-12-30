@@ -18,17 +18,17 @@ The marker records a committed operation. Subsequent manual row edits or deletio
 
 `f/Membership/documenso_document_completed` in this repository runs these steps:
 
-1. **Preprocessor.** Accepts a `DOCUMENT_COMPLETED` webhook as Documenso 2.21.1 sends it and finds the one recipient with the role Signer. A document with no signer, or with two, is refused: a club officer who countersigns needs another role, such as Approver.
-2. **Read the signed choices.** The webhook has no field values, so this step reads the document from Documenso's API. The signer needs one dropdown with exactly the options `standard`, `rca`, `abroad`, `sophomore`, and one with exactly `1`, `2`.
+1. **Preprocessor.** Accepts a `DOCUMENT_COMPLETED` webhook as Documenso 2.21.1 sends it and takes only the document's ID from it.
+2. **Read the signer and their choices.** The webhook has no field values, so this step reads the document from Documenso's API. There must be exactly one recipient with the role Signer; a club officer who countersigns needs another role, such as Approver. The signer needs one dropdown with exactly the options `standard`, `rca`, `abroad`, `sophomore`, and one with exactly `1`, `2`.
 3. **Google Sheets.** Still the original append step, which can add the same person twice when a delivery is repeated. The replay-safe script above is not connected.
 4. **Payment email.** Unfinished, and skipped with `skip_if`. Before, only an `expr` that Windmill ignores marked it as off.
 
 The API step needs the variables `f/Membership/documenso_url` and, as a secret, `f/Membership/documenso_api_token`. **This flow is not deployed:** nothing loads it into Terrace's Windmill, whose worker may only reach its own host, and the hosted workspace still has its own version.
 
-This check runs the flow and its HTTP trigger in the Nix-built Windmill, with stand-ins for Documenso and Sheets. Run it from a clean checkout on the Linux builder:
+This check runs the flow and its HTTP trigger in the Nix-built Windmill, with stand-ins for Documenso and Sheets. CI does not run it. From a clean checkout on the Linux builder:
 
 ```sh
-platform/run-check --impure --file platform/windmill-membership-check.nix
+BUILD_LOCK=/absolute/shared/build.lock platform/run-check --impure --file platform/windmill-membership-check.nix
 ```
 
 ## Reproduce the contract tests

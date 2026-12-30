@@ -30,10 +30,10 @@ class Documenso(BaseHTTPRequestHandler):
     def do_GET(self):
         allowed = self.headers["Authorization"] == f"Bearer {TOKEN}"
         found = self.path == f"/api/v2/envelope/{ENVELOPE['id']}"
+        self.server.paths.append(self.path)
         self.send_response(self.server.redirect or (200 if allowed and found else 401))
         self.send_header("Location", "/elsewhere")
         self.end_headers()
-        self.server.paths.append(self.path)
         if allowed and found:
             self.wfile.write(json.dumps(self.server.envelope).encode())
 
@@ -57,24 +57,32 @@ class WebhookTests(unittest.TestCase):
                             documenso_token=token)
 
     def test_signed_document_becomes_the_member_that_signed_it(self):
-        self.assertEqual(self.signed(), {"envelope_id": ENVELOPE["id"], "recipient_id": 51,
-                                         "name": MEMBER["name"], "email": MEMBER["email"]})
+        self.assertEqual(self.signed(), {"envelope_id": ENVELOPE["id"]})
         self.assertEqual(self.member(), MEMBER)
 
-    def test_other_events_and_unclear_signers_are_refused(self):
-        signer = self.webhook["payload"]["recipients"][1]
+    def test_identity_comes_from_documenso_and_not_from_the_webhook(self):
+        for person in self.webhook["payload"]["recipients"] + self.webhook["payload"]["Recipient"]:
+            person.update(name="Someone Else", email="else@example.invalid")
+        self.assertEqual(self.member(), MEMBER)
+
+    def test_other_events_are_refused(self):
         for change in (
             lambda: self.webhook.update(event="DOCUMENT_SIGNED"),
             lambda: self.webhook["payload"].update(status="PENDING"),
             lambda: self.webhook.update(payload=copy.deepcopy(WEBHOOK)),
-            lambda: self.webhook["payload"].update(recipients=[]),
-            lambda: self.webhook["payload"].update(recipients=[signer, signer]),
-            lambda: self.webhook["payload"].update(recipients=[{**signer, "signingStatus": "NOT_SIGNED"}]),
         ):
             self.webhook = copy.deepcopy(WEBHOOK)
             change()
             with self.assertRaises(ValueError) as error:
                 self.signed()
+            self.assertNotIn("example.invalid", str(error.exception))
+
+    def test_missing_second_or_unsigned_signer_is_refused(self):
+        viewer, signer = ENVELOPE["recipients"]
+        for people in ([], [viewer], [signer, signer], [{**signer, "signingStatus": "NOT_SIGNED"}]):
+            self.server.envelope["recipients"] = people
+            with self.assertRaisesRegex(ValueError, "exactly one signer") as error:
+                self.member()
             self.assertNotIn("example.invalid", str(error.exception))
 
     def test_missing_ambiguous_or_unknown_choices_are_refused(self):
@@ -105,7 +113,8 @@ class WebhookTests(unittest.TestCase):
     def test_token_is_never_sent_to_a_changed_path_or_over_plain_http(self):
         signed = self.signed()
         for change in ({"envelope_id": "../team"}, {"documenso_url": "http://documents.example.invalid"},
-                       {"documenso_url": "http://127.0.0.1.example.invalid"}):
+                       {"documenso_url": "http://127.0.0.1.example.invalid"},
+                       {"documenso_url": "http://127.0.0.1:80@example.invalid"}):
             values = {**signed, "documenso_url": f"http://127.0.0.1:{self.server.server_port}",
                       "documenso_token": TOKEN, **change}
             with self.subTest(change=change), self.assertRaises(ValueError):
