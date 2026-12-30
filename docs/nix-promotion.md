@@ -161,16 +161,17 @@ The service was closed from before the snapshot, so nothing a person wrote is lo
 
 ### What the services delete by themselves
 
-Windmill deletes finished jobs by age every ten seconds, and it does so before the
+Windmill deletes finished jobs by age about every ten seconds, also before the
 comparison in step 7. So that comparison leaves out jobs that could reach the limit
 before `deadlineMinutes` passes. The limit is the shorter of the current one and the
 new system's `terrace.windmill.jobRetentionDays`. If the new one is shorter, the dry
 run says how many finished jobs the move deletes. A newer job that is missing or
 changed still sends the service back. After a rollback every job is compared, also
 the expiring ones, because Windmill has not touched the restored database. Variables
-with an end date are not compared.
+with an end date are treated the same way.
 
 A loss among the jobs that are left out is therefore not noticed during a promotion.
+The dry run says how many there are.
 Documenso and Vaultwarden delete nothing that is compared: Documenso's own cleanup
 removes sign-in handoffs and rate limits, and Vaultwarden's trash is never emptied by itself here.
 Documenso can seal a document that was fully signed but not yet sealed at the

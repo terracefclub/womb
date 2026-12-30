@@ -440,6 +440,21 @@ class PromotionTest(unittest.TestCase):
         self.assertIn('stored data changed: expiringJobs', self.text.getvalue())
         self.assertFalse(self.is_open())
 
+    def test_journal_of_an_earlier_version_can_go_back(self):
+        """After the switch the command can be newer than the one that wrote the journal."""
+        (self.root / 'var/lib/vaultwarden').mkdir(parents=True)
+        (self.root / 'var/lib/vaultwarden/rsa_key.pem').write_text('key')
+        for service, cutoff in [('windmill', str(10**9)), ('documenso', None), ('vaultwarden', None)]:
+            with self.subTest(service):
+                promotion = promote.Promotion(self.promotion.config, service, FakeHost(self, service), self.root)
+                values = promotion.witness({'cutoff': cutoff or ''})['values']
+                old = {name: value for name, value in values.items() if name not in promote.EXPIRING}
+                promotion.journal = {'witness': {'cutoff': cutoff, 'values': old}}
+                promotion.same_data(restored=True)
+                old['people'] = 'other'
+                with self.assertRaisesRegex(promote.Failed, 'stored data changed: people'):
+                    promotion.same_data(restored=True)
+
     def test_without_a_limit_every_job_is_compared(self):
         host = self.finished_jobs()
         host.setting = '0'

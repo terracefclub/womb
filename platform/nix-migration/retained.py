@@ -15,10 +15,11 @@ RETAINED = {
         'people': 'SELECT email, password_hash, login_type, super_admin, disabled, username FROM password',
         'members': "SELECT email, username, is_admin, operator, disabled FROM usr WHERE workspace_id='terrace'",
         'scripts': "SELECT path, hash, content, lock, language FROM script WHERE workspace_id='terrace'",
-        # Windmill deletes a variable that has an end date by itself.
-        'secrets': "SELECT path, value, is_secret FROM variable WHERE workspace_id='terrace' AND expires_at IS NULL",
-        # Windmill also deletes finished jobs by age, so the caller sets the oldest that must still be there.
+        # Windmill deletes finished jobs by age, and variables at their end date. The caller says which may go meanwhile.
+        'secrets': "SELECT path, value, is_secret FROM variable WHERE workspace_id='terrace' AND (expires_at IS NULL OR expires_at > '@UNTIL@')",
+        'expiringSecrets': "SELECT path, value, is_secret FROM variable WHERE workspace_id='terrace' AND expires_at <= '@UNTIL@'",
         'jobs': "SELECT id, result FROM v2_job_completed WHERE completed_at > '@FLOOR@' AND completed_at <= '@CUTOFF@'",
+        'expiringJobs': "SELECT id, result FROM v2_job_completed WHERE completed_at <= '@FLOOR@'",
     },
     'vaultwarden': {
         'people': 'SELECT uuid, email, enabled, akey, private_key, public_key FROM users',
@@ -27,8 +28,15 @@ RETAINED = {
         'migrations': 'SELECT version FROM __diesel_schema_migrations',
     },
 }
+# Must be there only in a database that Windmill has not opened since.
+EXPIRING = {'expiringSecrets', 'expiringJobs'}
 RETAINED_DATABASES = {'keycloak': 'keycloak', 'documenso': 'terrace_documenso',
                       'windmill': 'terrace_windmill', 'vaultwarden': 'terrace_vaultwarden'}
+
+
+def bounded(rows, cutoff='', floor='-infinity', until='-infinity'):
+    """Jobs finished after `cutoff` are new. Those up to `floor`, and variables that end by `until`, may be deleted."""
+    return rows.replace('@CUTOFF@', cutoff).replace('@FLOOR@', floor).replace('@UNTIL@', until)
 
 
 def digest_query(rows):

@@ -143,7 +143,7 @@ def quiesce():
 
 def retained(cutoff):
     """Identity and data that every stage must preserve, in columns both releases share."""
-    values = {service: {name: digest(rows.replace('@FLOOR@', '-infinity').replace('@CUTOFF@', cutoff), RETAINED_DATABASES[service]) for name, rows in queries.items()}
+    values = {service: {name: digest(bounded(rows, cutoff), RETAINED_DATABASES[service]) for name, rows in queries.items()}
               for service, queries in RETAINED.items()}
     values['keycloak']['realm'] = sql("SELECT id FROM realm WHERE name='terrace'", 'keycloak')
     values['vaultwarden']['signingKey'] = apps.succeed('sha256sum /var/lib/vaultwarden/rsa_key.pem').split()[0]

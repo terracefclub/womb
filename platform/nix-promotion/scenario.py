@@ -30,7 +30,7 @@ def sql(query, database):
 
 
 def witness(service):
-    return {name: sql(digest_query(rows.replace('@FLOOR@', floor).replace('@CUTOFF@', cutoff)), RETAINED_DATABASES[service]) for name, rows in RETAINED[service].items()}
+    return {name: sql(digest_query(bounded(rows, cutoff, floor, until)), RETAINED_DATABASES[service]) for name, rows in RETAINED[service].items() if name not in EXPIRING}
 
 
 def system():
@@ -308,8 +308,8 @@ for machine in [production, store, visitor]:
     machine.wait_for_unit('multi-user.target')
 store.wait_for_unit('sshd.service')
 bindings = ''
-# The scenario's own jobs. The aged ones are counted by themselves.
-floor = cutoff = '-infinity'
+# The jobs between them must always stay. Older ones are counted by themselves.
+floor = cutoff = until = '-infinity'
 
 with timed('stand-in production: official services with synthetic data'):
     production.wait_until_succeeds('curl --cacert ' + CA + ' --fail --silent https://identity.terrace.invalid/realms/terrace >/dev/null', timeout=400)
@@ -329,7 +329,7 @@ with timed('stand-in production: official services with synthetic data'):
     production.succeed('nix-env --profile /nix/var/nix/profiles/system --set $(readlink -f /run/current-system)')
     production.succeed('systemctl stop documenso-test-mailpit.service')
     cutoff = sql("SELECT coalesce(max(completed_at)::text, '-infinity') FROM v2_job_completed", 'terrace_windmill')
-    floor = sql("SELECT (now() - interval '1 day')::text", 'terrace_windmill')
+    floor, until = [sql(f"SELECT (now() {change} interval '1 day')::text", 'terrace_windmill') for change in '-+']
 
 with timed('off-site target and a first verified backup'):
     production.succeed(f"install -d -m 0700 {ESCROW} && ssh-keygen -q -t ed25519 -N '' -f {ESCROW}/id_ed25519 && chmod 0400 {ESCROW}/id_ed25519")
@@ -477,27 +477,34 @@ with timed('windmill: a queued job runs once across a rollback'):
     queued_job_runs_once()
 with timed('windmill: a job lost inside the new limit goes back, with every older job'):
     # Every ten seconds one of `month` reaches the official build's 30 days. The new build deletes `days` as well.
-    aged('month', 180, "(interval '30 days' - n * interval '10 seconds')")
+    aged('month', 360, "(interval '30 days' - n * interval '10 seconds')")
     aged('days', 5, "(interval '7 days' + n * interval '1 day')")
     aged('week', 5, "n * interval '1 day'")
+    # Every 30 seconds one of these reaches the new limit, also between the closing and the comparison.
+    aged('brink', 60, "(interval '7 days' - n * interval '30 seconds')")
     production.sleep(30)
-    assert left('days', 5) == left('week', 5) == [5, 5, 5] and 100 < left('month', 180)[1] < 180
-    assert re.search(r'keeps finished Windmill jobs for 7 days\. 1[0-9][0-9] older', promote('windmill', 0, '--dry-run'))
+    assert left('days', 5) == left('week', 5) == [5, 5, 5] and left('brink', 60) == [60, 60, 60] and 300 < left('month', 360)[1] < 360
+    output = promote('windmill', 0, '--dry-run')
+    assert re.search(r'keeps finished Windmill jobs for 7 days\. 3[0-9][0-9] older', output) and re.search(r'4[0-9][0-9] finished Windmill job\(s\) reach', output)
     before, expected = system(), witness('windmill')
     production.succeed('touch /run/promotion-test-await-cleanup /run/promotion-test-lose-job')
     promote('windmill', 1)
     assert receipt()['outcome'] == 'rolled back' and receipt()['reason'] == 'stored data changed: jobs', receipt()['reason']
     production.succeed('test ! -e /run/promotion-test-lose-job')
-    assert left('days', 5) == left('week', 5) == [5, 5, 5] and left('month', 180)[1] > 0
+    assert left('days', 5) == left('week', 5) == [5, 5, 5] and left('brink', 60) == [60, 60, 60] and left('month', 360)[1] > 0
     assert system() == before and witness('windmill') == expected
     settled('windmill', 'official')
-# The new build deletes jobs by age while the service is closed. That is no lost data.
+# The new build deletes jobs by age, and a variable at its end date, while the service is closed. That is no lost data.
+sql("INSERT INTO variable (workspace_id, path, value, is_secret, description, expires_at) VALUES ('terrace', 'f/synthetic/ending', 'x', false, '', now() + interval '75 seconds'), "
+    "('terrace', 'f/synthetic/lasting', 'x', false, '', now() + interval '1 year')", 'terrace_windmill')
 production.succeed('touch /run/promotion-test-await-cleanup')
 success('windmill')
 with subtest('windmill: finished jobs, results and logs are kept for seven days'):
     production.succeed('test ! -e /run/promotion-test-await-cleanup')
     assert sql("SELECT value FROM global_settings WHERE name='retention_period_secs'", 'terrace_windmill') == '604800'
-    assert left('month', 180) == left('days', 5) == [0, 0, 0] and left('week', 5) == [5, 5, 5]
+    assert left('month', 360) == left('days', 5) == [0, 0, 0] and left('week', 5) == [5, 5, 5]
+    assert left('brink', 60)[1] < 60
+    assert sql("SELECT string_agg(path, ',') FROM variable WHERE expires_at IS NOT NULL", 'terrace_windmill') == 'f/synthetic/lasting'
 with subtest('all three services run the Nix builds'):
     assert {row['runtime'] for row in manifest('/run/current-system').values()} == {'nix'}
     for service in HOSTS:
