@@ -19,6 +19,8 @@ MIB = 1024 ** 2
 # Merely being tight is not enough.
 MARGIN = 256 * MIB
 PRESSURE = 20
+# Pressure alone counts only when this little is left: a neighbour held back by its own limit raises the figure too.
+NEAR = 2048 * MIB
 # A run that is short on its own goes on; it fails only when others hold at least this much.
 OUTSIDE = 2048 * MIB
 INTERVAL = 15
@@ -116,7 +118,7 @@ def problem(root, markers, *, cgroups="/sys/fs/cgroup", proc="/proc", uid=None):
     if reading is None:
         return None
     limit, held, pressure = reading
-    if limit - held > MARGIN and pressure < PRESSURE:
+    if limit - held > MARGIN and (pressure < PRESSURE or limit - held > NEAR):
         return None
     try:
         table = processes(proc, uid)
@@ -138,7 +140,7 @@ def machine_problem(root, markers, *, meminfo="/proc/meminfo", pressure_file="/p
     except (OSError, ValueError, IndexError, StopIteration):
         return None
     pressure = read_pressure(pressure_file)
-    if available > MACHINE_MARGIN and pressure < PRESSURE:
+    if available > MACHINE_MARGIN and (pressure < PRESSURE or available > 2 * MACHINE_MARGIN):
         return None
     try:
         table = processes(proc)

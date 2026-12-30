@@ -65,6 +65,8 @@ class Stage:
         self.facts = facts
 
     def __call__(self, name):
+        # A wait that retries can swallow the stop signal (out_of_memory): the next stage does not begin.
+        install.require(not self.facts.get("memory"), self.facts.get("memory"))
         self.facts["stage"] = name
         self.facts.setdefault("stageStarts", {})[name] = int(time.time())
 

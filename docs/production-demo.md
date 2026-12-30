@@ -157,7 +157,7 @@ load. The builds went through `heavy-room` and the memory watch below ran. The d
 **Before a run, make sure nothing else on the builder is using this user's memory:** `platform/heavy-room` looks once and cannot keep it free.
 The host steps (`check`, `run` and a lease alike) therefore keep looking, before each step and, while they wait on a command,
 a browser or a reboot, about every 15 seconds (`infra/nixos/user_memory.py`, reading only). When this user's processes wait
-for memory or its limit is all but reached, twice in a row, and processes that are not the run's hold 2 GiB or more, the step
+for memory with under 2 GiB left below the limit, or the limit is all but reached, twice in a row, and processes that are not the run's hold 2 GiB or more, the step
 fails and names the largest of them: PID, program name and memory, not its arguments. No other process is stopped. A process that launched the run counts like any other. The virtual-machine run also looks
 before it starts its guest and keeps looking while it installs, and the lease driver looks before every step up to the
 host steps and while one runs, stopping that step's own command (not the bounded writer units, which run outside this

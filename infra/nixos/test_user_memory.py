@@ -59,8 +59,11 @@ class Slice(unittest.TestCase):
         self.assertIsNone(self.problem(), "file caches are free")
         self.limits(12, 11.5)
         self.assertIsNone(self.problem(), "tight, but nobody waits")
-        self.limits(12, 6, pressure=35)
+        self.limits(12, 11, pressure=35)
         self.assertIn("pressure 35 percent", self.problem())
+        # With gigabytes left, pressure is somebody held back by a limit of their own.
+        self.limits(12, 6, pressure=35)
+        self.assertIsNone(self.problem())
 
     def test_the_runs_own_memory_is_no_reason(self):
         shutil.rmtree(self.proc / "200")
@@ -121,7 +124,7 @@ class Machine(Slice):
         self.assertIn("1024 MiB available", message)
         self.assertIn("PID 200 (nix)", message, "not the run's guest, which holds more")
         self.assertNotIn("hunter2", message)
-        self.assertIn("pressure 40 percent", self.machine(20, pressure=40))
+        self.assertIn("pressure 40 percent", self.machine(3, pressure=40))
         shutil.rmtree(self.proc / "200")
         self.assertIsNone(self.machine(1), "only the run itself fills the machine")
 

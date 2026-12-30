@@ -1264,7 +1264,7 @@ class Driver:
                     raise Failed(f"deadline: {int(remaining)} s left before the teardown reserve, step needs "
                                  f"{step.min_bound or step.bound}")
             self.short_of_memory = None
-            if not step.host and (short := self.memory.look(before=True)):
+            if not (step.host or step.unit) and (short := self.memory.look(before=True)):
                 raise Failed(short)
             if step.internal:
                 record["command"] = "(driver)"

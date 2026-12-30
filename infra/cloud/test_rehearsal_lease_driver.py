@@ -771,19 +771,33 @@ class Memory(Harness):
         self.assert_teardown_complete()
 
     def test_a_bounded_writer_unit_is_not_cut_short(self):
+        # Its writers run outside this user's limit: a shortage there neither stops the step nor refuses it.
         unit = next(step for step in driver.run_steps(self.config()) if step.unit)
         self.tools.real[unit.id] = [sys.executable, "-c", "import time; time.sleep(1)"]
-        seen = []
+        inside, seen = [], []
         original = self.tools.run
 
         def run(argv, timeout, **options):
-            if options["label"] == unit.id:
-                seen.append(options["interrupted"]())
-            return original(argv, timeout, **options)
+            if options["label"] != unit.id:
+                return original(argv, timeout, **options)
+            inside.append(True)
+            poll = options["interrupted"]
+
+            def watched():
+                seen.append(poll())
+                return seen[-1]
+            result = original(argv, timeout, **{**options, "interrupted": watched})
+            inside.clear()
+            return result
         self.tools.run = run
-        self.drive()
-        self.assertEqual(seen, [False])
-        self.assertIsNone(self.driver.short_of_memory)
+        cfg = self.config()
+        digest = self.plan(cfg)
+        d = driver.Driver(cfg, self.tools, out=self.out, err=self.err, now=lambda: FIXED, sleep=lambda _: None)
+        d.memory = driver.user_memory.Watch(1, [], interval=0, sleep=lambda _: None,
+                                            probe=lambda *_: "short. Nothing was stopped." if inside else None)
+        self.assertEqual(d.run(digest), 0, self.err.getvalue())
+        self.assertGreater(len(seen), 1)
+        self.assertNotIn(True, seen)
 
 
 class Interrupts(Harness):
