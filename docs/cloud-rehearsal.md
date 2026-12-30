@@ -1213,11 +1213,12 @@ repository allowed that server type and, for the second, a 55-minute lease; the 
 | Path | Result |
 | --- | --- |
 | Run stopped by SIGTERM, normal teardown | Finished in two minutes with exit 4, every clean-up verified |
-| Driver and clean-up killed (SIGKILL) before the server was deleted, left to the expiry timer | The timer started within the second and deleted everything in 111 s, at its first start |
+| Driver and clean-up killed (SIGKILL) before the server was deleted, left to the expiry timer | The timer started within the second and deleted everything at Hetzner in 111 s, at its first start |
 | `resume-teardown` after that | Exit 0; `receipt.json` went from "not closed" to closed, equal and absent, keeping the earlier result |
 
 Not shown: **the wait and the detach.** Hetzner listed the deleted server for less than 20 seconds, and no longer when the clean-up came to the
-firewall. So neither they nor the timer's second and third start have run against Hetzner; `resume-teardown` had nothing left to delete.
+firewall. So neither they nor the timer's second and third start have run against Hetzner. `resume-teardown` had nothing left to delete there, only local files.
+Both runs stopped before the host steps, so stopping those, and the teardown after a completed run, were not part of this.
 
 ### Recovery for a lost runner
 
