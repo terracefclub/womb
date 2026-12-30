@@ -243,7 +243,8 @@ class StageTest(unittest.TestCase):
 
     def test_without_room_on_the_builder_nothing_is_built(self):
         self.runner.room = 75
-        with self.assertRaisesRegex(pair.Refused, "no room"):
+        with patch.object(stage.BoundedStage, "pause", staticmethod(lambda seconds: None)), \
+                self.assertRaisesRegex(pair.Refused, "no room"):
             self.invoke("prewarm")
         self.assertFalse(self.runner.builds)
 

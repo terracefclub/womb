@@ -156,6 +156,8 @@ memory of the guests it starts, not from a measured peak; 8 otherwise) held by t
 a run that could still be going at 03:15 UTC waits. The rehearsal drivers' guests ask as `system` once they hold the
 lock (`full-rehearsal` 16 GiB, 24 with `--all-services`; the migration rehearsal 17), and the pair stage's builds, the
 two stock-image fixtures and the separate off-site host of the migration rehearsal ask too.
+The drivers' guests wait at most their queue time (20 to 60 minutes), shorter than the nightly window: start long runs
+well clear of 03:15 UTC.
 
 Builds outside `run-check` ask too: `tools/build-farm` waits before it runs its command, and
 `heavy-room NEED_GIB daemon|session|system MINUTES -- COMMAND...` wraps one command in the lock and

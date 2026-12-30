@@ -385,6 +385,11 @@ class BuildFarmTest(unittest.TestCase):
     def test_no_command_starts_without_room(self):
         result = self.farm("builder", "--", "./check", "x")
         self.assertIn("room=8 daemon 30", result.stderr)
+        # Only a stated --room reaches run-check; otherwise the check's own figure stands.
+        (self.source / "check").write_text('#!/bin/sh\necho "arg=${CHECK_ROOM-own} lock=$BUILD_LOCK extra=${EXTRA-}"\n')
+        subprocess.run(["git", "commit", "-qam", "w"], cwd=self.source, env=self.env, check=True)
+        self.assertIn("arg=own", self.farm("builder", "--", "./check").stdout)
+        self.assertIn("arg=8 daemon 40", self.farm("--room", "8 daemon 40", "builder", "--", "./check").stdout)
         result = self.farm("--room", "10 session 90", "--env", "ROOM_EXIT=75", "builder", "--", "./check", "x")
         self.assertEqual(result.returncode, 75, result.stderr)
         self.assertIn("room=10 session 90", result.stderr)
