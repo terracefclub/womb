@@ -202,6 +202,14 @@ class Sandboxes:
         finally:
             os.close(directory)
 
+    def inside(self, name, *command, environment=()):
+        """Run a command as a unit of the sandbox's own systemd: in its cgroup, and so under its memory limit.
+
+        `nixos-container run` only enters the namespaces; the process stays in the caller's cgroup.
+        """
+        return self.run("systemd-run", f"--machine={name}", "--quiet", "--pipe", "--wait", "--collect",
+                        *(f"--setenv={entry}" for entry in environment), "--", *command)
+
     def certificates(self):
         """Give every running sandbox the renewed wildcard certificate. One failure does not stop the others."""
         failed = []
@@ -211,7 +219,7 @@ class Sandboxes:
                     continue
                 try:
                     self.copy_certificate(name)
-                    self.run("nixos-container", "run", name, "--", RUN + "systemctl", "try-reload-or-restart", "nginx.service")
+                    self.inside(name, RUN + "systemctl", "try-reload-or-restart", "nginx.service")
                 except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
                     failed.append(str(error))
         if failed:
@@ -238,7 +246,7 @@ class Sandboxes:
         (files["unit settings"] / "sandbox.conf").write_text("[Service]\nRestart=no\nRestartForceExitStatus=\n")
         self.run("systemctl", "daemon-reload")
         self.run("systemctl", "start", f"container@{name}.service")
-        self.run("nixos-container", "run", name, "--", RUN + "terrace-environment-release")
+        self.inside(name, RUN + "terrace-environment-release")
         self.routes.mkdir(parents=True, exist_ok=True)
         files["route"].write_text("".join(f"{host} {network}.2:443;\n" for host in sorted(hostnames.values())))
         files["activity route"].write_text("".join(f"{host} {name};\n" for host in sorted(hostnames.values())))
@@ -331,8 +339,8 @@ class Sandboxes:
         if (self.read(name) or {}).get("status") != "ready":
             raise Refused(f"{name} is not running.")
         # A new phase each time, so its synthetic event never collides with an earlier check.
-        return self.run("nixos-container", "run", name, "--", RUN + "env", f"TERRACE_SYNTHETIC_PHASE=-{int(self.now())}",
-                        RUN + "terrace-environment-protocol", "test").stdout.strip()
+        return self.inside(name, RUN + "terrace-environment-protocol", "test",
+                           environment=[f"TERRACE_SYNTHETIC_PHASE=-{int(self.now())}"]).stdout.strip()
 
     def destroy(self, pull_request):
         name = f"pr-{pull_request}"

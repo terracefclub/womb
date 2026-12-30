@@ -116,13 +116,23 @@ class Sandboxes(unittest.TestCase):
         result = self.sandboxes.create(7, self.system(7))
         self.assertEqual(result["status"], "ready")
         order = [command[:2] for command in self.host.commands]
-        self.assertLess(order.index(("nixos-container", "run")), order.index(("systemctl", "reload")))
+        self.assertLess(order.index(("systemd-run", "--machine=pr-7")), order.index(("systemctl", "reload")))
         self.assertIn("pr-7.terrace-sandboxes.example 10.231.101.2:443;", (self.sandboxes.routes / "pr-7.conf").read_text())
         key = self.sandboxes.containers / "pr-7/var/lib/terrace-environment/tls/key.pem"
         self.assertEqual(key.stat().st_mode & 0o777, 0o400)
         self.assertTrue(self.sandboxes.destroy(7))
         self.assertGone("pr-7")
         self.assertFalse(self.sandboxes.destroy(7))
+
+    def test_commands_for_a_sandbox_run_under_its_own_systemd(self):
+        # There they are in its cgroup, under its memory limit. Entering its namespaces from here would not be.
+        self.sandboxes.create(7, self.system(7))
+        self.sandboxes.certificates()
+        self.sandboxes.check(7)
+        inside = [command for command in self.host.commands if command[0] in ("systemd-run", "nixos-container")]
+        self.assertEqual([command[:2] for command in inside], [("systemd-run", "--machine=pr-7")] * 3)
+        self.assertEqual([command[-1].rsplit("/", 1)[-1] for command in inside], ["terrace-environment-release", "nginx.service", "test"])
+        self.assertTrue(any(word.startswith("--setenv=TERRACE_SYNTHETIC_PHASE=-") for word in inside[-1]))
 
     def test_update_replaces_the_sandbox_from_scratch(self):
         self.sandboxes.create(7, self.system(7))
@@ -199,7 +209,7 @@ class Sandboxes(unittest.TestCase):
         self.assertEqual(sorted(slots.values()), [1, 2])
 
     def test_a_failed_start_or_release_leaves_nothing(self):
-        for step in ("start", "nixos-container", "reload"):
+        for step in ("start", "systemd-run", "reload"):
             with self.subTest(step=step):
                 self.host.fail = step
                 with self.assertRaises(RuntimeError):
@@ -313,7 +323,7 @@ class Sandboxes(unittest.TestCase):
         held = {name: (self.sandboxes.containers / name / "var/lib/terrace-environment/tls/key.pem") for name in self.names()}
         self.assertEqual({name: path.read_text() for name, path in held.items()}, {"pr-7": "renewed", "pr-8": "key.pem"})
         self.assertEqual(held["pr-7"].stat().st_mode & 0o777, 0o400)
-        self.assertEqual([command[2] for command in self.host.commands], ["pr-7"])
+        self.assertEqual([command[1] for command in self.host.commands], ["--machine=pr-7"])
 
     def test_a_certificate_is_never_written_through_a_planted_link(self):
         self.sandboxes.create(7, self.system(7))

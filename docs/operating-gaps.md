@@ -24,7 +24,8 @@ stack; the list is about practices. Nothing here is a deployment approval.
 
 ## Website sandboxes and import scan (2026-12-29)
 
-Closed: each sandbox runs in its own user namespace
+Closed: what the host starts in a sandbox (release, check) runs in its cgroup,
+under its memory limit; each sandbox runs in its own user namespace
 ([website environments](website-environments.md), proven by
 `platform/website-sandbox-hosted-check`); two pull requests of one branch each
 keep their own hosted sandbox (website workflow, tested with stand-ins for
@@ -36,6 +37,5 @@ Still open:
 | Gap | Next step |
 | --- | --- |
 | A sandbox shares the host's kernel and Nix store, so it is not a virtual machine boundary | Keep sandboxes on a machine that carries nothing else |
-| Commands the host starts inside a sandbox (release, check) are outside its memory limit | Run them in the sandbox's cgroup |
 | No hosted sandbox machine exists, so the website workflow has never created a sandbox from GitHub | When a machine exists ([runbook](owner-runbook.md) 6.37), also try two pull requests of one branch |
 | The scan is a set of patterns; its known misses are in [hosted import](hosted-import.md) | Read the code of every planned script and flow |

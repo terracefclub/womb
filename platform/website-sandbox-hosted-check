@@ -143,6 +143,13 @@ def main(archives):
             tool("create", "7", *archives, environment=hosted)
             tool("check", "7", environment=hosted)
             assert listed() == ["pr-7"]
+            # What the host starts for the sandbox (here the check's own test) is in the sandbox's cgroup, under its limit.
+            cgroup = admin("terrace-sandbox check 7 >/tmp/terrace-check.log 2>&1 & job=$!; found=; "
+                           "while [ -z \"$found\" ] && kill -0 $job 2>/dev/null; do "
+                           "for pid in $(pgrep -f 'protocol[.]py test'); do found=$(cat /proc/$pid/cgroup); done; sleep 0.1; done; "
+                           "wait $job || { cat /tmp/terrace-check.log; exit 1; }; echo \"$found\"")
+            assert cgroup.startswith("0::/machine.slice/container@pr-7.service/"), f"the check ran in {cgroup!r}"
+            assert admin("cat /sys/fs/cgroup/machine.slice/container@pr-7.service/memory.max").isdigit(), "the sandbox has no memory limit"
             private = "/var/lib/nixos-containers/pr-7/var/lib/terrace-environment/inputs/credentials.json"
             admin(f"test -s {private}")
             assert ssh(state / "client_key", f"runuser -u {CI} -- cat {private}").returncode != 0
