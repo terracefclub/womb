@@ -26,5 +26,9 @@ trigger["path"] = "f/Membership/documenso"
 del trigger["route_path_key"], trigger["email"]
 resource = yaml.safe_load((source / "documenso_api_key_auth.resource.yaml").read_text())
 resource["path"] = trigger["authentication_resource_path"]
-for name, value in (("flow", flow), ("trigger", trigger), ("resource", resource)):
+script = yaml.safe_load((source / "record_completed_membership.script.yaml").read_text())
+script |= {"path": "f/Membership/record_completed_membership", "language": "python3",
+           "content": (source / "record_completed_membership.py").read_text(),
+           "lock": (source / script["lock"].removeprefix("!inline f/Membership/")).read_text()}
+for name, value in (("flow", flow), ("trigger", trigger), ("resource", resource), ("script", script)):
     (output / f"{name}.json").write_text(json.dumps(value))
