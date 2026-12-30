@@ -216,6 +216,9 @@ them as the CMS account:
 terrace-cms-tool roster-invite|wp-import ARGS...
 ```
 
+`wp-import` refuses a plan in which it suspects a credential, before writing anything; a false alarm is
+accepted by its ID with `--accept-findings ID,ID` on each stage (website `docs/wordpress-import.md`).
+
 It starts a transient systemd unit whose properties are generated from the same
 attribute set as the CMS units (account, hardening, memory and CPU limits, log
 namespace, working directory, `EnvironmentFile=` naming the protected `cms.env`),
