@@ -3,7 +3,7 @@ import re
 
 
 SETTINGS = ["require_preexisting_user_for_oauth", "disable_stats", "disable_hub",
-            "sync_hub_resource_types_daily", "smtp_settings", "job_default_timeout", "base_url", "oauths"]
+            "sync_hub_resource_types_daily", "smtp_settings", "job_default_timeout", "base_url", "retention_period_secs", "oauths"]
 STAGES = ["input policy", "factory credential rotation", "approved accounts", "approved workspace membership",
           "workspace auto-invite readback", "workspace auto-invite policy",
           "retained account revocation", "Keycloak provider registration", "input continuity",

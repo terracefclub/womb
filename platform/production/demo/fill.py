@@ -38,9 +38,10 @@ SQL = {
     + copies('"EnvelopeItem"', 1500, "'id', 'envelope_item_archive' || n, 'envelopeId', 'envelope_archive' || n, 'documentDataId', 'archivedata' || n", 't.id = (select id from "EnvelopeItem" order by id limit 1)')
     + copies('"Recipient"', 1500, f"""'id', {serial('"Recipient"')}, 'envelopeId', 'envelope_archive' || n, 'token', 'archive-token-' || n""", 't.id = (select id from "Recipient" order by id limit 1)')
     + copies('"DocumentAuditLog"', 15000, "'id', 'archivelog' || n, 'envelopeId', 'envelope_archive' || (n % 1500 + 1)", 't.id = (select id from "DocumentAuditLog" order by id limit 1)'),
-    "terrace_windmill": copies("v2_job", 60000, "'id', md5('job' || n)::uuid, 'created_at', now() - n * interval '30 seconds', 'args', jsonb_build_object('text', blob)", "t.id = (select id from v2_job where runnable_path = 'f/sso-rehearsal/roster-proof' limit 1)", text(1))
-    + copies("v2_job_completed", 60000, "'id', md5('job' || n)::uuid, 'started_at', now() - n * interval '30 seconds', 'completed_at', now() - n * interval '30 seconds'", "t.id = (select id from v2_job where runnable_path = 'f/sso-rehearsal/roster-proof' limit 1)")
-    + copies("job_logs", 60000, "'job_id', md5('job' || n)::uuid, 'created_at', now() - n * interval '30 seconds', 'logs', blob", "t.job_id = (select job_id from job_logs limit 1)", text(4))
+    # Within the last 7 days, because Windmill deletes older jobs.
+    "terrace_windmill": copies("v2_job", 60000, "'id', md5('job' || n)::uuid, 'created_at', now() - n * interval '9 seconds', 'args', jsonb_build_object('text', blob)", "t.id = (select id from v2_job where runnable_path = 'f/sso-rehearsal/roster-proof' limit 1)", text(1))
+    + copies("v2_job_completed", 60000, "'id', md5('job' || n)::uuid, 'started_at', now() - n * interval '9 seconds', 'completed_at', now() - n * interval '9 seconds'", "t.id = (select id from v2_job where runnable_path = 'f/sso-rehearsal/roster-proof' limit 1)")
+    + copies("job_logs", 60000, "'job_id', md5('job' || n)::uuid, 'created_at', now() - n * interval '9 seconds', 'logs', blob", "t.job_id = (select job_id from job_logs limit 1)", text(4))
     # The heaviest kind of script the club would run: one that holds a large table (about 400 MB) in memory.
     + copies("script", 1, "'hash', 4242424242, 'path', 'f/sso-rehearsal/heavy', 'summary', 'Synthetic large table', 'timeout', 120, 'content', "
              "E'def main():\\n    rows = [{\"id\": i, \"name\": f\"Synthetic {i}\", \"notes\": f\"{i:0200d}\"} for i in range(600000)]\\n    rows.sort(key=lambda row: row[\"name\"])\\n    return {\"rows\": len(rows)}\\n'",

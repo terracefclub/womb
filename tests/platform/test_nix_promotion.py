@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -28,6 +29,7 @@ def load(name, path):
     return module
 
 
+DAY = 86400
 evidence_tool = load('nix_promotion_evidence', 'tools/nix-promotion-evidence')
 
 
@@ -42,6 +44,21 @@ class FakeHost:
         self.units, self.kept, self.break_at, self.alert, self.failed = set(promote.UNITS[name]['active']), [], None, '', ''
         # Windmill's queue, live and as the snapshot has it, and what ran: a worker takes every job it can.
         self.queue, self.saved, self.ran = {}, {}, []
+        # Finished jobs by the time they ended, and Windmill's cleanup: the clock moves on while the service is closed.
+        self.now, self.finished, self.saved_finished = 10**9, {}, {}
+        self.setting, self.setting_after, self.lose = '', '', set()
+
+    def keep_seconds(self):
+        return int(self.setting) if self.setting else 30 * DAY
+
+    def clean_up(self):
+        if self.keep_seconds() > 0:
+            self.finished = {job: end for job, end in self.finished.items() if end > self.now - self.keep_seconds()}
+
+    def digest(self, query):
+        found = {sign: float(value.replace('infinity', 'inf')) for sign, value in re.findall("completed_at (>|<=) '([^']*)'", query)}
+        floor, cutoff = found.get('>', float('-inf')), found['<=']
+        return repr(sorted((job, end) for job, end in self.finished.items() if floor < end <= cutoff))
 
     def work(self):
         """A worker runs whatever carries a tag that it serves. A run stays in `ran` across a restore."""
@@ -67,10 +84,15 @@ class FakeHost:
             unit = command[2].removesuffix('.service')
             if not self.test.promotion.gate_file('block').exists() or unit not in promote.UNITS[self.name]['start']:
                 self.units.add(unit)
+                if unit == promote.SERVER and self.test.current == self.test.new:
+                    self.now += 200
+                    self.setting = self.setting_after or self.setting
+                    self.clean_up()
+                    self.finished = {job: end for job, end in self.finished.items() if job not in self.lose}
                 if unit == promote.WORKER:
                     self.work()
             if unit == 'terrace-backup':
-                self.saved = dict(self.queue)
+                self.saved, self.saved_finished = dict(self.queue), dict(self.finished)
                 self.kept.append({'id': f'{len(self.kept)}' * 8, 'time': len(self.kept), 'tags': []})
         elif command[0] == 'systemctl' and command[1] == 'stop':
             self.units -= {unit.removesuffix('.service') for unit in command[2:]}
@@ -87,7 +109,7 @@ class FakeHost:
         elif 'pg_restore' in command:
             assert self.database not in self.databases
             self.databases[self.database] = 'snapshot'
-            self.queue = dict(self.saved)
+            self.queue, self.finished = dict(self.saved), dict(self.saved_finished)
         elif command[0] == 'cp':
             subprocess.run(['cp', '-R', *command[2:]], check=True)
         return text if check else (0, text)
@@ -101,6 +123,14 @@ class FakeHost:
             self.databases[new] = self.databases.pop(old)
         elif query.startswith('DROP DATABASE'):
             self.databases.pop(query.split()[-1], None)
+        elif "name='retention_period_secs'" in query:
+            return self.setting
+        elif 'max(completed_at)' in query:
+            return str(max(self.finished.values(), default='-infinity'))
+        elif query.startswith('SELECT (now() - interval '):
+            return str(self.now - int(re.search("'(-?[0-9]+) seconds'", query)[1]))
+        elif query.startswith('SELECT count(*)||') and 'v2_job_completed' in query:
+            return self.digest(query)
         elif query.startswith('SELECT count(*)||'):
             return self.test.digest
         elif 'SET tag = ' + repr(promote.HELD_JOB) in query:
@@ -352,6 +382,87 @@ class PromotionTest(unittest.TestCase):
         self.promotion.restore_database = restored
         self.assertEqual(self.attempt(), 'rolled back')
         self.assertIn('stored data changed', self.promotion.journal['reason'])
+
+    def finished_jobs(self):
+        """One job a day, one that reaches 30 days while the service is closed, and one from just now."""
+        host = self.promotion.host
+        host.finished = {f'day {day}': host.now - day * DAY for day in range(1, 30)}
+        host.finished |= {'expiring': host.now - 30 * DAY + 100, 'new': host.now - 1}
+        return host
+
+    def test_jobs_that_windmill_cleans_up_are_no_lost_data(self):
+        host = self.finished_jobs()
+        self.assertEqual(self.attempt(), 'promoted', self.text.getvalue())
+        self.assertNotIn('expiring', host.finished)
+        self.assertEqual(len(host.finished), 30)
+
+    def test_a_shorter_limit_of_the_new_system_is_no_lost_data(self):
+        for how in ('setting', 'manifest'):
+            with self.subTest(how):
+                self.current = self.profile = self.old
+                self.promotion = self.again()
+                host = self.finished_jobs()
+                host.setting_after = str(7 * DAY)
+                if how == 'manifest':
+                    self.keep_days(7)
+                else:
+                    host.setting = str(7 * DAY)
+                self.assertEqual(self.attempt(), 'promoted')
+                self.assertEqual(set(host.finished), {'new', *(f'day {day}' for day in range(1, 7))})
+
+    def keep_days(self, days):
+        path = self.new / 'etc/terrace/promotion.json'
+        value = json.loads(path.read_text())
+        value['services'][self.service]['jobRetentionDays'] = days
+        path.write_text(json.dumps(value))
+
+    def test_job_lost_inside_the_limit_goes_back(self):
+        for days, lost in [(30, 'new'), (30, 'day 29'), (7, 'day 6')]:
+            with self.subTest(lost):
+                self.promotion = self.again()
+                host = self.finished_jobs()
+                self.keep_days(days)
+                host.setting_after = str(days * DAY)
+                every, host.lose = dict(host.finished), {lost}
+                self.assertEqual(self.attempt(), 'rolled back')
+                self.assertIn('stored data changed: jobs', self.text.getvalue())
+                # Also the jobs that were about to expire are back.
+                self.assertEqual(host.finished, every)
+                self.assert_official()
+
+    def test_way_back_needs_every_job_also_the_expiring_ones(self):
+        host = self.finished_jobs()
+        host.break_at, host.error = '/site-check', promote.Failed
+        with self.assertRaises(promote.Failed):
+            self.promotion.promote()
+        del host.saved_finished['expiring']
+        self.assertFalse(self.promotion.go_back('test'))
+        self.assertIn('stored data changed: expiringJobs', self.text.getvalue())
+        self.assertFalse(self.is_open())
+
+    def test_journal_of_an_earlier_version_can_go_back(self):
+        """After the switch the command can be newer than the one that wrote the journal."""
+        (self.root / 'var/lib/vaultwarden').mkdir(parents=True)
+        (self.root / 'var/lib/vaultwarden/rsa_key.pem').write_text('key')
+        for service, cutoff in [('windmill', str(10**9)), ('documenso', None), ('vaultwarden', None)]:
+            with self.subTest(service):
+                promotion = promote.Promotion(self.promotion.config, service, FakeHost(self, service), self.root)
+                values = promotion.witness({'cutoff': cutoff or ''})['values']
+                old = {name: value for name, value in values.items() if name not in promote.EXPIRING}
+                promotion.journal = {'witness': {'cutoff': cutoff, 'values': old}}
+                promotion.same_data(restored=True)
+                old['people'] = 'other'
+                with self.assertRaisesRegex(promote.Failed, 'stored data changed: people'):
+                    promotion.same_data(restored=True)
+
+    def test_without_a_limit_every_job_is_compared(self):
+        host = self.finished_jobs()
+        host.setting = '0'
+        host.finished['ancient'] = host.now - 1000 * DAY
+        host.lose = {'ancient'}
+        self.assertEqual(self.attempt(), 'rolled back')
+        host.lose = set()
+        self.assertEqual(self.attempt(), 'promoted')
 
     def test_failed_way_back_stays_closed_and_can_repeat(self):
         host = self.promotion.host

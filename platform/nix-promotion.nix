@@ -42,7 +42,7 @@
     // lib.optionalAttrs windmill.enable {
       windmill = {
         runtime = runtime windmill.sourceBuild.enable;
-        inherit (windmill) hostname port;
+        inherit (windmill) hostname port jobRetentionDays;
         inputs = windmill.inputsDirectory;
         artifacts = ["${containers.terrace-windmill-server.imageFile}"];
         inherit (containers.terrace-windmill-server) image;

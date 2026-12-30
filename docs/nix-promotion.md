@@ -159,6 +159,25 @@ A failed check, `terrace-promote abort`, or 60 minutes after closing
 
 The service was closed from before the snapshot, so nothing a person wrote is lost.
 
+### What the services delete by themselves
+
+Windmill deletes finished jobs by age about every ten seconds, also before the
+comparison in step 7. So that comparison leaves out jobs that could reach the limit
+before `deadlineMinutes` passes. The limit is the shorter of the current one and the
+new system's `terrace.windmill.jobRetentionDays`. If the new one is shorter, the dry
+run says how many finished jobs the move deletes. A newer job that is missing or
+changed still sends the service back. After a rollback every job is compared, also
+the expiring ones, because Windmill has not touched the restored database. Variables
+with an end date are treated the same way.
+
+A loss among the jobs that are left out is therefore not noticed during a promotion.
+The dry run says how many there are.
+Documenso and Vaultwarden delete nothing that is compared: Documenso's own cleanup
+removes sign-in handoffs and rate limits, and Vaultwarden's trash is never emptied by itself here.
+Documenso can seal a document that was fully signed but not yet sealed at the
+closing. Its sweep first looks 30 seconds after the server starts, normally after
+the comparison. If it is earlier, that counts as changed data and the service goes back.
+
 ### Windmill jobs
 
 A job that was queued at the closing runs once, whether the promotion succeeds or
@@ -240,4 +259,6 @@ run once across a rollback; it reports each run to a program that no database
 restore reaches. A forced Windmill failure is repeated after an attempt that failed
 for another reason. It hangs
 the switch until a 5 minute limit passes, fails Windmill's migration after it
-changed the database, and damages the restored copy before a rollback.
+changed the database, and damages the restored copy before a rollback. For
+Windmill it also moves from 30 days of finished jobs to 7 with older jobs stored:
+the promotion succeeds after they are deleted, and goes back when a newer one is lost.

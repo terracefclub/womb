@@ -41,9 +41,7 @@ bunx windmill-cli@1.917.0 generate-metadata rehash
 
 Windmill stores every run's input and results, failed or not. For this flow that is the whole webhook, with names, addresses and signing tokens, and the member's four fields. The scripts' own errors and logs leave these out.
 
-Terrace's Windmill deletes completed jobs after 30 days, Windmill's default. The instance setting `retention_period_secs` can shorten that, for all jobs on the server at once; it also deletes older history for good. The check above confirms with a one-second limit that jobs, results and logs with the member's address then go. Deleting a single flow's data after each run (`delete_after_use`) needs the Enterprise build; Terrace's community build ignores it. Database backups keep the data for as long as the backups are kept. The hosted workspace has its own retention.
-
-A shorter limit is [not set yet](operating-gaps.md#membership-flow-2026-12-30), because the promotion tool compares all completed jobs before and after a move.
+Terrace's Windmill deletes completed jobs, with their results and logs, after 7 days (`terrace.windmill.jobRetentionDays`; Windmill's default is 30). This applies to all jobs on the server, and older history is gone for good. Every start of the server sets the limit again, so a change in Windmill's own settings does not last. The check above confirms with a one-second limit that jobs, results and logs with the member's address then go; the [promotion test](nix-promotion.md#test) confirms the 7 days. Deleting a single flow's data after each run (`delete_after_use`) needs the Enterprise build; Terrace's community build ignores it. Database backups keep the data for as long as the backups are kept. The hosted workspace has its own retention.
 
 ## Reproduce the contract tests
 

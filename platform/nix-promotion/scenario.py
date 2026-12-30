@@ -30,7 +30,7 @@ def sql(query, database):
 
 
 def witness(service):
-    return {name: sql(digest_query(rows.replace('@CUTOFF@', cutoff)), RETAINED_DATABASES[service]) for name, rows in RETAINED[service].items()}
+    return {name: sql(digest_query(bounded(rows, cutoff, floor, until)), RETAINED_DATABASES[service]) for name, rows in RETAINED[service].items() if name not in EXPIRING}
 
 
 def system():
@@ -274,6 +274,23 @@ def queued_job_runs_once():
     production.succeed('rm /run/promotion-test-fail-windmill; systemctl stop promotion-jobs.service')
 
 
+def aged(name, count, age):
+    """Copies of a finished job with its log, `age` old. `n` counts them."""
+    moment = 'now() - ' + age
+    for table, key, changes in [('v2_job', 'id', "'created_at', " + moment), ('v2_job_completed', 'id', "'started_at', " + moment + ", 'completed_at', " + moment),
+                                ('job_logs', 'job_id', "'created_at', " + moment)]:
+        sql(f"INSERT INTO {table} SELECT r.* FROM {table} t CROSS JOIN generate_series(1, {count}) n CROSS JOIN LATERAL jsonb_populate_record(t, "
+            f"jsonb_build_object('{key}', md5('{name}' || n)::uuid, {changes})) r WHERE t.{key} = (SELECT j.id FROM v2_job j JOIN v2_job_completed USING (id) "
+            f"JOIN job_logs l ON l.job_id = j.id WHERE j.parent_job IS NULL AND j.created_at > '{floor}' ORDER BY j.created_at LIMIT 1)", 'terrace_windmill')
+
+
+def left(name, count):
+    """How many of these jobs, their results and their logs are still stored."""
+    ids = f"(SELECT md5('{name}' || n)::uuid FROM generate_series(1, {count}) n)"
+    return [int(sql(f'SELECT count(*) FROM {table} WHERE {key} IN {ids}', 'terrace_windmill'))
+            for table, key in [('v2_job', 'id'), ('v2_job_completed', 'id'), ('job_logs', 'job_id')]]
+
+
 def success(service):
     expected = witness(service)
     with timed(service + ': promotion'):
@@ -291,7 +308,8 @@ for machine in [production, store, visitor]:
     machine.wait_for_unit('multi-user.target')
 store.wait_for_unit('sshd.service')
 bindings = ''
-cutoff = '-infinity'
+# The jobs between them must always stay. Older ones are counted by themselves.
+floor = cutoff = until = '-infinity'
 
 with timed('stand-in production: official services with synthetic data'):
     production.wait_until_succeeds('curl --cacert ' + CA + ' --fail --silent https://identity.terrace.invalid/realms/terrace >/dev/null', timeout=400)
@@ -311,6 +329,7 @@ with timed('stand-in production: official services with synthetic data'):
     production.succeed('nix-env --profile /nix/var/nix/profiles/system --set $(readlink -f /run/current-system)')
     production.succeed('systemctl stop documenso-test-mailpit.service')
     cutoff = sql("SELECT coalesce(max(completed_at)::text, '-infinity') FROM v2_job_completed", 'terrace_windmill')
+    floor, until = [sql(f"SELECT (now() {change} interval '1 day')::text", 'terrace_windmill') for change in '-+']
 
 with timed('off-site target and a first verified backup'):
     production.succeed(f"install -d -m 0700 {ESCROW} && ssh-keygen -q -t ed25519 -N '' -f {ESCROW}/id_ed25519 && chmod 0400 {ESCROW}/id_ed25519")
@@ -456,7 +475,38 @@ with timed('windmill: a migration that fails after changing the database goes ba
     production.succeed('rm /run/promotion-test-fail-migration')
 with timed('windmill: a queued job runs once across a rollback'):
     queued_job_runs_once()
+with timed('windmill: a job lost inside the new limit goes back, with every older job'):
+    # Every ten seconds one of `month` reaches the official build's 30 days. The new build deletes `days` as well.
+    aged('month', 360, "(interval '30 days' - n * interval '10 seconds')")
+    aged('days', 5, "(interval '7 days' + n * interval '1 day')")
+    aged('week', 5, "n * interval '1 day'")
+    # Every 30 seconds one of these reaches the new limit, also between the closing and the comparison.
+    aged('brink', 60, "(interval '7 days' - n * interval '30 seconds')")
+    production.sleep(30)
+    assert left('days', 5) == left('week', 5) == [5, 5, 5] and left('brink', 60) == [60, 60, 60] and 300 < left('month', 360)[1] < 360
+    output = promote('windmill', 0, '--dry-run')
+    assert re.search(r'keeps finished Windmill jobs for 7 days\. 3[0-9][0-9] older', output) and re.search(r'[34][0-9][0-9] finished Windmill job\(s\) reach', output)
+    before, expected = system(), witness('windmill')
+    production.succeed('touch /run/promotion-test-await-cleanup /run/promotion-test-lose-job')
+    promote('windmill', 1)
+    assert receipt()['outcome'] == 'rolled back' and receipt()['reason'] == 'stored data changed: jobs', receipt()['reason']
+    production.succeed('test ! -e /run/promotion-test-lose-job')
+    assert left('days', 5) == left('week', 5) == [5, 5, 5] and left('brink', 60) == [60, 60, 60] and left('month', 360)[1] > 0
+    assert system() == before and witness('windmill') == expected
+    settled('windmill', 'official')
+# The new build deletes jobs by age, and a variable at its end date, while the service is closed. That is no lost data.
+# The probe brings the end of `ending` forward to that moment.
+sql("INSERT INTO variable (workspace_id, path, value, is_secret, description, expires_at) VALUES ('terrace', 'f/synthetic/ending', 'x', false, '', now() + interval '20 minutes'), "
+    "('terrace', 'f/synthetic/lasting', 'x', false, '', now() + interval '1 year')", 'terrace_windmill')
+production.succeed('touch /run/promotion-test-await-cleanup')
 success('windmill')
+with subtest('windmill: finished jobs, results and logs are kept for seven days'):
+    production.succeed('test ! -e /run/promotion-test-await-cleanup')
+    assert sql("SELECT value FROM global_settings WHERE name='retention_period_secs'", 'terrace_windmill') == '604800'
+    assert left('month', 360) == left('days', 5) == [0, 0, 0] and left('week', 5) == [5, 5, 5]
+    # Some left shows that others reached the limit after the closing, not before.
+    assert 0 < left('brink', 60)[1] < 60
+    assert sql("SELECT string_agg(path, ',') FROM variable WHERE expires_at IS NOT NULL", 'terrace_windmill') == 'f/synthetic/lasting'
 with subtest('all three services run the Nix builds'):
     assert {row['runtime'] for row in manifest('/run/current-system').values()} == {'nix'}
     for service in HOSTS:
