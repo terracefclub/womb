@@ -145,7 +145,7 @@ its baseline and the timer was off. Run 2 probably had the same cause; there `re
 builder also could not verify at first that its SFTP endpoint had stopped.
 
 Since run 3 the clean-up waits and then [detaches the run's own deleted server](cloud-rehearsal.md#a-firewall-that-still-lists-a-deleted-server)
-itself; neither has run against Hetzner yet. If a run still ends with exit 3, the reason is in `driver/transcripts/7.3.log` and
+itself; neither has run against Hetzner yet: the [trials of 2026-12-30](cloud-rehearsal.md#a-firewall-that-still-lists-a-deleted-server) did not need them. If a run still ends with exit 3, the reason is in `driver/transcripts/7.3.log` and
 `final-detach-*.json` in the run directory; run the printed `resume-teardown`, which tries again. Afterwards
 a resume that verifies rewrites `receipt.json` to the verified clean-up (`passed` only if every step of the run had
 passed) and keeps what it said before under `teardownHistory`; `driver-resume-*/final-audit.json` holds the passing comparison. A `--delete-after-person-check`
