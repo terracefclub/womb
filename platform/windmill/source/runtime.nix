@@ -1,8 +1,10 @@
 {pkgs}: let
   # Keep this update scoped to image consumers until the pinned package set catches up.
   openssl = assert pkgs.openssl.version == "3.5.9";
-    pkgs.openssl.overrideAttrs (final: _: {
+    pkgs.openssl.overrideAttrs (final: old: {
       version = "3.5.10";
+      # CVE-2026-120664: upstream's fix, as platform/security-fixes applies it.
+      patches = (old.patches or []) ++ [../../security-fixes/patches/openssl-3.5-CVE-2026-120664.patch];
       src = pkgs.fetchurl {
         url = "https://github.com/openssl/openssl/releases/download/openssl-${final.version}/openssl-${final.version}.tar.gz";
         hash = "sha256-gJxzAi372l3HxsaQjLg41Zy7rOYcAvTmtcvws8RWygM=";

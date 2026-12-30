@@ -144,14 +144,31 @@ let
         test -s "$artifact"
       done
     '';
+  # CVE-2026-120664: upstream's fix, as platform/security-fixes applies it.
+  openssl = assert pkgs.openssl.version == "3.5.10";
+    pkgs.openssl.overrideAttrs (old: {
+      patches = (old.patches or []) ++ [../../security-fixes/patches/openssl-3.5-CVE-2026-120664.patch];
+    });
   inherit
     (import ../../glibc-244.nix {
       inherit pkgs;
       expected = "glibc-2.44-94";
+      replacements =
+        map (output: {
+          oldDependency = pkgs.openssl.${output};
+          newDependency = openssl.${output};
+        })
+        pkgs.openssl.outputs;
     })
     libc
     patch
     ;
+  # What the gate may treat as fixed, from the store paths of this build. OpenSSL
+  # links the replaced glibc, so the closure holds it under the rewrite's path.
+  patched = import ../../image-patched.nix {
+    inherit lib libc openssl;
+    rewrite = patch;
+  };
   # Use the original store paths even when another tool also references the
   # same package: each path then gets exactly one replacement. readFile keeps
   # the path's context, so this needs no impure builtins.storePath.
@@ -252,7 +269,7 @@ let
       test -s "$out/receipt.json"
     '';
 in {
-  inherit beforeRewriteRoot runtimeRoot app contract image revision src version libc;
+  inherit beforeRewriteRoot runtimeRoot app contract image revision src version libc patched;
   inherit npmDeps prismaEngines;
   postgresCheck = import ./postgres-check.nix {inherit prismaEngines;};
   inherit (prismaEngines) cargoDeps;
