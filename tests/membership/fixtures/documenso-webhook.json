@@ -1,0 +1,138 @@
+{
+  "event": "DOCUMENT_COMPLETED",
+  "payload": {
+    "id": 87,
+    "envelopeId": "envelope_synthetic0001",
+    "externalId": null,
+    "userId": 1,
+    "authOptions": {
+      "globalAccessAuth": [],
+      "globalActionAuth": []
+    },
+    "formValues": null,
+    "visibility": "EVERYONE",
+    "title": "membership.pdf",
+    "status": "COMPLETED",
+    "createdAt": "2026-12-30T18:00:00.000Z",
+    "updatedAt": "2026-12-30T18:00:00.000Z",
+    "completedAt": "2026-12-30T18:00:00.000Z",
+    "deletedAt": null,
+    "teamId": 1,
+    "templateId": 12,
+    "source": "TEMPLATE",
+    "documentMeta": {
+      "id": "synthetic_meta",
+      "subject": null,
+      "message": null,
+      "timezone": "Etc/UTC",
+      "dateFormat": "yyyy-MM-dd hh:mm a",
+      "redirectUrl": null,
+      "signingOrder": "PARALLEL",
+      "allowDictateNextSigner": false,
+      "typedSignatureEnabled": true,
+      "uploadSignatureEnabled": true,
+      "drawSignatureEnabled": true,
+      "language": "en",
+      "distributionMethod": "EMAIL",
+      "emailSettings": null
+    },
+    "Recipient": [
+      {
+        "id": 50,
+        "envelopeId": "envelope_synthetic0001",
+        "documentId": 87,
+        "templateId": null,
+        "email": "officer@example.invalid",
+        "name": "Example Officer",
+        "token": "SYNTHETIC_SIGNING_TOKEN",
+        "documentDeletedAt": null,
+        "expiresAt": null,
+        "expirationNotifiedAt": null,
+        "signedAt": "2026-12-30T18:00:00.000Z",
+        "authOptions": {
+          "accessAuth": [],
+          "actionAuth": []
+        },
+        "signingOrder": 1,
+        "rejectionReason": null,
+        "role": "VIEWER",
+        "readStatus": "OPENED",
+        "signingStatus": "SIGNED",
+        "sendStatus": "SENT"
+      },
+      {
+        "id": 51,
+        "envelopeId": "envelope_synthetic0001",
+        "documentId": 87,
+        "templateId": null,
+        "email": "member@example.invalid",
+        "name": "Example Member",
+        "token": "SYNTHETIC_SIGNING_TOKEN",
+        "documentDeletedAt": null,
+        "expiresAt": null,
+        "expirationNotifiedAt": null,
+        "signedAt": "2026-12-30T18:00:00.000Z",
+        "authOptions": {
+          "accessAuth": [],
+          "actionAuth": []
+        },
+        "signingOrder": 2,
+        "rejectionReason": null,
+        "role": "SIGNER",
+        "readStatus": "OPENED",
+        "signingStatus": "SIGNED",
+        "sendStatus": "SENT"
+      }
+    ],
+    "recipients": [
+      {
+        "id": 50,
+        "envelopeId": "envelope_synthetic0001",
+        "documentId": 87,
+        "templateId": null,
+        "email": "officer@example.invalid",
+        "name": "Example Officer",
+        "token": "SYNTHETIC_SIGNING_TOKEN",
+        "documentDeletedAt": null,
+        "expiresAt": null,
+        "expirationNotifiedAt": null,
+        "signedAt": "2026-12-30T18:00:00.000Z",
+        "authOptions": {
+          "accessAuth": [],
+          "actionAuth": []
+        },
+        "signingOrder": 1,
+        "rejectionReason": null,
+        "role": "VIEWER",
+        "readStatus": "OPENED",
+        "signingStatus": "SIGNED",
+        "sendStatus": "SENT"
+      },
+      {
+        "id": 51,
+        "envelopeId": "envelope_synthetic0001",
+        "documentId": 87,
+        "templateId": null,
+        "email": "member@example.invalid",
+        "name": "Example Member",
+        "token": "SYNTHETIC_SIGNING_TOKEN",
+        "documentDeletedAt": null,
+        "expiresAt": null,
+        "expirationNotifiedAt": null,
+        "signedAt": "2026-12-30T18:00:00.000Z",
+        "authOptions": {
+          "accessAuth": [],
+          "actionAuth": []
+        },
+        "signingOrder": 2,
+        "rejectionReason": null,
+        "role": "SIGNER",
+        "readStatus": "OPENED",
+        "signingStatus": "SIGNED",
+        "sendStatus": "SENT"
+      }
+    ]
+  },
+  "createdAt": "2026-12-30T18:00:00.000Z",
+  "webhookEndpoint": "https://windmill.terrace.invalid/api/r/f/Membership/documenso"
+}
