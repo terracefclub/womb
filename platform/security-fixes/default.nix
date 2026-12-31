@@ -93,9 +93,10 @@
       patches = (old.patches or []) ++ [(./patches + "/openssl-${branch}-CVE-2026-120664.patch")];
     });
   openssl = patchOpenssl "3.5.10" "3.5" pkgs.openssl;
-  # Its DTLS downgrade test fails now and then on a busy machine, also without the
-  # patch: the test's proxy loses an alert, or the client resends its hello. The
-  # connection is refused either way. So it runs apart, at most three times.
+  # Its DTLS downgrade test fails now and then when other tests run beside it, seen
+  # once without the patch too: a stray close notify replaces the alert it looks
+  # for, or the client has to resend its hello. The connection is refused either
+  # way. So it runs alone, at most three times.
   openssl41 = (patchOpenssl "4.1.1" "4.1" pkgs.openssl_4_1).overrideAttrs (old: {
     preCheck =
       (old.preCheck or "")
