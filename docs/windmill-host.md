@@ -94,7 +94,8 @@ blocked. Approved users use their own Keycloak accounts; unlisted existing
 Windmill accounts are disabled without deleting their data.
 
 Bootstrap writes/read-checks the closed OAuth signup policy, disables telemetry,
-Hub synchronization and SMTP, and configures the named Keycloak provider. Every
+Hub synchronization and SMTP, keeps finished jobs for `terrace.windmill.jobRetentionDays`
+(7 by default; Windmill deletes older ones for good), and configures the named Keycloak provider. Every
 bootstrap begins by removing the public readiness marker, including invalid
 inputs and failed reconciliation. nginx returns503 until successful rotation
 and approval/provider reconciliation. Server restart and stop also remove that

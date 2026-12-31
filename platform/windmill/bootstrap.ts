@@ -9,7 +9,7 @@ const READY = '/run/terrace-windmill-ready'
 let stage = 'input policy'
 const failed = () => new Error('Windmill bootstrap rejected.')
 
-async function bootstrap(path: string, port: number, expectedOrigin: string) {
+async function bootstrap(path: string, port: number, expectedOrigin: string, jobRetentionDays: number) {
   const ready = READY;
   // Remove readiness before even parsing: failed reconciliation must close ingress.
   rmSync(ready, { force: true })
@@ -61,6 +61,7 @@ async function bootstrap(path: string, port: number, expectedOrigin: string) {
   const settings: Record<string, unknown> = {
     require_preexisting_user_for_oauth: true, disable_stats: true, disable_hub: true,
     sync_hub_resource_types_daily: false, smtp_settings: {}, job_default_timeout: 30, base_url: input.origin,
+    retention_period_secs: jobRetentionDays * 86400,
     oauths: { keycloak: keycloakProvider(input) },
   }
   for (const [key, value] of Object.entries(settings)) {
@@ -154,8 +155,8 @@ if (import.meta.main) {
       process.on(name, () => { try { rmSync(READY, {force:true}) } finally { process.exit(code) } })
     }
     stage = 'input policy'
-    if (process.argv.length !== 5 || !/^[0-9]+$/.test(process.argv[3]!) || Number(process.argv[3]) < 1024 || Number(process.argv[3]) > 65535) throw failed()
-    await bootstrap(process.argv[2]!, Number(process.argv[3]), process.argv[4]!)
+    if (process.argv.length !== 6 || !/^([1-9]|[12][0-9]|30)$/.test(process.argv[5]!) || !/^[0-9]+$/.test(process.argv[3]!) || Number(process.argv[3]) < 1024 || Number(process.argv[3]) > 65535) throw failed()
+    await bootstrap(process.argv[2]!, Number(process.argv[3]), process.argv[4]!, Number(process.argv[5]))
   } catch {
     try { rmSync(READY, {force:true}) } catch { /* Keep raw filesystem diagnostics private. */ }
     console.error('Windmill bootstrap failed at ' + stage + '; ingress remains closed. Raw diagnostics suppressed.')
