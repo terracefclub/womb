@@ -67,7 +67,7 @@ let
     inherit src;
     patches = lockPatches;
     fetcherVersion = 2;
-    hash = "sha256-kuOdn0i4+H58nn/WIV7NKdZm40qDsgOEghPudwh9I3M=";
+    hash = "sha256-npYrOeQUFrD2i9aYBeCgXOJI8cgWNWzAY8lLRmOJUD4=";
   };
   built = assert pkgs.documenso.version == version && pin.version == "v" + version;
     (pkgs.documenso.override {prisma-engines_6 = prismaEngines;}).overrideAttrs (old: {
