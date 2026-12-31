@@ -154,8 +154,8 @@ resume compares the inventory once and makes no absence reads: the receipt says 
 **Without a rental, 2026-12-29:** `check` on trunk `3ef77c4` passed all 14 steps on the virtual machine, 160 ms away with ten minutes of
 load. The builds went through `heavy-room` and the memory watch below ran. The detach and the rewritten receipt did not: they need a provider.
 
-**Without a rental, 2026-12-31:** `check` on trunk `f5a0bce` passed all 14 steps again, now with the patched OpenSSL, website `c7c3162`, seven days of
-Windmill job history and the memory watch during installation. Ten minutes of load: 33,600 requests, 296 large scripts, two backups, none failed.
+**Without a rental, 2026-12-31:** `check` on trunk `f5a0bce` passed all 14 steps again, now with the patched OpenSSL, website `c7c3162`, 60,000 Windmill
+jobs from the last seven days and the memory watch during installation. Ten minutes of load: 33,600 requests, 296 large scripts, two backups, none failed.
 
 **Before a run, make sure nothing else on the builder is using this user's memory:** `platform/heavy-room` looks once and cannot keep it free.
 The host steps (`check`, `run` and a lease alike) therefore keep looking, before each step and, while they wait on a command,

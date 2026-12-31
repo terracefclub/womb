@@ -213,7 +213,8 @@ Every builder run purged its guest disks. `965995af` and `caed5416`
 also purged their accounts, keys and repository.
 
 From the nixpkgs update merged on 2026-12-22 (#192) until `bd8b733`, the steps that switch a guest off watched the wrapper that starts
-QEMU, not QEMU. The driver's separate search for guests of the run did cover QEMU in those runs.
+QEMU, not QEMU. The driver's separate search for guests of the run did cover QEMU in those runs. A first attempt at `bd8b733` ended before its
+guests started: `cache.nixos.org` did not answer.
 
 In the cloud leg the backups went to Hetzner while the application guests stayed
 on the falcon builder. Documenso, Windmill and Vaultwarden each moved from the

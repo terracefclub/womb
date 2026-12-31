@@ -476,11 +476,13 @@ The exact kept `c7c3162` archives passed the relocated release smoke. Womb `bd8b
 
 Both were purged afterwards. Four earlier attempts at `6510d61` failed, none on recovery:
 
-- Two stopped at the 1800-second build limit: new OpenSSL and glibc patches had to go through every guest first.
+- Two stopped at the 1800-second build limit while building hundreds of packages from source, among them Home Assistant and TensorFlow (for
+  Frigate). Why the store and the cache lacked them is not established.
 - Two stopped where the original guests are switched off. Since the nixpkgs update merged on 2026-12-22 (#192) the test driver starts QEMU through a
   wrapper, and the check looked at the wrapper. It now follows it to the QEMU process.
 
-After a change to a library that everything uses, build the driver first, without that limit:
+When the builder's store may not hold these packages, for example after a nixpkgs update, build the driver first, without that limit. The
+command asks for four hours clear of the reserved night window.
 
 ```sh
 BUILD_LOCK=$HOME/.falcon-heavy.lock CHECK_TIMEOUT=14400 CHECK_BUILD_TIMEOUT=10800 CHECK_OUT_LINK=/absolute/private/new-link \
