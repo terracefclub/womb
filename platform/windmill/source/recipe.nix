@@ -204,13 +204,12 @@
   app = (patch unpatched) // {inherit (unpatched) src;};
 in {
   inherit libc unpatched app ui src npmDeps codegen version rev auditCargo;
-  # What the gate may treat as fixed, from the store paths of this build. The
-  # closure reaches OpenSSL through the rewrite of a store path, so ask the same way.
+  # What the gate may treat as fixed, from the store paths of this build.
   patched = import ../../image-patched.nix {
-    inherit (pkgs) lib;
-    inherit libc;
+    inherit pkgs libc;
     inherit (runtime) openssl;
-    rewrite = drv: patch (builtins.storePath (builtins.readFile (pkgs.writeText "windmill-tool-path" (toString drv))));
+    named = runtime.openssl;
+    rewrite = patch;
   };
   inherit (import ./image.nix {inherit pkgs app version rev runtime patch;}) image runtimeRoot;
   beforeRewriteRoot =

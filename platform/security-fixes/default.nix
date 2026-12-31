@@ -97,13 +97,21 @@
 
   # OpenSSL links the replaced glibc, so a rewritten closure holds it under the
   # rewrite's path, not its build's. Reading those paths needs the builds.
-  opensslFixed = rewrite: build: {
+  # An output rewritten on its own can get another path than the same output
+  # inside a closure, so the closure's rewrite is applied to a file naming them.
+  opensslFixed = rewrite: replacements: named: build: let
+    plain = path: builtins.unsafeDiscardStringContext (toString path);
+    names = lib.concatMapStringsSep "\n" (output: "${named.${output}}") named.outputs;
+    rewritten = lib.splitString "\n" (plain (builtins.readFile (rewrite (pkgs.writeText "openssl-paths" names))));
+  in {
     package = "openssl";
     inherit (build) version;
     advisories = ["CVE-2026-120664"];
-    paths = lib.concatMap (output:
-      map (path: builtins.unsafeDiscardStringContext (toString path)) [build.${output} (rewrite build.${output})])
-    build.outputs;
+    # Naming an OpenSSL the rewrite does not replace would pass it off as patched.
+    paths = assert lib.assertMsg (lib.all (output:
+      lib.any (r: r.oldDependency == named.${output} && r.newDependency == build.${output}) replacements)
+    named.outputs) "platform/security-fixes: the rewrite does not replace this OpenSSL with the patched one.";
+      map (output: plain build.${output}) build.outputs ++ rewritten;
   };
 
   replace = old: new:
@@ -159,8 +167,8 @@ in rec {
       advisories = ["CVE-2026-136270" "CVE-2026-146837" "CVE-2026-146838"];
       paths = map (output: builtins.unsafeDiscardStringContext glibc.${output}.outPath) glibc.outputs;
     }
-    (opensslFixed patch openssl)
-    (opensslFixed patch openssl41)
+    (opensslFixed patch replacements pkgs.openssl openssl)
+    (opensslFixed patch replacements pkgs.openssl_4_1 openssl41)
   ];
   # Store names the rewrite changes, for the closure audit.
   renamed = let

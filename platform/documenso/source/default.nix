@@ -149,16 +149,17 @@ let
     pkgs.openssl.overrideAttrs (old: {
       patches = (old.patches or []) ++ [../../security-fixes/patches/openssl-3.5-CVE-2026-120664.patch];
     });
+  opensslReplacements =
+    map (output: {
+      oldDependency = pkgs.openssl.${output};
+      newDependency = openssl.${output};
+    })
+    pkgs.openssl.outputs;
   inherit
     (import ../../glibc-244.nix {
       inherit pkgs;
       expected = "glibc-2.44-94";
-      replacements =
-        map (output: {
-          oldDependency = pkgs.openssl.${output};
-          newDependency = openssl.${output};
-        })
-        pkgs.openssl.outputs;
+      replacements = opensslReplacements;
     })
     libc
     patch
@@ -166,8 +167,10 @@ let
   # What the gate may treat as fixed, from the store paths of this build. OpenSSL
   # links the replaced glibc, so the closure holds it under the rewrite's path.
   patched = import ../../image-patched.nix {
-    inherit lib libc openssl;
+    inherit pkgs libc openssl;
+    named = pkgs.openssl;
     rewrite = patch;
+    replacements = opensslReplacements;
   };
   # Use the original store paths even when another tool also references the
   # same package: each path then gets exactly one replacement. readFile keeps
