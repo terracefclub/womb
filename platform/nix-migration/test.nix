@@ -273,5 +273,6 @@ in {
     ''
     + import ../test-trust.nix {inherit pkgs;}
     + builtins.readFile ./retained.py
+    + builtins.readFile ../rehearsal/guest_process.py
     + builtins.readFile ./scenario.py;
 }

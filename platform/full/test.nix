@@ -396,5 +396,6 @@ in {
     + "GATEWAY_NAMES = ${builtins.toJSON gatewayNames}\n"
     + import ../test-trust.nix {inherit pkgs;}
     + builtins.readFile ../website-gateway/lifecycle_steps.py
+    + builtins.readFile ../rehearsal/guest_process.py
     + builtins.readFile ./scenario.py;
 }

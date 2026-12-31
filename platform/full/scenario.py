@@ -783,8 +783,7 @@ def quiesce_writers():
 
 def stopped_guest(machine):
     assert machine.process is not None
-    pid = machine.process.pid
-    assert Path(f'/proc/{pid}/comm').read_text().startswith('qemu-system')
+    pid = guest_process(machine.process.pid)
     start = Path(f'/proc/{pid}/stat').read_text().rsplit(') ', 1)[1].split()[19]
     machine.execute('systemctl poweroff --no-block', check_return=False, check_output=False, timeout=10)
     machine.wait_for_shutdown(timeout=datetime.timedelta(seconds=90))
@@ -1189,8 +1188,7 @@ with subtest('verified recovery and final stop of every guest'):
     final_guests = []
     for machine in [gateway, automation, relay, client]:
         assert machine.process is not None
-        pid = machine.process.pid
-        assert Path(f'/proc/{pid}/comm').read_text().startswith('qemu-system')
+        pid = guest_process(machine.process.pid)
         start = Path(f'/proc/{pid}/stat').read_text().rsplit(') ', 1)[1].split()[19]
         assert start.isascii() and start.isdigit()
         machine.execute('systemctl poweroff --no-block', check_return=False, check_output=False, timeout=10)
