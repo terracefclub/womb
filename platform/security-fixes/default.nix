@@ -85,6 +85,27 @@
       expected = "glibc-2.44-94";
     }).libc;
 
+  # CVE-2026-120664: quadratic RFC 3779 path validation. Upstream's commits, kept
+  # here because GitHub's generated patches can change. The releases that carry
+  # them (3.5.11, 4.1.2) are due 2027-01-26.
+  patchOpenssl = version: branch: package:
+    (at version package).overrideAttrs (old: {
+      patches = (old.patches or []) ++ [(./patches + "/openssl-${branch}-CVE-2026-120664.patch")];
+    });
+  openssl = patchOpenssl "3.5.10" "3.5" pkgs.openssl;
+  openssl41 = patchOpenssl "4.1.1" "4.1" pkgs.openssl_4_1;
+
+  # OpenSSL links the replaced glibc, so a rewritten closure holds it under the
+  # rewrite's path, not its build's. Reading those paths needs the builds.
+  opensslFixed = rewrite: build: {
+    package = "openssl";
+    inherit (build) version;
+    advisories = ["CVE-2026-120664"];
+    paths = lib.concatMap (output:
+      map (path: builtins.unsafeDiscardStringContext (toString path)) [build.${output} (rewrite build.${output})])
+    build.outputs;
+  };
+
   replace = old: new:
     map (output: {
       oldDependency = old.${output};
@@ -101,7 +122,9 @@ in rec {
     ++ sqliteReplacements
     ++ replace pkgs.speex speex
     ++ replace pkgs.cjson cjson
-    ++ replace pkgs.libsndfile libsndfile;
+    ++ replace pkgs.libsndfile libsndfile
+    ++ replace pkgs.openssl openssl
+    ++ replace pkgs.openssl_4_1 openssl41;
   patch = drv: pkgs.replaceDependencies {inherit drv replacements;};
   # K3s keeps its server, containerd shim and CNI plugins compressed inside its
   # binary, where a rewrite cannot reach the paths they name. It is built against
@@ -125,10 +148,10 @@ in rec {
       inherit (base) meta;
       passthru = base.passthru // {inherit (base) pname version name;};
     };
-  libraries = {inherit glibc speex cjson libsndfile sqlite;};
+  libraries = {inherit glibc speex cjson libsndfile sqlite openssl openssl41;};
   # Advisories that the graft fixes under an unchanged version, which a scanner
   # cannot see. The closure gate (tools/closure-release-gate.py) drops them only
-  # for a closure whose glibc paths of that version are all among these builds.
+  # for a closure whose paths of that package and version are all among these.
   patched = [
     {
       package = "glibc";
@@ -136,6 +159,8 @@ in rec {
       advisories = ["CVE-2026-136270" "CVE-2026-146837" "CVE-2026-146838"];
       paths = map (output: builtins.unsafeDiscardStringContext glibc.${output}.outPath) glibc.outputs;
     }
+    (opensslFixed patch openssl)
+    (opensslFixed patch openssl41)
   ];
   # Store names the rewrite changes, for the closure audit.
   renamed = let
