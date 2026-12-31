@@ -16,7 +16,7 @@ nix build --impure --no-link --print-out-paths -f platform/vaultwarden/web-sourc
 [`web-vault-security.patch`](../platform/vaultwarden/web-vault-security.patch)
 moves the npm packages with published advisories to fixed releases, in
 `package.json` and `package-lock.json` only: node-forge 1.5.0, PapaParse 5.7.2,
-multer 2.5.0, Angular 21.2.25, vite 7.3.8, ws 7.5.14 and 8.23.0, parse5 8.1.1
+multer 2.5.0, Angular 21.2.25, vite 7.3.8, ws 7.5.16 and 8.23.4, parse5 8.1.1
 and probe-image-size 7.5.0. Drop each change when upstream's lockfile has it.
 
 The functional check (`platform/vaultwarden-functional-check TFC_SOURCE`) compares
