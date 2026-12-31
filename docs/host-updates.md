@@ -601,6 +601,11 @@ roster-journal migration, `DatabaseError 42710` and the conflicting enum type.
 The old revision marker, migration ledger and fixture data matched their
 pre-migration state. This run used synthetic data on the Linux builder.
 
+On 2026-12-31, Womb `6510d61` passed the drill with the kept `680ad56` and
+`c7c3162` archives (174 assertions in 1159.8 seconds, synthetic data). An attempt
+before it was cut off after 900 seconds, the default limit for one build; the
+command now allows an hour.
+
 ### Rerun the production update drill
 
 On the x86-64 Linux builder, use the kept pair for the current website pin, the

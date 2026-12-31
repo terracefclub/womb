@@ -323,7 +323,7 @@ def restore_snapshot(snapshot, destination):
 
 def power_off(machine, role):
     assert machine.process is not None
-    pid = machine.process.pid
+    pid = guest_process(machine.process.pid)
     start = Path(f'/proc/{pid}/stat').read_text().rsplit(') ', 1)[1].split()[19]
     machine.execute('systemctl poweroff --no-block', check_return=False, check_output=False, timeout=10)
     machine.wait_for_shutdown(timeout=datetime.timedelta(seconds=90))
