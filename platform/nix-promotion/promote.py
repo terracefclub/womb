@@ -28,11 +28,13 @@ import tempfile
 import time
 
 import checks
-from retained import RETAINED, RETAINED_DATABASES, digest_query
+from retained import EXPIRING, RETAINED, RETAINED_DATABASES, bounded, digest_query
 
 GIB = 2**30
 UNIT = 'terrace-promote-run.service'
 HOLD_TAG = 'rollback-hold'
+# What Windmill keeps finished jobs for when no setting says otherwise.
+WINDMILL_JOB_SECONDS = 30 * 86400
 # No Windmill worker serves a tag with this prefix, so a job that carries it cannot start.
 HELD_JOB = 'terrace-held:'
 PROFILE = Path('/nix/var/nix/profiles/system')
@@ -288,21 +290,43 @@ class Promotion:
             if self.host.state(unit) != 'active':
                 raise Failed(f'{unit} is not running')
 
-    def witness(self, cutoff=None):
+    def job_limits(self):
+        """How long Windmill keeps finished jobs: now, and under the new system. None is for ever."""
+        stored = self.host.sql("SELECT coalesce((SELECT value::text FROM global_settings WHERE name='retention_period_secs'), '')", 'terrace_windmill')
+        now = int(stored) if re.fullmatch('-?[0-9]+', stored) else WINDMILL_JOB_SECONDS
+        days = self.manifest(self.target)['services']['windmill'].get('jobRetentionDays')
+        return [seconds if seconds > 0 else None for seconds in (now, 86400 * days if days else now)]
+
+    def job_floor(self):
+        """The new build deletes finished jobs by age as soon as it runs. Those that can reach the limit before the
+        last comparison, which the time limit bounds, may be gone by then and that is no loss."""
+        limits = [seconds for seconds in self.job_limits() if seconds]
+        if not limits:
+            return '-infinity'
+        return self.host.sql(f"SELECT (now() - interval '{min(limits) - 60 * self.config['deadlineMinutes']} seconds')::text", 'terrace_windmill')
+
+    def witness(self, bounds=None):
         """One-way digests of the data that must not change. None of it leaves PostgreSQL."""
         database = RETAINED_DATABASES[self.name]
-        if self.name == 'windmill' and cutoff is None:
-            cutoff = self.host.sql("SELECT coalesce(max(completed_at)::text, '-infinity') FROM v2_job_completed", database)
-        values = {name: self.host.sql(digest_query(rows.replace('@CUTOFF@', cutoff or '')), database, timeout=600)
-                  for name, rows in RETAINED[self.name].items()}
+        if bounds is None:
+            bounds = {}
+            if self.name == 'windmill':
+                bounds = {'cutoff': self.host.sql("SELECT coalesce(max(completed_at)::text, '-infinity') FROM v2_job_completed", database),
+                          'floor': self.job_floor(),
+                          'until': self.host.sql(f"SELECT (now() + interval '{self.config['deadlineMinutes']} minutes')::text", database)}
+        values = {name: self.host.sql(digest_query(bounded(rows, **bounds)), database, timeout=600) for name, rows in RETAINED[self.name].items()}
         if self.name == 'vaultwarden':
             values['signingKey'] = file_hash(self.root / 'var/lib/vaultwarden/rsa_key.pem')
-        return {'cutoff': cutoff, 'values': values}
+        return {'bounds': bounds, 'values': values}
 
-    def same_data(self):
+    def same_data(self, restored=False):
+        """A restored database has not been open to Windmill, so there everything must be back."""
         expected = self.journal['witness']
-        found = self.witness(expected['cutoff'])['values']
-        changed = sorted(name for name, value in expected['values'].items() if found[name] != value)
+        # An attempt by an earlier version of this command noted only the cutoff, and compared everything.
+        bounds = expected['bounds'] if 'bounds' in expected else {'cutoff': expected['cutoff'] or ''}
+        found = self.witness(bounds)['values']
+        changed = sorted(name for name, value in expected['values'].items()
+                         if found[name] != value and (restored or name not in EXPIRING))
         if changed:
             raise Failed('stored data changed: ' + ', '.join(changed))
 
@@ -589,6 +613,14 @@ class Promotion:
         if due != '0':
             say(f'  NOTE   {due} Windmill job(s) are due in the next {self.config["deadlineMinutes"]} minutes. They are held while the service is closed '
                 'and run late, once, when it is open again.')
+        now, wanted = self.job_limits()
+        if wanted and (not now or wanted < now):
+            old = self.host.sql(f"SELECT count(*) FROM v2_job_completed WHERE completed_at <= now() - interval '{wanted} seconds'", 'terrace_windmill')
+            say(f'  NOTE   The new system keeps finished Windmill jobs for {wanted // 86400} days. {old} older one(s) are deleted for good when it starts.')
+        expiring = self.host.sql(f"SELECT count(*) FROM v2_job_completed WHERE completed_at <= '{self.job_floor()}'", 'terrace_windmill')
+        if expiring != '0':
+            say(f'  NOTE   {expiring} finished Windmill job(s) reach their age limit before the time limit of this move, or already have. '
+                'Windmill may delete them meanwhile, so their loss does not count as one.')
         return 'no Python 3.13, sign-in bindings reviewed'
 
     def running_jobs(self):
@@ -892,7 +924,7 @@ class Promotion:
                         self.restore_tree(path)
                     if self.name == 'windmill':
                         self.restore_bindings(manifest['services']['windmill']['inputs'])
-                    self.same_data()
+                    self.same_data(restored=True)
                 with self.step('switch back to the official system'):
                     self.activate(original)
                 if self.name == 'windmill':
