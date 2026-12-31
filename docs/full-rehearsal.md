@@ -465,6 +465,32 @@ into the restored outbox; the invitation files still name the applicants),
 erasure confirmations, every file `0600` and owned by the CMS account). The
 receipt records each step's seconds.
 
+### Observed rehearsals with website `c7c3162` — December 31, 2026
+
+The exact kept `c7c3162` archives passed the relocated release smoke. Womb `bd8b733` then ran the rehearsals, one at a time:
+
+| Flags | Run | Scenario | Result |
+| --- | --- | --- | --- |
+| `--all-services` | `fd28ba4f` | 1709.79 s | passed |
+| (default) | `7e3d38b6` | 585.55 s | passed |
+
+Both were purged afterwards. Four earlier attempts at `6510d61` failed, none on recovery:
+
+- Two stopped at the 1800-second build limit: new OpenSSL and glibc patches had to go through every guest first.
+- Two stopped where the original guests are switched off. Since the nixpkgs update merged on 2026-12-22 (#192) the test driver starts QEMU through a
+  wrapper, and the check looked at the wrapper. It now follows it to the QEMU process.
+
+After a change to a library that everything uses, build the driver first, without that limit:
+
+```sh
+BUILD_LOCK=$HOME/.falcon-heavy.lock CHECK_TIMEOUT=14400 CHECK_BUILD_TIMEOUT=10800 CHECK_OUT_LINK=/absolute/private/new-link \
+  ./platform/run-check --impure --file platform/full-check.nix --argstr runId 00000000000000000000000000000000 \
+  --argstr webArchive WEB_ARCHIVE --argstr cmsArchive CMS_ARCHIVE --argstr tfcSource TFC_SOURCE \
+  --arg withDocumenso true --arg withDocumensoSigning true --arg withRelayPeers true --arg withApplications true driver
+```
+
+Leave out the four `--arg` settings for the default rehearsal.
+
 ### Observed all-services rehearsal with website `772f72f` — December 15, 2026 (Pacific)
 
 The exact kept website `772f72f` archives passed the relocated release smoke.

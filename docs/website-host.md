@@ -2,7 +2,9 @@
 
 > **Note, 2026-12-30.** Staging re-pinned to website `dev` `c7c3162` (website PRs #47 and #48): the
 > packaged importer now refuses suspected credentials before writing content. Same Node and migration
-> list; production's pin is unchanged until it is promoted. Its predecessor's notes follow.
+> list; production's pin is unchanged until it is promoted. On 2026-12-31 this pin passed the release smoke test,
+> [all-services recovery](full-rehearsal.md#observed-rehearsals-with-website-c7c3162--december-31-2026) and the
+> [signed update drill](host-updates.md#rerun-the-production-update-drill). Its predecessor's notes follow.
 
 > **Note, 2026-12-28.** Re-pinned to website `dev` `36a4651` (Node 24.24.0, the platform
 > nixpkgs `nodejs_24`; one new CMS migration, `20261224_150132_menus`). The pins name the

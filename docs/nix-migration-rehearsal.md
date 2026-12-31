@@ -202,6 +202,8 @@ Synthetic data only. Builder-run commits are from before the squash.
 | Run | Recovery store | Commit | Outcome |
 | --- | --- | --- | --- |
 | Cloud leg, 2026-12-26 | Disposable Hetzner host in Helsinki | `e6e5443` | 46 of 46 steps passed, 09:02 to 09:59 UTC, 2 snapshots read back |
+| `458559f2`, 2026-12-31 | Second test guest | `bd8b733` | 46 steps passed in 1,618 s |
+| `89dded30`, 2026-12-31 | Second test guest | trunk `6510d61` | 46 steps passed in 1,619 s |
 | `caed5416`, 2026-12-30 | Separate stock Debian host on the builder | trunk `43461fe` | 46 steps passed in 1,591 s, 2 snapshots read back |
 | `7bb95f4e`, 2026-12-29 | Second test guest | `d26775e` (trunk `3ef77c4` and a `heavy-room` change) | 46 steps passed in 1,538 s |
 | `eb6034b5`, 2026-12-23 | Second test guest | `ddf9f1f`, on the 2026-12-16 nixpkgs revision | 46 steps passed in 2,235 s |
@@ -209,6 +211,9 @@ Synthetic data only. Builder-run commits are from before the squash.
 
 Every builder run purged its guest disks. `965995af` and `caed5416`
 also purged their accounts, keys and repository.
+
+From the nixpkgs update merged on 2026-12-22 (#192) until `bd8b733`, the steps that switch a guest off watched the wrapper that starts
+QEMU, not QEMU. The driver's separate search for guests of the run did cover QEMU in those runs.
 
 In the cloud leg the backups went to Hetzner while the application guests stayed
 on the falcon builder. Documenso, Windmill and Vaultwarden each moved from the

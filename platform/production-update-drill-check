@@ -11,7 +11,7 @@ previous_cms=$(realpath "$5")
 export CHECK_ROOM_GIB="${CHECK_ROOM_GIB:-13}"
 # The guests alone take about 20 minutes, more than run-check's limits allow by default.
 export CHECK_TIMEOUT="${CHECK_TIMEOUT:-3600}"
-export CHECK_BUILD_TIMEOUT="${CHECK_BUILD_TIMEOUT:-2700}"
+export CHECK_BUILD_TIMEOUT="${CHECK_BUILD_TIMEOUT:-$CHECK_TIMEOUT}"
 cd "$(dirname "$0")"
 exec ./run-check --impure --file production-update-drill-check.nix \
   --argstr webArchive "$web_archive" --argstr cmsArchive "$cms_archive" --argstr tfcSource "$tfc_source" \
