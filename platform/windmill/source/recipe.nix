@@ -204,6 +204,13 @@
   app = (patch unpatched) // {inherit (unpatched) src;};
 in {
   inherit libc unpatched app ui src npmDeps codegen version rev auditCargo;
+  # What the gate may treat as fixed, from the store paths of this build.
+  patched = import ../../image-patched.nix {
+    inherit pkgs libc;
+    inherit (runtime) openssl;
+    named = runtime.openssl;
+    rewrite = patch;
+  };
   inherit (import ./image.nix {inherit pkgs app version rev runtime patch;}) image runtimeRoot;
   beforeRewriteRoot =
     (import ./image.nix {

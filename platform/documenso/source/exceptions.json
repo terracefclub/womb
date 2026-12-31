@@ -168,6 +168,72 @@
         "platform/security-fixes/patches/CVE-2026-154740.patch"
       ],
       "expires": "2027-02-01"
+    },
+    {
+      "advisory": "CVE-2026-120664",
+      "packageType": "nix",
+      "package": "openssl",
+      "version": "3.5.10",
+      "severity": "HIGH",
+      "scopes": [
+        "archive"
+      ],
+      "reason": "Patched, version unchanged: the image holds the OpenSSL built with upstream's fix. An image scan reads the version and takes no store-path proof.",
+      "evidence": [
+        "platform/security-fixes/patches/openssl-3.5-CVE-2026-120664.patch",
+        "platform/image-patched.nix: the same gate run proves every openssl 3.5.10 path of the runtime closure the image is built from"
+      ],
+      "expires": "2027-02-15"
+    },
+    {
+      "advisory": "CVE-2026-120664",
+      "packageType": "binary",
+      "package": "openssl",
+      "version": "3.5.10",
+      "severity": "HIGH",
+      "scopes": [
+        "archive"
+      ],
+      "reason": "Patched, version unchanged: the image holds the OpenSSL built with upstream's fix. An image scan reads the version and takes no store-path proof.",
+      "evidence": [
+        "platform/security-fixes/patches/openssl-3.5-CVE-2026-120664.patch",
+        "platform/image-patched.nix: the same gate run proves every openssl 3.5.10 path of the runtime closure the image is built from"
+      ],
+      "expires": "2027-02-15"
+    },
+    {
+      "advisory": "CVE-2026-157917",
+      "packageType": "nix",
+      "package": "openjpeg",
+      "version": "2.5.4",
+      "severity": "HIGH",
+      "scopes": [
+        "closure"
+      ],
+      "reason": "Not built: the heap over-read is in OpenJPEG's JPIP server, which this package does not compile.",
+      "evidence": [
+        "https://nvd.nist.gov/vuln/detail/CVE-2026-157917",
+        "The output holds libopenjp2 and the codec tools, no libopenjpip or opj_server",
+        "No upstream release or merged fix on 2026-12-30; uclouvain/openjpeg pull request 1719 is open and unreviewed"
+      ],
+      "expires": "2027-02-15"
+    },
+    {
+      "advisory": "CVE-2026-157918",
+      "packageType": "nix",
+      "package": "openjpeg",
+      "version": "2.5.4",
+      "severity": "HIGH",
+      "scopes": [
+        "closure"
+      ],
+      "reason": "Not built: the null dereference is in OpenJPEG's JPIP server, which this package does not compile.",
+      "evidence": [
+        "https://nvd.nist.gov/vuln/detail/CVE-2026-157918",
+        "The output holds libopenjp2 and the codec tools, no libopenjpip or opj_server",
+        "No upstream release or merged fix on 2026-12-30; uclouvain/openjpeg pull request 1719 is open and unreviewed"
+      ],
+      "expires": "2027-02-15"
     }
   ]
 }
