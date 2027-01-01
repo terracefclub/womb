@@ -476,7 +476,7 @@ The exact kept `c7c3162` archives passed the relocated release smoke. Womb `bd8b
 
 Both were purged afterwards. Four earlier attempts at `6510d61` failed, none on recovery:
 
-- Two stopped at the 1800-second build limit with a store that no longer held the builds (see "Why a driver build can be cold" below).
+- Two stopped at the 1800-second build limit with a store that did not hold the builds (see "Why a driver build can be cold" below).
 - Two stopped where the original guests are switched off. Since the nixpkgs update merged on 2026-12-22 (#192) the test driver starts QEMU through a
   wrapper, and the check looked at the wrapper. It now follows it to the QEMU process.
 
