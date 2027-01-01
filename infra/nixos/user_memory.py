@@ -5,6 +5,9 @@ processes back: a test browser then stands still until its step's time limit, an
 This looks at the slice and names the largest process that is not the run's own. It never signals anything.
 Guests run in system.slice are outside that limit; for them `machine_problem` looks at the machine's own memory.
 
+`build_problem` is for a `nix build` client (platform/run-check): its builders run under the Nix daemon, in the
+daemon's own cgroup, below the daemon process that serves that client.
+
 Only PIDs, memory and program names are reported: another job's arguments may be private.
 """
 from contextlib import contextmanager
@@ -30,7 +33,11 @@ MACHINE_MARGIN = 2048 * MIB
 
 def read_slice(cgroups, uid):
     """(limit, held, pressure) of the user's slice; None when there is no readable limit."""
-    group = Path(cgroups) / "user.slice" / f"user-{uid}.slice"
+    return read_group(Path(cgroups) / "user.slice" / f"user-{uid}.slice")
+
+
+def read_group(group):
+    """`read_slice` for any cgroup directory."""
     limits = []
     try:
         for name in ("memory.high", "memory.max"):
@@ -111,6 +118,11 @@ def largest(table, mine, root):
     return total, f"PID {pid} ({others[pid][2]}){started} with {others[pid][1] // MIB} MiB"
 
 
+def short_of(reading):
+    limit, held, pressure = reading
+    return limit - held <= MARGIN or (pressure >= PRESSURE and limit - held <= NEAR)
+
+
 def problem(root, markers, *, cgroups="/sys/fs/cgroup", proc="/proc", uid=None):
     """Why this run cannot go on, as one line; None while there is memory, or only the run itself fills it."""
     uid = os.getuid() if uid is None else uid
@@ -118,7 +130,7 @@ def problem(root, markers, *, cgroups="/sys/fs/cgroup", proc="/proc", uid=None):
     if reading is None:
         return None
     limit, held, pressure = reading
-    if limit - held > MARGIN and (pressure < PRESSURE or limit - held > NEAR):
+    if not short_of(reading):
         return None
     try:
         table = processes(proc, uid)
@@ -132,8 +144,9 @@ def problem(root, markers, *, cgroups="/sys/fs/cgroup", proc="/proc", uid=None):
             f"{found[1]}. Nothing was stopped.")
 
 
-def machine_problem(root, markers, *, meminfo="/proc/meminfo", pressure_file="/proc/pressure/memory", proc="/proc"):
-    """`problem` for guests in system.slice: `markers` also match a process's cgroup (the run's own unit)."""
+def machine_problem(root, markers, *, meminfo="/proc/meminfo", pressure_file="/proc/pressure/memory", proc="/proc", also=()):
+    """`problem` for guests in system.slice: `markers` also match a process's cgroup (the run's own unit). `also`
+    names further roots of the run's processes."""
     try:
         available = next(int(line.split()[1]) * 1024 for line in Path(meminfo).read_text().splitlines()
                          if line.startswith("MemAvailable:"))
@@ -148,12 +161,56 @@ def machine_problem(root, markers, *, meminfo="/proc/meminfo", pressure_file="/p
         return None
     mine = own(table, root, markers)
     mine |= {pid for pid, entry in table.items() if any(marker in entry[4] for marker in markers)}
+    for other in also:
+        mine |= own(table, other, [])
     found = largest(table, mine, root)
     if found is None:
         return None
     return (f"the builder's memory is short ({available // MIB} MiB available, pressure {pressure:.0f} percent), and "
             f"processes that are not this run's hold {found[0] // MIB} MiB; the largest is {found[1]}. "
             "Nothing was stopped.")
+
+
+DAEMON = "/nix-daemon.service"
+
+
+def daemon_worker(client, proc="/proc"):
+    """The Nix daemon's process for the client with PID `client`; None without one. The daemon puts that PID in the
+    process's arguments, and everything it builds for the client runs below it."""
+    try:
+        table = processes(proc)
+    except OSError:
+        return None
+    for pid, entry in table.items():
+        parts = entry[3].split(b"\0")
+        if DAEMON in entry[4] and (parts[0] == b"nix-daemon.worker-%d" % client  # Nix 2.36
+                                   or (parts[0].endswith(b"nix-daemon") and parts[1:2] == [b"%d" % client])):
+            return pid
+    return None
+
+
+def build_problem(client, markers, *, cgroups="/sys/fs/cgroup", meminfo="/proc/meminfo", proc="/proc", uid=None):
+    """`problem` for a running `nix build`: this user's slice (the client evaluates there), then the Nix daemon's
+    limit, which every user's builds share, then the machine. Without the daemon's process for this client, its
+    builds cannot be told from others', so only the first is looked at."""
+    message = problem(client, markers, cgroups=cgroups, proc=proc, uid=uid)
+    worker = None if message else daemon_worker(client, proc)
+    if worker is None:
+        return message
+    reading = read_group(Path(cgroups) / "user.slice" / "user-builds.slice" / DAEMON[1:])
+    if reading is not None and short_of(reading):
+        try:
+            table = {pid: entry for pid, entry in processes(proc).items() if DAEMON in entry[4]}
+        except OSError:
+            return None
+        found = largest(table, own(table, worker, []), worker)
+        if found is not None:
+            limit, held, pressure = reading
+            return (f"the Nix daemon's memory on the builder is short ({held // MIB} of {limit // MIB} MiB held, pressure "
+                    f"{pressure:.0f} percent), and builds that are not this run's hold {found[0] // MIB} MiB; the largest "
+                    f"is {found[1]}. Nothing was stopped.")
+    return machine_problem(worker, [], meminfo=meminfo, pressure_file=Path(proc) / "pressure" / "memory", proc=proc,
+                           also=[client])
 
 
 class Watch:

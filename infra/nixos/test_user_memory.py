@@ -106,6 +106,22 @@ class Slice(unittest.TestCase):
         shutil.rmtree(self.group)
         self.assertIsNone(self.problem())
 
+    def test_finds_the_daemons_process_for_a_client_and_judges_no_builds_without_it(self):
+        def build():
+            return user_memory.build_problem(100, [], cgroups=self.cgroups, proc=self.proc, uid=UID,
+                                             meminfo=self.root / "meminfo")
+
+        self.limits(12, 6)
+        self.assertIsNone(user_memory.daemon_worker(100, self.proc))
+        self.assertIsNone(build())
+        for pid, command in [(600, ("nix-daemon", "100")), (601, ("nix-daemon.worker-101", "--stdio")),
+                             (602, ("nix-daemon.worker-1000", "--stdio"))]:
+            self.process(pid, 1, 0, *command)
+            (self.proc / str(pid) / "cgroup").write_text("0::/user.slice/user-builds.slice/nix-daemon.service\n")
+        self.assertEqual(user_memory.daemon_worker(100, self.proc), 600)
+        self.assertEqual(user_memory.daemon_worker(101, self.proc), 601)
+        self.assertIsNone(user_memory.daemon_worker(10, self.proc))
+
 
 class Machine(Slice):
     """Guests in system.slice: the machine's own memory, and the run's unit is its own."""
