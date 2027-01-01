@@ -167,8 +167,9 @@ except on a GitHub runner. Not covered: `nix` typed by hand.
 
 While it builds, every `run-check` (so `check` and every `*-check` script that ends in it) watches memory with
 `infra/nixos/user_memory.py`: this user's limit, the Nix daemon's limit that all users' builds share, and the machine.
-When one is short in two readings a minute apart and processes that are not this build's hold 2 GiB or more, the build
-is stalled: it stops its own client process group and nothing else, gives up the lock, pauses (60 s, 120 s, ...), asks
+This user's limit counts only until the daemon starts building for the client. When one is short in two readings a
+minute apart and processes that are not this build's hold 2 GiB or more (on the machine: 2 GiB more than when the build
+started, so that a build filling it by itself goes on), the build is stalled: it stops its own client process group and nothing else, gives up the lock, pauses (60 s, 120 s, ...), asks
 for room again and restarts; finished derivations are kept. After `CHECK_STALL_RETRIES` (default 2, 0 to 5) restarts it
 exits 75. All attempts share `CHECK_TIMEOUT`. The client does not build: the Nix daemon does, and stops that client's
 builds when the connection closes (seen with Nix 2.36 on 2026-12-31); if the daemon is still at work after

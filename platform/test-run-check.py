@@ -318,6 +318,7 @@ starts = Path({str(self.root / 'starts')!r})
 with starts.open('a') as log: log.write('x')
 if len(starts.read_text()) == {succeeds_on}: sys.exit(0)
 def stop(*_):
+    Path({str(self.root / 'stopping')!r}).write_text('x')
     if {stops}:
         for path in (proc / '900001').iterdir(): path.unlink()
         (proc / '900001').rmdir()
@@ -376,6 +377,44 @@ time.sleep(1.5)
         self.assertEqual(self.starts(), 1)
         self.assertIn("still working for the stopped client", err)
         self.unlocked()
+
+    def test_cancelling_during_a_stall_reports_the_signal(self):
+        self.daemon(stops=False)
+        for number in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(signal=number):
+                (self.root / "stopping").unlink(missing_ok=True)
+                (self.root / "user.slice/user-builds.slice/nix-daemon.service/memory.current").write_text(str(1024 ** 3))
+                runner = self.start()
+                deadline = time.monotonic() + 5
+                while not (self.root / "stopping").exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                runner.send_signal(number)
+                code, _, err = self.result(runner)
+                self.assertEqual(code, 128 + number, err)
+                self.unlocked()
+
+    def test_a_build_that_ends_during_the_probe_keeps_its_result(self):
+        self.fake("time.sleep(0.5)\nsys.exit(7)\n")
+        # The second reading, which would call the build stalled, returns only once the build has ended.
+        probe = """
+import os, runpy, sys
+sys.path.insert(0, sys.argv.pop(1))
+import user_memory
+def late(client, *_, **__):
+    if late.calls:
+        os.waitid(os.P_PID, client, os.WEXITED | os.WNOWAIT)
+    late.calls += 1
+    return "short."
+late.calls = 0
+user_memory.build_problem = late
+sys.argv.pop(0)
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        library = RUNNER.resolve().parents[1] / "infra" / "nixos"
+        done = subprocess.run([sys.executable, "-B", "-c", probe, str(library), str(RUNNER), "synthetic-check"],
+                              env={**self.env, "CHECK_WATCH_INTERVAL": "0.1"}, capture_output=True, text=True, timeout=10)
+        self.assertEqual(done.returncode, 7, done.stderr)
+        self.assertNotIn("stalled", done.stderr)
 
     def test_build_cannot_inherit_lock_descriptor(self):
         self.fake("fds=[]\nfor name in os.listdir('/proc/self/fd'):\n try:\n  if os.path.realpath('/proc/self/fd/'+name)==os.environ['BUILD_LOCK']:fds.append(name)\n except OSError:pass\nopen(os.environ['RECORD'],'w').write(json.dumps(fds))\n")

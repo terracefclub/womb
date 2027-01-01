@@ -212,6 +212,8 @@ def main():
                     break
                 asked = subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "heavy-room"), "--once", *room],
                                        stdin=subprocess.DEVNULL, check=False).returncode
+                if cancelled:
+                    return 128 + cancelled
                 if asked != 75:
                     if asked:
                         raise ValueError()
@@ -228,7 +230,7 @@ def main():
             child = subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True, close_fds=True)
             started = time.monotonic()
             watch = user_memory.Watch(child.pid, [], interval=WATCH_INTERVAL, probe=functools.partial(
-                user_memory.build_problem, cgroups=os.environ.get("HEAVY_ROOM_CGROUPS", "/sys/fs/cgroup"),
+                user_memory.build_problem, state={}, cgroups=os.environ.get("HEAVY_ROOM_CGROUPS", "/sys/fs/cgroup"),
                 meminfo=os.environ.get("HEAVY_ROOM_MEMINFO", "/proc/meminfo"), proc=WATCH_PROC))
             while True:
                 if cancelled:
@@ -241,7 +243,8 @@ def main():
                 if code is not None:
                     return code if code >= 0 else 128 - code
                 stalled = watch.look()
-                if stalled:
+                # The probe takes a while: a build that has ended meanwhile is not discarded.
+                if stalled and child.poll() is None:
                     break
                 time.sleep(0.1)
             # The daemon builds, not the client: it stops this client's builds once the client's connection closes.
@@ -250,7 +253,10 @@ def main():
                   "Stopping only this check's own client group.", file=sys.stderr)
             stop_group(child, grace)
             child = None
-            if not gone(building, grace):
+            stopped = gone(building, grace)
+            if cancelled:
+                return 128 + cancelled
+            if not stopped:
                 print("Terrace check: the Nix daemon is still working for the stopped client; not retrying.", file=sys.stderr)
                 return 75
             if stalls >= retries:

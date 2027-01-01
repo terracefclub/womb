@@ -144,9 +144,9 @@ def problem(root, markers, *, cgroups="/sys/fs/cgroup", proc="/proc", uid=None):
             f"{found[1]}. Nothing was stopped.")
 
 
-def machine_problem(root, markers, *, meminfo="/proc/meminfo", pressure_file="/proc/pressure/memory", proc="/proc", also=()):
+def machine_problem(root, markers, *, meminfo="/proc/meminfo", pressure_file="/proc/pressure/memory", proc="/proc", also=(), baseline=0):
     """`problem` for guests in system.slice: `markers` also match a process's cgroup (the run's own unit). `also`
-    names further roots of the run's processes."""
+    names further roots of the run's processes. Others must hold `OUTSIDE` more than `baseline`."""
     try:
         available = next(int(line.split()[1]) * 1024 for line in Path(meminfo).read_text().splitlines()
                          if line.startswith("MemAvailable:"))
@@ -164,7 +164,7 @@ def machine_problem(root, markers, *, meminfo="/proc/meminfo", pressure_file="/p
     for other in also:
         mine |= own(table, other, [])
     found = largest(table, mine, root)
-    if found is None:
+    if found is None or found[0] - baseline < OUTSIDE:
         return None
     return (f"the builder's memory is short ({available // MIB} MiB available, pressure {pressure:.0f} percent), and "
             f"processes that are not this run's hold {found[0] // MIB} MiB; the largest is {found[1]}. "
@@ -189,14 +189,29 @@ def daemon_worker(client, proc="/proc"):
     return None
 
 
-def build_problem(client, markers, *, cgroups="/sys/fs/cgroup", meminfo="/proc/meminfo", proc="/proc", uid=None):
-    """`problem` for a running `nix build`: this user's slice (the client evaluates there), then the Nix daemon's
-    limit, which every user's builds share, then the machine. Without the daemon's process for this client, its
-    builds cannot be told from others', so only the first is looked at."""
-    message = problem(client, markers, cgroups=cgroups, proc=proc, uid=uid)
-    worker = None if message else daemon_worker(client, proc)
+def build_problem(client, markers, *, state, cgroups="/sys/fs/cgroup", meminfo="/proc/meminfo", proc="/proc", uid=None):
+    """`problem` for a running `nix build`. `state` is a dict that lasts as long as this one build.
+
+    This user's slice counts only while the client evaluates: once the Nix daemon's process for it has started
+    something, the work is in the daemon's cgroup. From then on it is the daemon's limit, which every user's builds
+    share, and the machine. Services always hold memory on the machine, so there others must have grown by `OUTSIDE`
+    since the first reading: a build that fills the machine itself is not stopped. Without the daemon's process for
+    this client its builds cannot be told from others', so only the user's slice is looked at."""
+    try:
+        table = processes(proc)
+    except OSError:
+        return None
+    worker = daemon_worker(client, proc)
+    mine = own(table, client, []) | (own(table, worker, []) if worker is not None else set())
+    state.setdefault("others", sum(entry[1] for pid, entry in table.items() if pid not in mine))
+    if worker is not None and any(entry[0] == worker for entry in table.values()):
+        state["building"] = True
+    if not state.get("building"):
+        message = problem(client, markers, cgroups=cgroups, proc=proc, uid=uid)
+        if message:
+            return message
     if worker is None:
-        return message
+        return None
     reading = read_group(Path(cgroups) / "user.slice" / "user-builds.slice" / DAEMON[1:])
     if reading is not None and short_of(reading):
         try:
@@ -210,7 +225,7 @@ def build_problem(client, markers, *, cgroups="/sys/fs/cgroup", meminfo="/proc/m
                     f"{pressure:.0f} percent), and builds that are not this run's hold {found[0] // MIB} MiB; the largest "
                     f"is {found[1]}. Nothing was stopped.")
     return machine_problem(worker, [], meminfo=meminfo, pressure_file=Path(proc) / "pressure" / "memory", proc=proc,
-                           also=[client])
+                           also=[client], baseline=state["others"])
 
 
 class Watch:
