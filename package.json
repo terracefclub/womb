@@ -5,6 +5,6 @@
 	"private": true,
 	"devDependencies": {
 		"@types/bun": "latest",
-		"windmill-cli": "^1.630.2"
+		"windmill-cli": "1.917.0"
 	}
 }
