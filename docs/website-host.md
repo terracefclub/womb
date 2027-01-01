@@ -1,5 +1,11 @@
 # Optional native website host
 
+> **Note, 2027-01-01.** Staging re-pinned to website `dev` `32a94ec` (website PR #49: `ws` 8.23.4, and `js-yaml`
+> 4.3.3 in the CMS). Same Node and migration list. This pin passed the release smoke test, the website and gateway
+> checks, the signed update drill (174 assertions) and the all-services recovery rehearsal. Production's pin stays at
+> `36a4651` until it is promoted; its lock findings are excepted until 2027-03-01 in `platform/lock-exceptions/`.
+> Its predecessor's notes follow.
+
 > **Note, 2026-12-30.** Staging re-pinned to website `dev` `c7c3162` (website PRs #47 and #48): the
 > packaged importer now refuses suspected credentials before writing content. Same Node and migration
 > list; production's pin is unchanged until it is promoted. On 2026-12-31 this pin passed the release smoke test,
