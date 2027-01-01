@@ -299,6 +299,123 @@ class RunnerTests(unittest.TestCase):
         self.assertTrue(all(not alive(record["pid"]) for record in records))
         self.unlocked()
 
+    def daemon(self, other_gib=4, stops=True, succeeds_on=0):
+        """A fake `nix build` whose daemon's limit is all but reached while it builds, and a made-up /proc with the
+        daemon's process for it and another project's build. That build's PID is a real process of this test's."""
+        proc, group = self.root / "proc", self.root / "user.slice/user-builds.slice/nix-daemon.service"
+        other = subprocess.Popen(["sleep", "60"])
+        self.children.append(other)
+        group.mkdir(parents=True)
+        for name, value in [("memory.high", 16 * 1024 ** 3), ("memory.max", "max"), ("memory.current", 1024 ** 3), ("memory.stat", "anon 1")]:
+            (group / name).write_text(f"{value}\n")
+        self.fake(f"""proc, group, other = Path({str(proc)!r}), Path({str(group)!r}), {other.pid}
+def entry(pid, parent, gib, command):
+    (proc / str(pid)).mkdir(parents=True, exist_ok=True)
+    (proc / str(pid) / 'status').write_text(f'Name:\\tp\\nPPid:\\t{{parent}}\\nRssAnon:\\t{{gib * 1024 ** 2}} kB\\n')
+    (proc / str(pid) / 'cmdline').write_bytes(command.encode() + b'\\0')
+    (proc / str(pid) / 'cgroup').write_text('0::/user.slice/user-builds.slice/nix-daemon.service\\n')
+starts = Path({str(self.root / 'starts')!r})
+with starts.open('a') as log: log.write('x')
+if len(starts.read_text()) == {succeeds_on}: sys.exit(0)
+def stop(*_):
+    Path({str(self.root / 'stopping')!r}).write_text('x')
+    if {stops}:
+        for path in (proc / '900001').iterdir(): path.unlink()
+        (proc / '900001').rmdir()
+        (group / 'memory.current').write_text(str(1024 ** 3))
+    sys.exit(1)
+signal.signal(signal.SIGTERM, stop)
+entry(900001, 1, 0, f'nix-daemon.worker-{{os.getpid()}}')
+entry(other, 1, {other_gib}, 'another-build')
+(group / 'memory.current').write_text(str(16 * 1024 ** 3))
+time.sleep(1.5)
+""")
+        self.env.update(CHECK_WATCH_PROC=str(proc), CHECK_WATCH_INTERVAL="0.2", CHECK_ROOM_PAUSE="0.5",
+                        CHECK_TIMEOUT="10", CHECK_BUILD_TIMEOUT="10")
+        return other
+
+    def starts(self):
+        return len((self.root / "starts").read_text())
+
+    def test_stalled_build_backs_off_and_retries_without_the_lock(self):
+        other = self.daemon(succeeds_on=2)
+        runner = self.start()
+        deadline = time.monotonic() + 5
+        while not (self.root / "starts").exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        waiting = self.holder(0.1)  # gets the lock only if the stalled check gives it back
+        code, _, err = self.result(runner)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.starts(), 2)
+        self.assertEqual(waiting.communicate(timeout=5)[0], "held\n")
+        self.assertIn("Terrace check stalled: the Nix daemon's memory", err)
+        self.assertIn(f"PID {other.pid} ", err)
+        self.assertNotIn("Nothing was stopped", err)
+        self.assertIsNone(other.poll())
+        self.unlocked()
+
+    def test_stalled_build_gives_up_after_bounded_retries(self):
+        other = self.daemon()
+        code, _, err = self.result(self.start(CHECK_STALL_RETRIES="1"))
+        self.assertEqual(code, 75, err)
+        self.assertEqual(self.starts(), 2)
+        self.assertIn("gave up: stalled 2 times", err)
+        self.assertIsNone(other.poll())
+        self.unlocked()
+
+    def test_a_build_that_fills_the_daemon_alone_goes_on(self):
+        self.daemon(other_gib=1)
+        code, _, err = self.result(self.start())
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.starts(), 1)
+        self.assertNotIn("stalled", err)
+
+    def test_no_retry_while_the_daemon_still_builds(self):
+        self.daemon(stops=False)
+        code, _, err = self.result(self.start())
+        self.assertEqual(code, 75, err)
+        self.assertEqual(self.starts(), 1)
+        self.assertIn("still working for the stopped client", err)
+        self.unlocked()
+
+    def test_cancelling_during_a_stall_reports_the_signal(self):
+        self.daemon(stops=False)
+        for number in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(signal=number):
+                (self.root / "stopping").unlink(missing_ok=True)
+                (self.root / "user.slice/user-builds.slice/nix-daemon.service/memory.current").write_text(str(1024 ** 3))
+                runner = self.start()
+                deadline = time.monotonic() + 5
+                while not (self.root / "stopping").exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                runner.send_signal(number)
+                code, _, err = self.result(runner)
+                self.assertEqual(code, 128 + number, err)
+                self.unlocked()
+
+    def test_a_build_that_ends_during_the_probe_keeps_its_result(self):
+        self.fake("time.sleep(0.5)\nsys.exit(7)\n")
+        # The second reading, which would call the build stalled, returns only once the build has ended.
+        probe = """
+import os, runpy, sys
+sys.path.insert(0, sys.argv.pop(1))
+import user_memory
+def late(client, *_, **__):
+    if late.calls:
+        os.waitid(os.P_PID, client, os.WEXITED | os.WNOWAIT)
+    late.calls += 1
+    return "short."
+late.calls = 0
+user_memory.build_problem = late
+sys.argv.pop(0)
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        library = RUNNER.resolve().parents[1] / "infra" / "nixos"
+        done = subprocess.run([sys.executable, "-B", "-c", probe, str(library), str(RUNNER), "synthetic-check"],
+                              env={**self.env, "CHECK_WATCH_INTERVAL": "0.1"}, capture_output=True, text=True, timeout=10)
+        self.assertEqual(done.returncode, 7, done.stderr)
+        self.assertNotIn("stalled", done.stderr)
+
     def test_build_cannot_inherit_lock_descriptor(self):
         self.fake("fds=[]\nfor name in os.listdir('/proc/self/fd'):\n try:\n  if os.path.realpath('/proc/self/fd/'+name)==os.environ['BUILD_LOCK']:fds.append(name)\n except OSError:pass\nopen(os.environ['RECORD'],'w').write(json.dumps(fds))\n")
         self.assertEqual(self.result(self.start())[0], 0)

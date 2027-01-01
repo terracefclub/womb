@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Run trusted Nix build arguments with a private lock descriptor and deadlines."""
 import fcntl
+import functools
 import os
 import signal
 import stat
 import subprocess
 import sys
 import time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "infra", "nixos"))
+import user_memory  # noqa: E402
 
 
 VAULTWARDEN_SERVER = '''
@@ -17,9 +21,9 @@ in (import ./vaultwarden/release.nix { inherit pkgs; }).server
 '''
 
 
-def bounded(name, default, maximum):
+def bounded(name, default, maximum, minimum=1):
     value = os.environ.get(name, str(default))
-    if not value.isascii() or not value.isdigit() or not 1 <= int(value) <= maximum:
+    if not value.isascii() or not value.isdigit() or not minimum <= int(value) <= maximum:
         raise ValueError()
     return int(value)
 
@@ -80,6 +84,9 @@ def interrupt(signum, _frame):
 
 
 ROOM_PAUSE = float(os.environ.get("CHECK_ROOM_PAUSE", "60"))
+# The memory watch during a build reads twice this far apart before it calls the build stalled.
+WATCH_INTERVAL = float(os.environ.get("CHECK_WATCH_INTERVAL", "60"))
+WATCH_PROC = os.environ.get("CHECK_WATCH_PROC", "/proc")
 
 
 def held_by_ancestor(fd):
@@ -99,6 +106,21 @@ def held_by_ancestor(fd):
         with open(f"/proc/{pid}/stat") as status:
             pid = int(status.read().rsplit(") ", 1)[1].split()[1])
     return False
+
+
+def daemon_build(client):
+    """The daemon's processes that work for this client."""
+    worker = user_memory.daemon_worker(client, WATCH_PROC)
+    return set() if worker is None else user_memory.own(user_memory.processes(WATCH_PROC), worker, [])
+
+
+def gone(pids, seconds):
+    deadline = time.monotonic() + seconds
+    while any(os.path.exists(os.path.join(WATCH_PROC, str(pid))) for pid in pids):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+    return True
 
 
 def acquire(fd, seconds):
@@ -130,6 +152,7 @@ def main():
         grace = bounded("CHECK_STOP_GRACE", 30, 60)
         lock_seconds = bounded("BUILD_LOCK_TIMEOUT", 3600, 28800)
         cores = 2
+    retries = bounded("CHECK_STALL_RETRIES", 2, 5, minimum=0)
     lock_path = os.environ.get("BUILD_LOCK", "")
     if not os.path.isabs(lock_path):
         raise ValueError()
@@ -165,51 +188,93 @@ def main():
             print("Terrace check lock is already held by a parent process; do not wrap the check in flock "
                   "on its BUILD_LOCK.", file=sys.stderr)
             return 75
-        waited_until = time.monotonic() + lock_seconds
-        while True:
-            try:
-                acquire(fd, max(1, waited_until - time.monotonic()))
-            except Interrupted as stopped:
-                if stopped.args[0] != signal.SIGALRM:
-                    return 128 + stopped.args[0]
-                print("Terrace check lock wait expired; no build started.", file=sys.stderr)
-                return 75
-            if cancelled:
-                break
-            asked = subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "heavy-room"), "--once", *room],
-                                   stdin=subprocess.DEVNULL, check=False).returncode
-            if asked != 75:
-                if asked:
-                    raise ValueError()
-                break
-            fcntl.flock(fd, fcntl.LOCK_UN)
-            if time.monotonic() >= waited_until:
-                print("Terrace check found no room on the builder; no build started.", file=sys.stderr)
-                return 75
-            pause = time.monotonic() + ROOM_PAUSE
-            while time.monotonic() < pause and not cancelled:
+        def rest(pause):
+            until = time.monotonic() + pause
+            while time.monotonic() < until and not cancelled:
                 time.sleep(0.1)
-            if cancelled:
-                return 128 + cancelled
-        if cancelled:
-            return 128 + cancelled
+
+        waited_until = time.monotonic() + lock_seconds
         command = ["nix", "build", *arguments, "--timeout", str(build_seconds),
                    "--max-jobs", "1", "--cores", str(cores), "--option", "builders", "",
                    "--option", "post-build-hook", "", "-L", "--print-out-paths",
                    *(["--out-link", out_link] if out_link else ["--no-link"])]
-        child = subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True, close_fds=True)
-        deadline = time.monotonic() + seconds
-        while True:
+        active_left, stalls = seconds, 0
+        while True:  # one build; again after a stall
+            while True:
+                try:
+                    acquire(fd, max(1, waited_until - time.monotonic()))
+                except Interrupted as stopped:
+                    if stopped.args[0] != signal.SIGALRM:
+                        return 128 + stopped.args[0]
+                    print("Terrace check lock wait expired; no build started.", file=sys.stderr)
+                    return 75
+                if cancelled:
+                    break
+                asked = subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "heavy-room"), "--once", *room],
+                                       stdin=subprocess.DEVNULL, check=False).returncode
+                if cancelled:
+                    return 128 + cancelled
+                if asked != 75:
+                    if asked:
+                        raise ValueError()
+                    break
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                if time.monotonic() >= waited_until:
+                    print("Terrace check found no room on the builder; no build started.", file=sys.stderr)
+                    return 75
+                rest(ROOM_PAUSE)
+                if cancelled:
+                    return 128 + cancelled
             if cancelled:
-                print("Terrace check cancelled; stopping its owned client group.", file=sys.stderr)
                 return 128 + cancelled
-            if time.monotonic() >= deadline:
-                print("Terrace check deadline expired; stopping its owned client group.", file=sys.stderr)
-                return 124
-            code = child.poll()
-            if code is not None:
-                return code if code >= 0 else 128 - code
-            time.sleep(0.1)
+            child = subprocess.Popen(command, stdin=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+            started = time.monotonic()
+            watch = user_memory.Watch(child.pid, [], interval=WATCH_INTERVAL, probe=functools.partial(
+                user_memory.build_problem, state={}, cgroups=os.environ.get("HEAVY_ROOM_CGROUPS", "/sys/fs/cgroup"),
+                meminfo=os.environ.get("HEAVY_ROOM_MEMINFO", "/proc/meminfo"), proc=WATCH_PROC))
+            while True:
+                if cancelled:
+                    print("Terrace check cancelled; stopping its owned client group.", file=sys.stderr)
+                    return 128 + cancelled
+                if time.monotonic() >= started + active_left:
+                    print("Terrace check deadline expired; stopping its owned client group.", file=sys.stderr)
+                    return 124
+                code = child.poll()
+                if code is not None:
+                    return code if code >= 0 else 128 - code
+                stalled = watch.look()
+                # The probe takes a while: a build that has ended meanwhile is not discarded.
+                if stalled and child.poll() is None:
+                    break
+                time.sleep(0.1)
+            # The daemon builds, not the client: it stops this client's builds once the client's connection closes.
+            building = daemon_build(child.pid)
+            print(f"Terrace check stalled: {stalled.removesuffix(' Nothing was stopped.')} "
+                  "Stopping only this check's own client group.", file=sys.stderr)
+            stop_group(child, grace)
+            child = None
+            stopped = gone(building, grace)
+            if cancelled:
+                return 128 + cancelled
+            if not stopped:
+                print("Terrace check: the Nix daemon is still working for the stopped client; not retrying.", file=sys.stderr)
+                return 75
+            if stalls >= retries:
+                print(f"Terrace check gave up: stalled {stalls + 1} times.", file=sys.stderr)
+                return 75
+            stalls += 1
+            # The build's time counts against CHECK_TIMEOUT over all attempts, never against the wait for lock and room.
+            spent = time.monotonic() - started
+            active_left -= spent
+            waited_until += spent
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            print(f"Terrace check retries after a pause (retry {stalls} of {retries}).", file=sys.stderr)
+            rest(min(ROOM_PAUSE * stalls, max(0, waited_until - time.monotonic())))
+            if cancelled:
+                return 128 + cancelled
+            if active_left <= 0 or time.monotonic() >= waited_until:
+                print("Terrace check has no time left to retry.", file=sys.stderr)
+                return 75
     finally:
         try:
             if child is not None:

@@ -106,6 +106,50 @@ class Slice(unittest.TestCase):
         shutil.rmtree(self.group)
         self.assertIsNone(self.problem())
 
+    def test_finds_the_daemons_process_for_a_client_and_judges_no_builds_without_it(self):
+        def build():
+            return user_memory.build_problem(100, [], state={}, cgroups=self.cgroups, proc=self.proc, uid=UID,
+                                             meminfo=self.root / "meminfo")
+
+        self.limits(12, 6)
+        self.assertIsNone(user_memory.daemon_worker(100, self.proc))
+        self.assertIsNone(build())
+        for pid, command in [(600, ("nix-daemon", "100")), (601, ("nix-daemon.worker-101", "--stdio")),
+                             (602, ("nix-daemon.worker-1000", "--stdio"))]:
+            self.process(pid, 1, 0, *command)
+            (self.proc / str(pid) / "cgroup").write_text("0::/user.slice/user-builds.slice/nix-daemon.service\n")
+        self.assertEqual(user_memory.daemon_worker(100, self.proc), 600)
+        self.assertEqual(user_memory.daemon_worker(101, self.proc), 601)
+        self.assertIsNone(user_memory.daemon_worker(10, self.proc))
+
+    def build(self, state, available_gib=20):
+        (self.root / "meminfo").write_text(f"MemAvailable: {int(available_gib * GIB) // 1024} kB\n")
+        return user_memory.build_problem(100, [], state=state, cgroups=self.cgroups, proc=self.proc, uid=UID,
+                                         meminfo=self.root / "meminfo")
+
+    def daemon(self, pid, parent, size, *command):
+        self.process(pid, parent, size, *command)
+        (self.proc / str(pid) / "cgroup").write_text("0::/user.slice/user-builds.slice/nix-daemon.service\n")
+
+    def test_the_users_slice_counts_only_until_the_daemon_builds(self):
+        state = {}
+        self.daemon(600, 1, 0, "nix-daemon", "100")
+        self.assertIn("this user's memory", self.build(state), "still evaluating")
+        self.daemon(700, 600, MIB, "/bin/builder")
+        self.assertIsNone(self.build(state), "the builds are not in this user's slice")
+        shutil.rmtree(self.proc / "700")
+        self.assertIsNone(self.build(state), "between two builds the client does not evaluate again")
+
+    def test_a_build_that_fills_the_machine_itself_goes_on(self):
+        state = {}
+        self.limits(12, 6)
+        self.daemon(600, 1, 0, "nix-daemon", "100")
+        self.assertIsNone(self.build(state))
+        self.daemon(700, 600, 30 * GIB, "/bin/builder")
+        self.assertIsNone(self.build(state, 1), "others hold what they held before the build")
+        self.process(800, 1, 3 * GIB, "/bin/newcomer")
+        self.assertIn("the builder's memory is short", self.build(state, 1))
+
 
 class Machine(Slice):
     """Guests in system.slice: the machine's own memory, and the run's unit is its own."""

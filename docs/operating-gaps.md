@@ -20,7 +20,7 @@ stack; the list is about practices. Nothing here is a deployment approval.
 | CI picks up new test files | The list in `.github/workflows/checks.yml` is maintained by hand | Discover tests, or fail on an unlisted file |
 | Heavy jobs share a queue that shows its holder | Per-builder `BUILD_LOCK`; `tools/build-farm --status` shows load, disk and who holds or waits for the lock | None |
 | Heavy jobs start only with room | `platform/heavy-room` before `tools/build-farm` commands, the tool builds, every `run-check`, the rehearsal drivers' guests and the stock-image fixtures (`nix` typed by hand is not covered) | The check scripts' figures are estimates from guest memory; replace them with measured peaks |
-| A run that loses its memory to others says so | The host steps, the installation and lease steps before them, and the rehearsals name the largest outside process (`infra/nixos/user_memory.py`, [proof](production-demo.md)) | Check scripts that only build are not watched; `heavy-room` looks before them |
+| A run that loses its memory to others says so | The host steps, the installation and lease steps before them, and the rehearsals name the largest outside process (`infra/nixos/user_memory.py`, [proof](production-demo.md)) | `run-check` builds back off and retry ([check supervision](../platform/README.md#check-supervision)); builds outside it are only looked at before they start, by `heavy-room` |
 
 ## Website sandboxes and import scan (2026-12-29)
 
