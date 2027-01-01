@@ -476,13 +476,29 @@ The exact kept `c7c3162` archives passed the relocated release smoke. Womb `bd8b
 
 Both were purged afterwards. Four earlier attempts at `6510d61` failed, none on recovery:
 
-- Two stopped at the 1800-second build limit while building hundreds of packages from source, among them Home Assistant and TensorFlow (for
-  Frigate). Why the store and the cache lacked them is not established.
+- Two stopped at the 1800-second build limit with a store that did not hold the builds (see "Why a driver build can be cold" below).
 - Two stopped where the original guests are switched off. Since the nixpkgs update merged on 2026-12-22 (#192) the test driver starts QEMU through a
   wrapper, and the check looked at the wrapper. It now follows it to the QEMU process.
 
-When the builder's store may not hold these packages, for example after a nixpkgs update, build the driver first, without that limit. The
-command asks for four hours clear of the reserved night window.
+#### Why a driver build can be cold
+
+A driver build that lists hundreds of derivations is mostly not compiling. `platform/security-fixes` puts the patched libraries in place with
+`replaceDependencies`, which copies every package that depends on one of them, and glibc is one. No cache holds those copies. The second attempt
+above planned 673 derivations and stopped before starting them all. The builder's stored logs (`nix log`), read that evening after later runs
+had built the rest, were empty for 668 of them, as a copy's is (TensorFlow and LLVM among them).
+
+What is compiled, because no configured cache has it: the patched libraries (glibc, SQLite, speex, cJSON, libsndfile, OpenSSL), Home
+Assistant as configured here, the patched Frigate and K3s. These stay in the store only while something refers to them. The builder's hourly
+garbage collection removes unreferenced paths when its pool has less than 200 GiB available, and did so several times that day. The driver's
+GC root does not keep what the next evaluation needs from before the rewrite. The substituters were reachable: the first attempt fetched 600
+paths from them.
+
+Measured on `falcon` at `6510d61`, with `run-check`'s one job and two cores, for `--all-services`: the two attempts' 30 minutes each and 7
+more minutes to finish, about 67 minutes in all. Home Assistant took 6 minutes, glibc about 17 and Frigate 2. OpenSSL was already in the
+store; its 4.1 build had taken 7 minutes that night. With the builds present the same command took about a minute.
+
+When the builder's store may not hold these builds (after a nixpkgs or security-fix change, or a garbage collection), build the driver
+first, without that limit. The command asks for four hours clear of the reserved night window.
 
 ```sh
 BUILD_LOCK=$HOME/.falcon-heavy.lock CHECK_TIMEOUT=14400 CHECK_BUILD_TIMEOUT=10800 CHECK_OUT_LINK=/absolute/private/new-link \
