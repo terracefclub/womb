@@ -628,6 +628,12 @@ def scan(args):
             summary["archive"] = {**findings(report, archive=True), "reportSha256": report_hash,
                                   "archiveSha256": args.archive_sha256, "dockerTarSha256": tar_hash}
             staged_outputs.append(archive_report)
+            if getattr(args, "archive_sbom", False):
+                # What a later scan of the same image reads instead of rebuilding it.
+                archive_sbom = work / "archive.syft.json"
+                run([tools / "bin/syft", "docker-archive:" + str(archive_path), "-o", "syft-json"],
+                    env, work, archive_sbom, timeout=900)
+                staged_outputs.append(archive_sbom)
             archive_path.unlink()
 
         STAGE = "runtime closure consistency check"
@@ -666,6 +672,7 @@ def main():
                         help="a reviewed component that carries no version and is not matched")
     parser.add_argument("--db-dir", type=Path,
                         help="private directory that keeps the imported database for the next audit of one run")
+    parser.add_argument("--archive-sbom", action="store_true", help="also keep a Syft SBOM of the archive")
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("OLD", "NEW"))
     for option in ("tools", "db-archive", "output", "archive"):
         parser.add_argument("--" + option, type=Path)

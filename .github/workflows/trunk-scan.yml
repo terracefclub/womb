@@ -1,68 +1,159 @@
 name: Trunk vulnerability scan
 # Pull requests fail only for findings they introduce (services.yml), so this is
-# what notices that a database update has made trunk itself fail.
+# what notices that a database update has made trunk itself fail. On another
+# branch it keeps its own "Drill: " issue, so a change to the scan can be tried.
 on:
   schedule:
     - cron: '41 5 * * *'
   workflow_dispatch:
     inputs:
       drill:
-        description: Exercise the tracking issue with a planted finding instead of scanning (any branch)
+        description: Exercise the tracking issue with a planted finding instead of scanning
         type: choice
         options: ['off', fail, fail-changed, pass]
         default: 'off'
 permissions:
   contents: read
-  issues: write
 concurrency:
-  group: trunk-scan-${{ (inputs.drill && inputs.drill != 'off') && 'drill' || 'real' }}
+  group: trunk-scan-${{ ((inputs.drill && inputs.drill != 'off') || github.ref != 'refs/heads/trunk') && format('drill-{0}', github.ref) || 'real' }}
 jobs:
   scan:
     name: trunk-vulnerability-scan
-    if: github.ref == 'refs/heads/trunk' || (inputs.drill && inputs.drill != 'off')
+    if: ${{ !inputs.drill || inputs.drill == 'off' }}
     runs-on: ubuntu-24.04
     # A cold runner takes over an hour, and a red pull request scans its base too.
     timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Free runner disk space
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+      - name: Scan every deployed service closure
+        run: |
+          status=0
+          tools/service-scan-ci "$RUNNER_TEMP/service-scan" || status=$?
+          mkdir -p "$RUNNER_TEMP/result"
+          echo "$status" > "$RUNNER_TEMP/result/status"
+          cp "$RUNNER_TEMP/service-scan/report/services.json" "$RUNNER_TEMP/result/" || true
+      - name: Scan the pinned lock files
+        if: '!cancelled()'
+        run: |
+          status=0
+          tools/lock-scan-ci "$RUNNER_TEMP/lock-scan" || status=$?
+          mkdir -p "$RUNNER_TEMP/locks"
+          echo "$status" > "$RUNNER_TEMP/locks/status"
+          cp "$RUNNER_TEMP/lock-scan/report/services.json" "$RUNNER_TEMP/locks/" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: '!cancelled()'
+        with:
+          name: result-services
+          path: ${{ runner.temp }}/result
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: '!cancelled()'
+        with:
+          name: result-locks
+          path: ${{ runner.temp }}/locks
+  images:
+    # The source-built images are rescanned from the SBOMs of their last build,
+    # and rebuilt only when something they are built from has changed.
+    name: trunk-image-scan-${{ matrix.image }}
+    if: ${{ !inputs.drill || inputs.drill == 'off' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [documenso, windmill]
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          enable_kvm: true
+          extra_nix_config: |
+            system-features = nixos-test benchmark big-parallel kvm
+      - name: Key the image by what it is built from
+        id: key
+        run: echo "key=$(tools/source-image-key ${{ matrix.image }})" >> "$GITHUB_OUTPUT"
+      - name: Fetch the SBOMs of the last build
+        id: cache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/image-audit
+          key: image-audit-${{ matrix.image }}-${{ steps.key.outputs.key }}
+      - name: Build the image and record its SBOMs
+        id: build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          status=0
+          tools/source-image-scan-ci ${{ matrix.image }} "$RUNNER_TEMP/build" || status=$?
+          # 1 is the gate's own refusal, which the scan below repeats.
+          [[ $status -le 1 ]] || exit "$status"
+          mv "$RUNNER_TEMP/build/audit" "$RUNNER_TEMP/image-audit"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: steps.build.outcome == 'success'
+        with:
+          path: ${{ runner.temp }}/image-audit
+          key: image-audit-${{ matrix.image }}-${{ steps.key.outputs.key }}
+      - name: Scan the SBOMs with today's database
+        run: |
+          work=$RUNNER_TEMP/rescan
+          mkdir "$work" "$RUNNER_TEMP/result"
+          checksum=$(tools/grype-db-fetch "$work")
+          nix build --impure -f tools/closure-scanner.nix --out-link "$work/scanner"
+          status=0
+          python3 -B tools/source-image-rescan.py ${{ matrix.image }} --tools "$(readlink -f "$work/scanner")" \
+            --db-archive "$work/db.tar.zst" --db-sha256 "$checksum" \
+            --audit "$RUNNER_TEMP/image-audit" --output "$work/report" || status=$?
+          echo "$status" > "$RUNNER_TEMP/result/status"
+          cp "$work/report/services.json" "$RUNNER_TEMP/result/" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: '!cancelled()'
+        with:
+          name: result-${{ matrix.image }}
+          path: ${{ runner.temp }}/result
+  report:
+    name: trunk-scan-report
+    needs: [scan, images]
+    if: '!cancelled()'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
     env:
       DRILL: ${{ inputs.drill || 'off' }}
     steps:
       - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
         with:
           persist-credentials: false
-      - name: Plant a drill result
-        id: drill
-        if: env.DRILL != 'off'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: env.DRILL == 'off'
+        with:
+          pattern: result-*
+          path: ${{ runner.temp }}/results
+      - name: Combine the results
+        id: combine
         run: |
-          mkdir -p "$RUNNER_TEMP/service-scan/report"
-          advisory=CVE-0000-0000
-          [[ $DRILL != fail-changed ]] || advisory=CVE-0000-0001
-          printf '{"planted":{"passed":false,"stale":[],"scopes":{"closure":{"unexcepted":[{"advisory":"%s","packageType":"nix","package":"drill","version":"1.0.0"}],"expired":[],"unexceptedCount":1}}}}' \
-            "$advisory" > "$RUNNER_TEMP/service-scan/report/services.json"
-          if [[ $DRILL == pass ]]; then echo status=0; else echo status=1; fi >> "$GITHUB_OUTPUT"
-      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
-        if: env.DRILL == 'off'
-      - name: Free runner disk space
-        if: env.DRILL == 'off'
-        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
-      - name: Scan every deployed service closure
-        id: scan
-        if: env.DRILL == 'off'
-        run: |
-          status=0
-          tools/service-scan-ci "$RUNNER_TEMP/service-scan" || status=$?
-          echo "status=$status" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/report"
+          python3 -B tools/trunk-scan-report.py --results "$RUNNER_TEMP/results" \
+            --drill "$DRILL" --output "$RUNNER_TEMP/report/services.json" >> "$GITHUB_OUTPUT"
       - name: Open, update or close the tracking issue
         env:
           GH_TOKEN: ${{ github.token }}
-          STATUS: ${{ steps.scan.outputs.status || steps.drill.outputs.status }}
+          STATUS: ${{ steps.combine.outputs.status }}
         run: |
           drill=()
-          [[ $DRILL == off ]] || drill=(--drill)
+          [[ $DRILL == off && $GITHUB_REF == refs/heads/trunk ]] || drill=(--drill)
           python3 -B tools/service-scan-issue.py --status "$STATUS" "${drill[@]}" \
-            --report "$RUNNER_TEMP/service-scan/report/services.json" \
+            --report "$RUNNER_TEMP/report/services.json" \
             --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
       - name: Fail when trunk is red
-        if: env.DRILL == 'off' && steps.scan.outputs.status != '0'
+        if: env.DRILL == 'off' && steps.combine.outputs.status != '0'
         run: |
-          echo '::error::The vulnerability scan fails on trunk; see the tracking issue.'
+          echo '::error::The vulnerability scan fails; see the tracking issue.'
           exit 1

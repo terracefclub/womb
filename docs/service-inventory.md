@@ -127,8 +127,23 @@ failing", and a passing run closes it. To exercise that path without a finding,
 run `gh workflow run trunk-scan.yml --ref BRANCH -f drill=fail`, then
 `fail-changed`, then `pass`: it plants a result and keeps its own issue, titled
 "Drill: …", which `pass` closes. A newly published advisory therefore turns
-that red until it is fixed or triaged, without blocking unrelated work. Windmill and Documenso keep
-their own source audits.
+that red until it is fixed or triaged, without blocking unrelated work.
+
+### What the daily scan covers
+
+| Part | Read from | Exceptions |
+| --- | --- | --- |
+| Every service closure and the web vault's npm lock | built or fetched from the pins | `platform/vulnerability-exceptions/` |
+| Documenso and Windmill source images, closure and archive | SBOMs of the last build, cached under `tools/source-image-key`; rebuilt only when that key changes | each recipe's exception file |
+| Tooling locks: `infra/cloud/bun.lock` (Pulumi), `bun.lock`, `uv.lock` | `tools/lock-scan.py` | `platform/lock-exceptions/` |
+| Website and CMS `bun.lock` at the pinned release revisions | the public website repository | `platform/lock-exceptions/` |
+| Windmill's patched `frontend/package-lock.json` and `backend/Cargo.lock` | the recipe's patched source, not compiled | `platform/lock-exceptions/` |
+
+Not covered: the NixOS system closures beyond the listed service roots (kernel,
+systemd and the like), the official Documenso and Windmill images that only the
+migration rehearsal starts, and Documenso's build-time npm and Cargo locks
+beyond what its image holds. To try a change to the scan, dispatch the workflow
+on the branch: it then writes the "Drill: …" issue instead of the real one.
 
 `tools/service-closures.nix` names one root per service from the platform lock
 and the module recipes, with the

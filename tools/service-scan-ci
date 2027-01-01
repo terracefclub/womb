@@ -10,12 +10,7 @@ shift
 [[ ${GITHUB_ACTIONS:-} == true ]] || "$root/platform/heavy-room" --once 8 daemon 180 || { echo "$0: not started: no room on this builder (platform/heavy-room)." >&2; exit 75; }
 umask 077
 mkdir "$work"
-base=https://grype.anchore.io/databases/v6
-curl --fail --silent --show-error --proto '=https' --max-time 60 -o "$work/latest.json" "$base/latest.json"
-path=$(sed -n 's/.*"path": *"\([A-Za-z0-9_.:+-]*\)".*/\1/p' "$work/latest.json")
-checksum=$(sed -n 's/.*"checksum": *"sha256:\([0-9a-f]\{64\}\)".*/\1/p' "$work/latest.json")
-[[ -n $path && -n $checksum ]] || { echo 'Unrecognised Grype database listing.' >&2; exit 2; }
-curl --fail --silent --show-error --proto '=https' --max-time 900 -o "$work/db.tar.zst" "$base/$path"
+checksum=$("$root/tools/grype-db-fetch" "$work")
 nix build --impure -f "$root/tools/closure-scanner.nix" --out-link "$work/scanner"
 exec python3 -B "$root/tools/service-scan.py" --tools "$(readlink -f "$work/scanner")" \
   --db-archive "$work/db.tar.zst" --db-sha256 "$checksum" --output "$work/report" "$@"

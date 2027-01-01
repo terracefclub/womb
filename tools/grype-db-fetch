@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Download the current Grype database into DIRECTORY/db.tar.zst and print the
+# SHA-256 that Anchore's listing gives for it. Usage: tools/grype-db-fetch DIRECTORY
+set -euo pipefail
+[[ $# -eq 1 ]] || { echo 'usage: tools/grype-db-fetch DIRECTORY' >&2; exit 2; }
+work=$1
+base=https://grype.anchore.io/databases/v6
+curl --fail --silent --show-error --proto '=https' --max-time 60 -o "$work/latest.json" "$base/latest.json"
+path=$(sed -n 's/.*"path": *"\([A-Za-z0-9_.:+-]*\)".*/\1/p' "$work/latest.json")
+checksum=$(sed -n 's/.*"checksum": *"sha256:\([0-9a-f]\{64\}\)".*/\1/p' "$work/latest.json")
+[[ -n $path && -n $checksum ]] || { echo 'Unrecognised Grype database listing.' >&2; exit 2; }
+curl --fail --silent --show-error --proto '=https' --max-time 900 -o "$work/db.tar.zst" "$base/$path"
+echo "$checksum"
