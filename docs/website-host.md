@@ -37,7 +37,7 @@ remain disabled in actual host profiles; CDN activation remains separate.
 ## Accepted inputs
 
 `platform/website-release.json` (staging; production has its own copy, [website environments](website-environments.md)) pins the exact secret-free Linux x86-64 glibc
-archives from TFC source `c7c3162fd89ac649a617785673d776e7e42e80c1` (website `dev`,
+archives from TFC source `32a94ec82abae7f66e9098fd77ec3fa895f173b9` (website `dev`,
 [Node 24.24.0](https://github.com/terracefclub/tfc-website/pull/46)).
 `website-release.nix` checks the raw archive SHA256, source/runtime manifest and
 every packaged file hash before producing immutable Nix packages. The archive hash
@@ -73,8 +73,8 @@ Preserve the archive hashes alongside the test evidence.
 
 Import `platform/website.nix` or `nixosModules.website`. A reviewed host can
 construct `release = import ./platform/website-release.nix { inherit pkgs;
-webArchive = "/protected/releases/terrace-web-c7c3162fd89ac649a617785673d776e7e42e80c1-linux-x64-gnu.tar.gz";
-cmsArchive = "/protected/releases/terrace-cms-c7c3162fd89ac649a617785673d776e7e42e80c1-linux-x64-gnu.tar.gz"; };`
+webArchive = "/protected/releases/terrace-web-32a94ec82abae7f66e9098fd77ec3fa895f173b9-linux-x64-gnu.tar.gz";
+cmsArchive = "/protected/releases/terrace-cms-32a94ec82abae7f66e9098fd77ec3fa895f173b9-linux-x64-gnu.tar.gz"; };`
 and set `terrace.website.webPackage = release.web`, `cmsPackage = release.cms`,
 `revision = release.revision` and `enable = true`. This is an integration
 example, not an enabled host configuration.
@@ -464,8 +464,8 @@ On the x86-64 Linux builder, under the shared queue:
 
 ```sh
 BUILD_LOCK=/path/to/shared-heavy.lock platform/website-check \
-  /protected/releases/terrace-web-c7c3162fd89ac649a617785673d776e7e42e80c1-linux-x64-gnu.tar.gz \
-  /protected/releases/terrace-cms-c7c3162fd89ac649a617785673d776e7e42e80c1-linux-x64-gnu.tar.gz
+  /protected/releases/terrace-web-32a94ec82abae7f66e9098fd77ec3fa895f173b9-linux-x64-gnu.tar.gz \
+  /protected/releases/terrace-cms-32a94ec82abae7f66e9098fd77ec3fa895f173b9-linux-x64-gnu.tar.gz
 ```
 
 This separate check accepts local hash-pinned artifacts so ordinary flake
