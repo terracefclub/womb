@@ -8,7 +8,7 @@ import ./recipe.nix {
     latestMigration = 20261216223540;
   };
   rev = "cd71f614802cd6d56f415303e236c3be2fccc064";
-  npmDepsHash = "sha256-1fcNx9+dLopvGnLNmbY4h5tdqdzeYpl/YVaO9JUkwYI=";
+  npmDepsHash = "sha256-DQzPu51+wY/fVShxQmd0oC42pZUCqBv4dmf2kFctseo=";
   # The patches name the release and the checksum of its lock file; two of the files they touch came later.
   adaptPatch = pkgs: patch:
     pkgs.runCommand (baseNameOf patch) {nativeBuildInputs = [pkgs.patchutils];} ''

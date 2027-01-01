@@ -1,0 +1,93 @@
+diff --git a/frontend/package-lock.json b/frontend/package-lock.json
+index 6ddc1f8..ba1397a 100644
+--- a/frontend/package-lock.json
++++ b/frontend/package-lock.json
+@@ -124,7 +124,7 @@
+ 				"y-websocket": "^1.5.4",
+ 				"yaml": "^2.8.3",
+ 				"yjs": "^13.6.7",
+-				"zod": "^4.1.10"
++				"zod": "^4.6.6"
+ 			},
+ 			"devDependencies": {
+ 				"@melt-ui/pp": "^0.3.2",
+@@ -159,7 +159,7 @@
+ 				"svelte-fast-check": "^0.4.5",
+ 				"svelte-preprocess": "6.0.4",
+ 				"tailwindcss": "^3.4.1",
+-				"tar": "^8.0.2",
++				"tar": "^8.2.3",
+ 				"tslib": "^2.6.1",
+ 				"typescript": "6.0.3",
+ 				"vite": "8.2.6",
+@@ -6573,9 +6573,9 @@
+ 			}
+ 		},
+ 		"node_modules/json-refs/node_modules/js-yaml": {
+-			"version": "3.15.2",
+-			"resolved": "https://registry.npmjs.org/js-yaml/-/js-yaml-3.15.2.tgz",
+-			"integrity": "sha512-6EuL879VkRA+1Cz578mKMiKvjPNEuk6+r1JaFzoSWejZmtf7xWbIyw1e3KkxlkzTIt9Taw6JBhEppG7utc1P+w==",
++			"version": "3.15.3",
++			"resolved": "https://registry.npmjs.org/js-yaml/-/js-yaml-3.15.3.tgz",
++			"integrity": "sha512-QsPdBRWuIiRWy9ig+QjZEKaDTc89F1q8fvfiT2ZKPEm0iZbIxsL3zeivFQY0qyGNIartbFz2UEm8RGgMU5mVBQ==",
+ 			"dev": true,
+ 			"license": "MIT",
+ 			"dependencies": {
+@@ -11066,9 +11066,9 @@
+ 			}
+ 		},
+ 		"node_modules/tar": {
+-			"version": "8.0.2",
+-			"resolved": "https://registry.npmjs.org/tar/-/tar-8.0.2.tgz",
+-			"integrity": "sha512-1keL/dBVXwzliTinVjILeV/qZ2K3NNVFpg4JM1h3REOUJFamSLZmzVbCJXS6mF91//NwSaCbQ0gqmNwzE+ExCA==",
++			"version": "8.2.4",
++			"resolved": "https://registry.npmjs.org/tar/-/tar-8.2.4.tgz",
++			"integrity": "sha512-AuMVS/ogNu+hQOm99w0Xp5ploZmO7EbPxXEV7hwy3E5IWj5eRdoO8CaXRdHHhascsTVN7DcGrVTb/YWpOajjiw==",
+ 			"dev": true,
+ 			"license": "BlueOak-1.0.0",
+ 			"engines": {
+@@ -12412,9 +12412,9 @@
+ 			"license": "MIT"
+ 		},
+ 		"node_modules/zod": {
+-			"version": "4.1.12",
+-			"resolved": "https://registry.npmjs.org/zod/-/zod-4.1.12.tgz",
+-			"integrity": "sha512-JInaHOamG8pt5+Ey8kGmdcAcg3OL9reK8ltczgHTAwNhMys/6ThXHityHxVV2p3fkw/c+MAvBHFVYHFZDmjMCQ==",
++			"version": "4.6.7",
++			"resolved": "https://registry.npmjs.org/zod/-/zod-4.6.7.tgz",
++			"integrity": "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg==",
+ 			"license": "MIT",
+ 			"funding": {
+ 				"url": "https://github.com/sponsors/colinhacks"
+diff --git a/frontend/package.json b/frontend/package.json
+index ad5bc44..8ef1960 100644
+--- a/frontend/package.json
++++ b/frontend/package.json
+@@ -56,7 +56,7 @@
+ 		"svelte-fast-check": "^0.4.5",
+ 		"svelte-preprocess": "6.0.4",
+ 		"tailwindcss": "^3.4.1",
+-		"tar": "^8.0.2",
++		"tar": "^8.2.3",
+ 		"tslib": "^2.6.1",
+ 		"typescript": "6.0.3",
+ 		"vite": "8.2.6",
+@@ -73,6 +73,9 @@
+ 			"monaco-editor": "$monaco-editor"
+ 		},
+ 		"tar": "$tar",
++		"json-refs": {
++			"js-yaml": "3.15.3"
++		},
+ 		"dompurify": "$dompurify",
+ 		"handlebars": "4.7.10",
+ 		"cross-spawn": "7.1.1",
+@@ -204,7 +207,7 @@
+ 		"y-websocket": "^1.5.4",
+ 		"yaml": "^2.8.3",
+ 		"yjs": "^13.6.7",
+-		"zod": "^4.1.10"
++		"zod": "^4.6.6"
+ 	},
+ 	"peerDependencies": {
+ 		"svelte": "^5.0.0"
