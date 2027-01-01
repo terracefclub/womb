@@ -483,8 +483,9 @@ Both were purged afterwards. Four earlier attempts at `6510d61` failed, none on 
 #### Why a driver build can be cold
 
 A driver build that lists hundreds of derivations is mostly not compiling. `platform/security-fixes` puts the patched libraries in place with
-`replaceDependencies`, which copies every package that depends on one of them, and glibc is one. No cache holds those copies. Of 673
-derivations planned in the second attempt above, 668 left an empty build log, as a copy does (TensorFlow and LLVM among them).
+`replaceDependencies`, which copies every package that depends on one of them, and glibc is one. No cache holds those copies. The second attempt
+above planned 673 derivations and stopped before starting them all. The builder's stored logs (`nix log`), read that evening after later runs
+had built the rest, were empty for 668 of them, as a copy's is (TensorFlow and LLVM among them).
 
 What is compiled, because no configured cache has it: the patched libraries (glibc, SQLite, speex, cJSON, libsndfile, OpenSSL), Home
 Assistant as configured here, the patched Frigate and K3s. These stay in the store only while something refers to them. The builder's hourly
