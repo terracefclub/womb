@@ -161,12 +161,17 @@ class LockScanTests(unittest.TestCase):
         text = '{"packages": {"a": ["a@1.0.0", "",], "@s/b": ["@s/b@2.0.0"], "w": ["w@workspace:w"],},}'
         self.assertEqual(LOCKS["parse"]("web/bun.lock", text), [("npm", "@s/b", "2.0.0"), ("npm", "a", "1.0.0")])
 
-    def test_cargo_and_uv_leave_out_the_project_itself(self):
+    def test_cargo_keeps_vendored_crates_and_uv_leaves_out_the_project(self):
         cargo = '[[package]]\nname="own"\nversion="1.0.0"\n[[package]]\nname="dep"\nversion="2.0.0"\nsource="registry"\n'
-        self.assertEqual(LOCKS["parse"]("Cargo.lock", cargo), [("cargo", "dep", "2.0.0")])
+        self.assertEqual(LOCKS["parse"]("Cargo.lock", cargo), [("cargo", "dep", "2.0.0"), ("cargo", "own", "1.0.0")])
         uv = ('[[package]]\nname="own"\nversion="1.0.0"\nsource={editable="."}\n'
               '[[package]]\nname="dep"\nversion="2.0.0"\nsource={registry="r"}\n')
         self.assertEqual(LOCKS["parse"]("uv.lock", uv), [("pypi", "dep", "2.0.0")])
+
+    def test_script_locks_are_read_and_other_lines_refused(self):
+        self.assertEqual(LOCKS["parse"](LOCKS["SCRIPT_LOCKS"], "# py: 3.12\nh11==0.16.0\n"), [("pypi", "h11", "0.16.0")])
+        with self.assertRaises(ValueError):
+            LOCKS["parse"](LOCKS["SCRIPT_LOCKS"], "# py: 3.12\nh11>=0.16\n")
 
     def test_every_committed_lock_file_is_a_target(self):
         tracked = subprocess.run(["git", "ls-files", "*bun.lock", "uv.lock"], cwd=ROOT.parent, check=True,

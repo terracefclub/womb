@@ -35,6 +35,6 @@ python3 -B "$root/tools/closure-sbom-audit.py" --tools "$(readlink -f "$work/sca
 cp "$work/patched.json" "$work/audit/patched.json"
 # The daily scan rereads these SBOMs; they must give what the image itself gave.
 python3 -B "$root/tools/source-image-rescan.py" "$1" --tools "$(readlink -f "$work/scanner")" \
-  --db-archive "$work/db.tar.zst" --db-sha256 "$checksum" --audit "$work/audit" --output "$work/replay" --same-as-audit
+  --db-archive "$work/db.tar.zst" --db-sha256 "$checksum" --audit "$work/audit" --output "$work/replay" --same-as-audit || exit 2
 exec python3 -B "$root/tools/closure-release-gate.py" --audit "$work/audit" --exceptions "$root/$exceptions" \
   --patched "$work/audit/patched.json"

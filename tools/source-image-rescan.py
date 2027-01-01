@@ -92,4 +92,9 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # 1 means the gate or the comparison refused; anything that broke must differ from it.
+    try:
+        sys.exit(main())
+    except Exception as error:
+        print(f"Image rescan incomplete ({type(error).__name__}).", file=sys.stderr)
+        sys.exit(2)

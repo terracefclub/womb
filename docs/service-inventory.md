@@ -137,6 +137,7 @@ that red until it is fixed or triaged, without blocking unrelated work.
 | Documenso and Windmill source images, closure and archive | SBOMs of the last build, cached under `tools/source-image-key`; rebuilt only when that key changes | each recipe's exception file |
 | Tooling locks: `infra/cloud/bun.lock` (Pulumi), `bun.lock`, `uv.lock` | `tools/lock-scan.py` | `platform/lock-exceptions/` |
 | Website and CMS `bun.lock` at the pinned release revisions | the public website repository | `platform/lock-exceptions/` |
+| Windmill workspace script locks (`windmill/**/*.lock`) | `tools/lock-scan.py` | `platform/lock-exceptions/` |
 | Windmill's patched `frontend/package-lock.json` and `backend/Cargo.lock` | the recipe's patched source, not compiled | `platform/lock-exceptions/` |
 
 Not covered: the NixOS system closures beyond the listed service roots (kernel,

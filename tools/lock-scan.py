@@ -27,6 +27,7 @@ GATE = runpy.run_path(str(ROOT / "tools/closure-release-gate.py"))
 require = AUDIT["require"]
 EXCEPTIONS = ROOT / "platform/lock-exceptions"
 LOCAL = {"infra-cloud": "infra/cloud/bun.lock", "womb-tooling": "bun.lock", "womb-python": "uv.lock"}
+SCRIPT_LOCKS = "windmill/**/*.lock"
 WEBSITE = "https://raw.githubusercontent.com/terracefclub/tfc-website/{}/{}/bun.lock"
 RELEASES = {"": "platform/website-release.json", "-prod": "platform/website-release-prod.json"}
 # The patched sources a recipe builds from, and the lock files in them.
@@ -49,15 +50,15 @@ def bun(text):
 def npm(text):
     pairs = set()
     for path, package in json.loads(text)["packages"].items():
-        if "node_modules/" in path and not package.get("link") and not package.get("dev"):
+        # Development entries too: a bundler ships some of them, such as @sveltejs/kit.
+        if "node_modules/" in path and not package.get("link"):
             pairs.add(("npm", package.get("name") or path.rsplit("node_modules/", 1)[1], package["version"]))
     return pairs
 
 
 def cargo(text):
-    # Path crates are the project's own; git crates carry the version they declare.
-    return {("cargo", item["name"], item["version"]) for item in tomllib.loads(text)["package"]
-            if item.get("source")}
+    # Every crate: the patches turn some third-party ones into vendored path crates.
+    return {("cargo", item["name"], item["version"]) for item in tomllib.loads(text)["package"]}
 
 
 def uv(text):
@@ -66,8 +67,20 @@ def uv(text):
             if "version" in item and not {"virtual", "editable"} & item.get("source", {}).keys()}
 
 
+def scripts(text):
+    """Windmill's script locks: pip requirements, or only a header when a script needs nothing."""
+    pairs = set()
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            name, separator, version = line.partition("==")
+            require(separator)
+            pairs.add(("pypi", name, version.split(";")[0].strip()))
+    return pairs
+
+
 def parse(name, text):
-    parser = {"bun.lock": bun, "package-lock.json": npm, "Cargo.lock": cargo, "uv.lock": uv}[Path(name).name]
+    parser = {"bun.lock": bun, "package-lock.json": npm, "Cargo.lock": cargo, "uv.lock": uv}.get(Path(name).name, scripts)
     pairs = parser(text)
     require(pairs and all(part.strip() for pair in pairs for part in pair))
     return sorted(pairs)
@@ -95,6 +108,9 @@ def patched_source(recipe):
 def targets():
     """Every target by name, each a function that gives its lock file's name and text."""
     result = {name: (lambda path=path: (path, (ROOT / path).read_text())) for name, path in LOCAL.items()}
+    # What the workspace's own scripts install when they run.
+    result["windmill-scripts"] = lambda: (SCRIPT_LOCKS, "\n".join(
+        path.read_text() for path in sorted((ROOT / "windmill").rglob("*.lock"))))
     seen = set()
     for suffix, release in RELEASES.items():
         revision = json.loads((ROOT / release).read_text())["revision"]
