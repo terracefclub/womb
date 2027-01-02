@@ -65,6 +65,7 @@
       ./patches/upgrade-ui-deps.patch
       ./patches/frontend-npm-security-2026-12.patch
       ./patches/frontend-ws-override.patch
+      ./patches/frontend-lock-advisories.patch
       ./patches/source-keycloak-routes.patch
       ./patches/source-accounts.patch
       ./patches/windmill-rsa.patch

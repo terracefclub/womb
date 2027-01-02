@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "exceptions": [
+    {
+      "advisory": "CVE-2026-43868",
+      "packageType": "rust-crate",
+      "package": "thrift",
+      "version": "0.17.0",
+      "severity": "HIGH",
+      "scopes": [
+        "closure"
+      ],
+      "reason": "Named in Cargo.lock but not built. Only parquet 55.2.0, for datafusion, needs it; Terrace's Windmill features leave datafusion out and move the worker to parquet 59. datafusion 47 cannot take a fixed thrift.",
+      "evidence": [
+        "https://nvd.nist.gov/vuln/detail/CVE-2026-43868",
+        "2027-01-01: cargo tree for the recipe's features on x86_64-linux matches no thrift 0.17.0 or parquet 55.2.0 package; command in docs/windmill-source-audit.md"
+      ],
+      "expires": "2027-02-15"
+    },
+    {
+      "advisory": "CVE-2026-82458",
+      "packageType": "rust-crate",
+      "package": "thrift",
+      "version": "0.17.0",
+      "severity": "HIGH",
+      "scopes": [
+        "closure"
+      ],
+      "reason": "Named in Cargo.lock but not built. Only parquet 55.2.0, for datafusion, needs it; Terrace's Windmill features leave datafusion out and move the worker to parquet 59. datafusion 47 cannot take a fixed thrift.",
+      "evidence": [
+        "https://nvd.nist.gov/vuln/detail/CVE-2026-82458",
+        "2027-01-01: cargo tree for the recipe's features on x86_64-linux matches no thrift 0.17.0 or parquet 55.2.0 package; command in docs/windmill-source-audit.md"
+      ],
+      "expires": "2027-02-15"
+    },
+    {
+      "advisory": "GHSA-jx7g-767m-86hp",
+      "packageType": "rust-crate",
+      "package": "thrift",
+      "version": "0.17.0",
+      "severity": "HIGH",
+      "scopes": [
+        "closure"
+      ],
+      "reason": "Named in Cargo.lock but not built. Only parquet 55.2.0, for datafusion, needs it; Terrace's Windmill features leave datafusion out and move the worker to parquet 59. datafusion 47 cannot take a fixed thrift.",
+      "evidence": [
+        "https://github.com/advisories/GHSA-jx7g-767m-86hp",
+        "2027-01-01: cargo tree for the recipe's features on x86_64-linux matches no thrift 0.17.0 or parquet 55.2.0 package; command in docs/windmill-source-audit.md"
+      ],
+      "expires": "2027-02-15"
+    }
+  ]
+}
