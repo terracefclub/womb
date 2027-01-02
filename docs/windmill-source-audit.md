@@ -84,6 +84,25 @@ so they would stop working after migration until locked again. The runtime stays
 it needs a plan to relock existing scripts and their wheels, and a change to the
 nixpkgs Windmill patches, which name 3.12.
 
+### `thrift` in the Cargo lock
+
+The lock scan reads all of `backend/Cargo.lock`. `thrift` 0.17.0 is there only for
+`parquet` 55.2.0, which `datafusion` 47 needs, and no feature Terrace builds pulls
+in either. The [exceptions](../platform/lock-exceptions/windmill-backend-lock.json)
+rest on this; repeat it before renewing them. On the builder, in a writable copy of
+the recipe's `src` with its `cargoDeps` configured as the offline Cargo source (and
+the `rsa` line removed from `sqlx-mysql`, as the recipe does):
+
+```sh
+features=$(printf 'windmill/%s,' http_trigger oauth2 openidconnect postgres_trigger \
+  python quickjs run_inline sqlx static_frontend zip)
+cargo tree --offline --locked -p windmill --features "${features%,}" \
+  --target x86_64-unknown-linux-gnu -e normal,build -i thrift@0.17.0
+```
+
+On 2027-01-01 Cargo answered that the specification did not match any packages, as
+it did for `parquet@55.2.0`.
+
 ## Build the candidate
 
 Run in the shared build queue on x86-64 Linux. Start with a clean Womb

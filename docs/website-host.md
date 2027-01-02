@@ -1,5 +1,11 @@
 # Optional native website host
 
+> **Note, 2027-01-01.** Staging re-pinned to website `dev` `32a94ec` (website PR #49: `ws` 8.23.4, and `js-yaml`
+> 4.3.3 in the CMS). Same Node and migration list. This pin passed the release smoke test, the website and gateway
+> checks, the signed update drill (174 assertions) and the all-services recovery rehearsal. Production's pin stays at
+> `36a4651` until it is promoted; its lock findings are excepted until 2027-03-01 in `platform/lock-exceptions/`.
+> Its predecessor's notes follow.
+
 > **Note, 2026-12-30.** Staging re-pinned to website `dev` `c7c3162` (website PRs #47 and #48): the
 > packaged importer now refuses suspected credentials before writing content. Same Node and migration
 > list; production's pin is unchanged until it is promoted. On 2026-12-31 this pin passed the release smoke test,
@@ -37,7 +43,7 @@ remain disabled in actual host profiles; CDN activation remains separate.
 ## Accepted inputs
 
 `platform/website-release.json` (staging; production has its own copy, [website environments](website-environments.md)) pins the exact secret-free Linux x86-64 glibc
-archives from TFC source `c7c3162fd89ac649a617785673d776e7e42e80c1` (website `dev`,
+archives from TFC source `32a94ec82abae7f66e9098fd77ec3fa895f173b9` (website `dev`,
 [Node 24.24.0](https://github.com/terracefclub/tfc-website/pull/46)).
 `website-release.nix` checks the raw archive SHA256, source/runtime manifest and
 every packaged file hash before producing immutable Nix packages. The archive hash
@@ -73,8 +79,8 @@ Preserve the archive hashes alongside the test evidence.
 
 Import `platform/website.nix` or `nixosModules.website`. A reviewed host can
 construct `release = import ./platform/website-release.nix { inherit pkgs;
-webArchive = "/protected/releases/terrace-web-c7c3162fd89ac649a617785673d776e7e42e80c1-linux-x64-gnu.tar.gz";
-cmsArchive = "/protected/releases/terrace-cms-c7c3162fd89ac649a617785673d776e7e42e80c1-linux-x64-gnu.tar.gz"; };`
+webArchive = "/protected/releases/terrace-web-32a94ec82abae7f66e9098fd77ec3fa895f173b9-linux-x64-gnu.tar.gz";
+cmsArchive = "/protected/releases/terrace-cms-32a94ec82abae7f66e9098fd77ec3fa895f173b9-linux-x64-gnu.tar.gz"; };`
 and set `terrace.website.webPackage = release.web`, `cmsPackage = release.cms`,
 `revision = release.revision` and `enable = true`. This is an integration
 example, not an enabled host configuration.
@@ -464,8 +470,8 @@ On the x86-64 Linux builder, under the shared queue:
 
 ```sh
 BUILD_LOCK=/path/to/shared-heavy.lock platform/website-check \
-  /protected/releases/terrace-web-c7c3162fd89ac649a617785673d776e7e42e80c1-linux-x64-gnu.tar.gz \
-  /protected/releases/terrace-cms-c7c3162fd89ac649a617785673d776e7e42e80c1-linux-x64-gnu.tar.gz
+  /protected/releases/terrace-web-32a94ec82abae7f66e9098fd77ec3fa895f173b9-linux-x64-gnu.tar.gz \
+  /protected/releases/terrace-cms-32a94ec82abae7f66e9098fd77ec3fa895f173b9-linux-x64-gnu.tar.gz
 ```
 
 This separate check accepts local hash-pinned artifacts so ordinary flake
