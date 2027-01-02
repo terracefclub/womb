@@ -51,7 +51,12 @@ From the Womb root, run the following. It uses the same pinned Python packages a
 direnv exec . env UV_CACHE_DIR="$PWD/.devenv/membership-uv" uv run --no-project \
   --with-requirements windmill/f/Membership/merge_records_to_google_sheet.script.lock \
   python -m unittest discover -s tests/membership
+direnv exec . env UV_CACHE_DIR="$PWD/.devenv/membership-uv" uv run --no-project \
+  --with-requirements windmill/f/Membership/documenso_document_completed.flow/email_quickbooks_payment_link.inline_script.lock \
+  python tests/membership/payment_email.py
 ```
+
+The Google packages sign in with a made-up service account against a local token endpoint. The second command sends the unfinished payment email to a local mail server.
 
 The `membership-contract` job runs these tests with Python 3.12, matching the Windmill lock. The concurrency guarantee derives from the documented unique metadata ID and atomic Sheets batch; the synthetic transport checks the client protocol, not the real provider implementation.
 

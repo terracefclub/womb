@@ -45,29 +45,29 @@ The Terrace F Club Team
 <html>
 <head>
     <style>
-        body {
+        body {{
             font-family: 'Helvetica Neue', Arial, sans-serif; 
             line-height: 1.6; 
             color: #1a1a1a;
             background-color: #f9f9f9;
             margin: 0;
             padding: 20px;
-        }
-        .email-wrapper {
+        }}
+        .email-wrapper {{
             background-color: #ffffff;
             max-width: 600px;
             margin: 0 auto;
             border-radius: 8px;
             overflow: hidden;
-        }
-        .header {
+        }}
+        .header {{
             background-color: #2d5016;
             color: white;
             padding: 35px 30px;
             text-align: center;
             position: relative;
-        }
-        .header::after {
+        }}
+        .header::after {{
             content: '';
             position: absolute;
             bottom: 0;
@@ -75,66 +75,66 @@ The Terrace F Club Team
             right: 0;
             height: 3px;
             background: #c41e3a;
-        }
-        .header h1 {
+        }}
+        .header h1 {{
             margin: 0;
             font-size: 26px;
             font-weight: 700;
             letter-spacing: 0.5px;
-        }
-        .content {
+        }}
+        .content {{
             padding: 35px 30px;
-        }
-        .content p {
+        }}
+        .content p {{
             margin: 0 0 16px 0;
-        }
-        .greeting {
+        }}
+        .greeting {{
             font-size: 18px;
             color: #1a1a1a;
             margin-bottom: 18px;
             font-weight: 500;
-        }
-        .details-box {
+        }}
+        .details-box {{
             background-color: #f0f7ed;
             border-left: 4px solid #2d5016;
             padding: 20px;
             border-radius: 6px;
             margin: 25px 0;
-        }
-        .details-box strong {
+        }}
+        .details-box strong {{
             color: #2d5016;
             display: block;
             margin-bottom: 14px;
             font-size: 16px;
-        }
-        .detail-item {
+        }}
+        .detail-item {{
             padding: 10px 0;
             border-bottom: 1px solid #d4e7cc;
-        }
-        .detail-item:last-child {
+        }}
+        .detail-item:last-child {{
             border-bottom: none;
-        }
-        .detail-label {
+        }}
+        .detail-label {{
             color: #4a4a4a;
             font-weight: 600;
             display: inline-block;
             min-width: 140px;
-        }
-        .detail-value {
+        }}
+        .detail-value {{
             color: #1a1a1a;
-        }
-        .cta-section {
+        }}
+        .cta-section {{
             text-align: center;
             margin: 30px 0;
             padding: 25px 0;
-        }
-        .cta-section p {
+        }}
+        .cta-section p {{
             font-size: 16px;
             font-weight: 600;
             color: #1a1a1a;
             margin-bottom: 18px;
-        }
-        .button {
+        }}
+        .button {{
             display: inline-block;
             padding: 14px 36px;
             background-color: #2d5016;
@@ -145,34 +145,34 @@ The Terrace F Club Team
             font-size: 16px;
             box-shadow: 0 3px 8px rgba(45, 80, 22, 0.25);
             transition: all 0.3s ease;
-        }
-        .button:hover {
+        }}
+        .button:hover {{
             background-color: #3d6a1e;
             box-shadow: 0 5px 12px rgba(45, 80, 22, 0.35);
             transform: translateY(-1px);
-        }
-        .footer {
+        }}
+        .footer {{
             background-color: #f9f9f9;
             padding: 25px 30px;
             text-align: center;
             color: #666;
             font-size: 14px;
             border-top: 2px solid #f0f7ed;
-        }
-        .footer p {
+        }}
+        .footer p {{
             margin: 6px 0;
-        }
-        .signature {
+        }}
+        .signature {{
             color: #1a1a1a;
             font-weight: 600;
             margin-bottom: 15px;
-        }
-        .fun-note {
+        }}
+        .fun-note {{
             font-size: 13px;
             color: #666;
             font-style: italic;
             margin-top: 15px;
-        }
+        }}
     </style>
 </head>
 <body>
