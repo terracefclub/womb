@@ -52,12 +52,15 @@
 
   # CVE-2026-154739 and CVE-2026-154740, FTS5 heap overflows with no fixed
   # release yet. Documenso's own newer sqlite applies the same files.
+  # CVE-2026-159452, fixed in 3.55.0: its one hunk here, not the whole release,
+  # which would still need the two above.
   sqlite = (at "3.54.1" pkgs.sqlite).overrideAttrs (old: {
     patches =
       old.patches
       ++ [
         ./patches/CVE-2026-154739.patch
         ./patches/CVE-2026-154740.patch
+        ./patches/CVE-2026-159452.patch
       ];
     # The suite takes longer than CI's job limit on a small runner; it was run
     # once, as the audit records.
@@ -113,22 +116,21 @@
       '';
   });
 
-  # OpenSSL links the replaced glibc, so a rewritten closure holds it under the
+  # OpenSSL and SQLite link the replaced glibc, so a rewritten closure holds them under the
   # rewrite's path, not its build's. Reading those paths needs the builds.
   # An output rewritten on its own can get another path than the same output
   # inside a closure, so the closure's rewrite is applied to a file naming them.
-  opensslFixed = rewrite: replacements: named: build: let
+  rewrittenFixed = package: advisories: rewrite: replacements: named: build: let
     plain = path: builtins.unsafeDiscardStringContext (toString path);
     names = lib.concatMapStringsSep "\n" (output: "${named.${output}}") named.outputs;
-    rewritten = lib.splitString "\n" (plain (builtins.readFile (rewrite (pkgs.writeText "openssl-paths" names))));
+    rewritten = lib.splitString "\n" (plain (builtins.readFile (rewrite (pkgs.writeText "${package}-paths" names))));
   in {
-    package = "openssl";
+    inherit package advisories;
     inherit (build) version;
-    advisories = ["CVE-2026-120664"];
-    # Naming an OpenSSL the rewrite does not replace would pass it off as patched.
+    # Naming a library the rewrite does not replace would pass it off as patched.
     paths = assert lib.assertMsg (lib.all (output:
       lib.any (r: r.oldDependency == named.${output} && r.newDependency == build.${output}) replacements)
-    named.outputs) "platform/security-fixes: the rewrite does not replace this OpenSSL with the patched one.";
+    named.outputs) "platform/security-fixes: the rewrite does not replace this ${package} with the patched one.";
       map (output: plain build.${output}) build.outputs ++ rewritten;
   };
 
@@ -185,8 +187,9 @@ in rec {
       advisories = ["CVE-2026-136270" "CVE-2026-146837" "CVE-2026-146838"];
       paths = map (output: builtins.unsafeDiscardStringContext glibc.${output}.outPath) glibc.outputs;
     }
-    (opensslFixed patch replacements pkgs.openssl openssl)
-    (opensslFixed patch replacements pkgs.openssl_4_1 openssl41)
+    (rewrittenFixed "openssl" ["CVE-2026-120664"] patch replacements pkgs.openssl openssl)
+    (rewrittenFixed "openssl" ["CVE-2026-120664"] patch replacements pkgs.openssl_4_1 openssl41)
+    (rewrittenFixed "sqlite" ["CVE-2026-159452"] patch replacements pkgs.sqlite sqlite)
   ];
   # Store names the rewrite changes, for the closure audit.
   renamed = let
