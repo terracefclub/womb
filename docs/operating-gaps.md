@@ -49,7 +49,7 @@ with stand-ins only and is not deployed.
 
 | Gap | Next step |
 | --- | --- |
-| The payment email is unfinished: its script has no payment link to put in the message, and the flow skips the step | Choose the links, connect the member to the step, and add a record of sent emails so a repeated delivery cannot send twice |
+| The payment email is unfinished: its script has no payment link to put in the message, and the flow skips the step. It also does not verify the mail relay's certificate | Choose the links, connect the member to the step, verify the relay, and add a record of sent emails so a repeated delivery cannot send twice |
 | Terrace's Windmill worker cannot reach Documenso or Google | Allow only those addresses when the flow is deployed |
 | Never run against real Documenso, Google Sheets or the real signing template | Rehearse with a disposable document and spreadsheet ([prerequisites](membership-roster.md#cutover-prerequisites)) |
 | Job history keeps each delivery's names, addresses and signing tokens for 7 days, and database backups for longer ([details](membership-roster.md#what-job-history-keeps)) | Decide whether backups should leave out job history |
