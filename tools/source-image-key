@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Print a digest of everything that decides what a source image holds, so a
+# cached audit is reused only for the same image. Usage: tools/source-image-key documenso|windmill
+set -euo pipefail
+case ${1:-} in
+  documenso | windmill) ;;
+  *) echo 'usage: tools/source-image-key documenso|windmill' >&2; exit 2 ;;
+esac
+cd "$(dirname "$0")/.."
+# The exception files are read again at every scan, so they are not inputs.
+git ls-files -s -- "platform/$1" platform/security-fixes platform/image-patched.nix platform/glibc-244.nix \
+  tools/closure-sbom-audit.py tools/closure-scanner.nix tools/nix-runtime-closure tools/source-image-scan-ci |
+  grep -v -e '/exceptions\.json$' -e '/vulnerability-exceptions\.json$' | sha256sum | cut -d' ' -f1

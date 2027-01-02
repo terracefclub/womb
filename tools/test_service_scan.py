@@ -15,6 +15,8 @@ import unittest
 ROOT = Path(__file__).resolve().parent
 SCAN = runpy.run_path(str(ROOT / "service-scan.py"))
 ISSUE = runpy.run_path(str(ROOT / "service-scan-issue.py"))
+LOCKS = runpy.run_path(str(ROOT / "lock-scan.py"))
+REPORT = runpy.run_path(str(ROOT / "trunk-scan-report.py"))
 TODAY = datetime.date(2026, 12, 25)
 CURL = ("CVE-2026-0001", "nix", "curl", "8.0.0")
 ZLIB = ("CVE-2026-0002", "nix", "zlib", "1.3")
@@ -152,6 +154,42 @@ class TrunkScanTests(unittest.TestCase):
 
     def test_a_failing_web_vault_turns_the_issue_red(self):
         self.assertIn("- webvault: finding CVE-2026-0001 curl 8.0.0", findings_of({"webvault": judge([CURL])}))
+
+
+class LockScanTests(unittest.TestCase):
+    def test_bun_lock_packages_are_read_and_workspaces_skipped(self):
+        text = '{"packages": {"a": ["a@1.0.0", "",], "@s/b": ["@s/b@2.0.0"], "w": ["w@workspace:w"],},}'
+        self.assertEqual(LOCKS["parse"]("web/bun.lock", text), [("npm", "@s/b", "2.0.0"), ("npm", "a", "1.0.0")])
+
+    def test_cargo_keeps_vendored_crates_and_uv_leaves_out_the_project(self):
+        cargo = '[[package]]\nname="own"\nversion="1.0.0"\n[[package]]\nname="dep"\nversion="2.0.0"\nsource="registry"\n'
+        self.assertEqual(LOCKS["parse"]("Cargo.lock", cargo), [("cargo", "dep", "2.0.0"), ("cargo", "own", "1.0.0")])
+        uv = ('[[package]]\nname="own"\nversion="1.0.0"\nsource={editable="."}\n'
+              '[[package]]\nname="dep"\nversion="2.0.0"\nsource={registry="r"}\n')
+        self.assertEqual(LOCKS["parse"]("uv.lock", uv), [("pypi", "dep", "2.0.0")])
+
+    def test_script_locks_are_read_and_other_lines_refused(self):
+        self.assertEqual(LOCKS["parse"](LOCKS["SCRIPT_LOCKS"], "# py: 3.12\nh11==0.16.0\n"), [("pypi", "h11", "0.16.0")])
+        with self.assertRaises(ValueError):
+            LOCKS["parse"](LOCKS["SCRIPT_LOCKS"], "# py: 3.12\nh11>=0.16\n")
+
+    def test_every_committed_lock_file_is_a_target(self):
+        tracked = subprocess.run(["git", "ls-files", "*bun.lock", "uv.lock"], cwd=ROOT.parent, check=True,
+                                 capture_output=True, text=True).stdout.split()
+        self.assertEqual(sorted(tracked), sorted(LOCKS["LOCAL"].values()))
+
+
+class TrunkReportTests(unittest.TestCase):
+    def test_a_job_that_left_nothing_is_red_and_named(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for job in ("services", "locks", "documenso"):
+                path = Path(directory) / f"result-{job}"
+                path.mkdir()
+                (path / "status").write_text("0\n")
+                (path / "services.json").write_text("{}")
+            status, verdicts = REPORT["combine"](Path(directory))
+        self.assertEqual((status, list(verdicts)), (2, ["windmill"]))
+        self.assertIn("- windmill: finding the scan did not complete", findings_of(verdicts))
 
 
 def findings_of(summary):

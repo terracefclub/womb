@@ -14,5 +14,5 @@ let
 in
   pkgs.symlinkJoin {
     name = "terrace-closure-scanner";
-    paths = [pkgs.sbomnix pkgs.grype pkgs.nix];
+    paths = [pkgs.sbomnix pkgs.grype pkgs.syft pkgs.nix];
   }
